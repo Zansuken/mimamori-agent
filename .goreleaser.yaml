@@ -1,0 +1,28 @@
+# Runs in the public mirror (github.com/Zansuken/mimamori-agent) on a v* tag.
+version: 2
+project_name: mima
+
+builds:
+  - id: mima
+    main: ./cmd/mima
+    binary: mima
+    env:
+      - CGO_ENABLED=0
+    goos: [darwin, linux, windows]
+    goarch: [amd64, arm64]
+    ldflags:
+      - -s -w -X main.version={{ .Version }}
+
+archives:
+  - formats: [tar.gz]
+    format_overrides:
+      - goos: windows
+        formats: [zip]
+    # No version in the name: the install scripts download releases/latest/download/mima_<os>_<arch>.
+    name_template: "mima_{{ .Os }}_{{ .Arch }}"
+
+checksum:
+  name_template: checksums.txt
+
+changelog:
+  use: github

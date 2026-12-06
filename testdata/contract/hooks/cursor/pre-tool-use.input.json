@@ -1,0 +1,1 @@
+{"conversation_id":"conv-9","generation_id":"gen-1","hook_event_name":"preToolUse","cursor_version":"3.1.0","workspace_roots":["/Users/ada/code/acme-web"],"tool_name":"Shell","tool_input":{"command":"SECRET-cmd"}}
