@@ -22,6 +22,11 @@ irm https://mimamori.dev/install.ps1 | iex             # Windows (PowerShell)
 
 Then `mima login` and `mima install`.
 
+`mima login` opens a page where you approve this machine for your team. It sends the machine's short
+hostname (or the name given with `--name`) and its OS, once; the token it gets back is kept in
+`~/.mimamori/credentials.json`, readable by you only. `--api <url>` (or `MIMA_API`) points it at
+another Mimamori, such as a staging one. `mima status` checks the link.
+
 ## Develop
 
 ```sh
