@@ -1,0 +1,6 @@
+{
+  "name": "mimamori",
+  "version": "__VERSION__",
+  "description": "Sends this machine's agent activity, metadata only, to your Mimamori team. Written by mima install.",
+  "hooks": "hooks/hooks.json"
+}

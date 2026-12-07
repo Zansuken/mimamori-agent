@@ -1,0 +1,1 @@
+{"session_id":"sess-123","transcript_path":"/Users/ada/.claude/projects/SECRET-transcript.jsonl","cwd":"/Users/ada/code/acme-api","permission_mode":"default","hook_event_name":"PostToolUseFailure","tool_name":"Bash","tool_input":{"command":"SECRET-command"},"tool_use_id":"toolu_1","error":"SECRET error output","is_interrupt":false}

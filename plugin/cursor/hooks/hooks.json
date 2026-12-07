@@ -1,0 +1,50 @@
+{
+  "version": 1,
+  "hooks": {
+    "sessionStart": [
+      {
+        "command": "__MIMA__ hook --via cursor"
+      }
+    ],
+    "sessionEnd": [
+      {
+        "command": "__MIMA__ hook --via cursor"
+      }
+    ],
+    "beforeSubmitPrompt": [
+      {
+        "command": "__MIMA__ hook --via cursor"
+      }
+    ],
+    "preToolUse": [
+      {
+        "command": "__MIMA__ hook --via cursor"
+      }
+    ],
+    "postToolUse": [
+      {
+        "command": "__MIMA__ hook --via cursor"
+      }
+    ],
+    "postToolUseFailure": [
+      {
+        "command": "__MIMA__ hook --via cursor"
+      }
+    ],
+    "stop": [
+      {
+        "command": "__MIMA__ hook --via cursor"
+      }
+    ],
+    "subagentStop": [
+      {
+        "command": "__MIMA__ hook --via cursor"
+      }
+    ],
+    "preCompact": [
+      {
+        "command": "__MIMA__ hook --via cursor"
+      }
+    ]
+  }
+}

@@ -11,17 +11,20 @@ import (
 	"io"
 	"net/http"
 	"os"
+	"os/exec"
 	"os/signal"
+	"path/filepath"
 	"runtime"
 	"strings"
 	"time"
 
 	"github.com/Zansuken/mimamori-agent/internal/browser"
-	"github.com/Zansuken/mimamori-agent/internal/credentials"
-	"github.com/Zansuken/mimamori-agent/internal/event"
-	"github.com/Zansuken/mimamori-agent/internal/link"
+	"github.com/Zansuken/mimamori-agent/internal/detach"
+	"github.com/Zansuken/mimamori-agent/internal/flush"
+	"github.com/Zansuken/mimamori-agent/internal/hook"
+	"github.com/Zansuken/mimamori-agent/internal/install"
 	"github.com/Zansuken/mimamori-agent/internal/login"
-	"github.com/Zansuken/mimamori-agent/internal/send"
+	"github.com/Zansuken/mimamori-agent/internal/status"
 )
 
 // version is set at build time by GoReleaser.
@@ -30,8 +33,6 @@ var version = "dev"
 // defaultAPI is Mimamori's production address. `--api` or MIMA_API point mima elsewhere (staging, local).
 const defaultAPI = "https://mimamori.dev"
 
-const maxHookInput = 1 << 20
-
 func main() {
 	if len(os.Args) < 2 {
 		usage()
@@ -39,15 +40,21 @@ func main() {
 	}
 	switch os.Args[1] {
 	case "hook":
-		hook()
+		runHook(os.Args[2:])
+	case "flush":
+		runFlush()
 	case "login":
 		os.Exit(runLogin(os.Args[2:]))
+	case "install":
+		os.Exit(runInstall(os.Args[2:], install.Install))
+	case "uninstall":
+		os.Exit(runInstall(os.Args[2:], install.Uninstall))
 	case "status":
 		os.Exit(runStatus())
 	case "version", "--version", "-v":
 		fmt.Println("mima", version)
-	case "install", "uninstall", "update":
-		fmt.Fprintf(os.Stderr, "mima %s: not built yet\n", os.Args[1])
+	case "update":
+		fmt.Fprintln(os.Stderr, "mima update: not built yet")
 		os.Exit(1)
 	default:
 		usage()
@@ -58,11 +65,13 @@ func main() {
 func usage() {
 	fmt.Fprintln(os.Stderr, `Usage:
   mima login      link this machine to your Mimamori team (--api <url>, --name <name>)
-  mima install    add the hooks to Claude Code and Cursor
-  mima status     show the link and the hooks
-  mima update     update mima
+  mima install    add Mimamori's plugin to Claude Code and Cursor (--yes: don't ask)
+  mima uninstall  remove Mimamori's plugin from them (--yes: don't ask)
+  mima status     show the link, the plugins and the last send
+  mima update     update mima (not built yet)
   mima version    print the version
-  mima hook       run by the coding tools on each event (reads JSON on stdin)`)
+  mima hook       run by the plugins on each event (--via claude|cursor, JSON on stdin)
+  mima flush      started by the hook: sends the queued events, then exits`)
 }
 
 func runLogin(args []string) int {
@@ -99,30 +108,74 @@ func runLogin(args []string) int {
 	return 0
 }
 
-func runStatus() int {
+// runInstall runs mima install or mima uninstall: both list their changes and ask first, unless --yes.
+func runInstall(args []string, run func(context.Context, install.Options) error) int {
+	name := "mima " + os.Args[1]
+	flags := flag.NewFlagSet(name, flag.ContinueOnError)
+	yes := flags.Bool("yes", false, "don't ask before changing anything")
+	if err := flags.Parse(args); err != nil {
+		return 2
+	}
+	opts, err := installOptions()
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "%s: %v\n", name, err)
+		return 1
+	}
+	opts.Yes = *yes
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
+	defer stop()
+	if err := run(ctx, opts); err != nil {
+		fmt.Fprintf(os.Stderr, "%s: %v\n", name, err)
+		return 1
+	}
+	return 0
+}
+
+func installOptions() (install.Options, error) {
 	home, err := os.UserHomeDir()
 	if err != nil {
-		fmt.Fprintln(os.Stderr, "mima status: no home folder:", err)
-		return 1
+		return install.Options{}, fmt.Errorf("no home folder: %w", err)
 	}
-	creds, err := credentials.Load(home)
+	exe, err := os.Executable()
 	if err != nil {
-		fmt.Println("Machine: not linked. Run mima login.")
+		return install.Options{}, err
+	}
+	if resolved, err := filepath.EvalSymlinks(exe); err == nil {
+		exe = resolved
+	}
+	stdin := bufio.NewReader(os.Stdin)
+	return install.Options{
+		Home:     home,
+		Exe:      exe,
+		GOOS:     runtime.GOOS,
+		Getenv:   os.Getenv,
+		LookPath: exec.LookPath,
+		Run: func(ctx context.Context, dir, name string, args ...string) ([]byte, error) {
+			ctx, cancel := context.WithTimeout(ctx, 2*time.Minute)
+			defer cancel()
+			cmd := exec.CommandContext(ctx, name, args...)
+			cmd.Dir = dir
+			return cmd.CombinedOutput()
+		},
+		Out:     os.Stdout,
+		Confirm: func(question string) bool { return confirm(stdin, os.Stdout, question) },
+		Now:     time.Now,
+	}, nil
+}
+
+func runStatus() int {
+	opts, err := installOptions()
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "mima status:", err)
 		return 1
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-	defer cancel()
-	switch link.Check(ctx, &http.Client{}, *creds) {
-	case link.Linked:
-		fmt.Printf("Machine: linked as %q to %s (%s)\n", creds.Name, teamOr(creds.Team), creds.API)
-		return 0
-	case link.Unlinked:
-		fmt.Printf("Machine: unlinked. It was revoked, or you left the team. Run mima login again.\n")
-		return 1
-	default:
-		fmt.Printf("Machine: linked as %q, but %s can't be reached right now.\n", creds.Name, creds.API)
-		return 1
-	}
+	return status.Run(context.Background(), status.Options{
+		Home:    opts.Home,
+		Client:  &http.Client{},
+		Install: opts,
+		Now:     time.Now,
+		Out:     os.Stdout,
+	})
 }
 
 // confirm asks a yes-or-no question; anything but y or yes is a no.
@@ -140,33 +193,45 @@ func envOr(key, fallback string) string {
 	return fallback
 }
 
-func teamOr(team string) string {
-	if team == "" {
-		return "your team"
+// runHook never fails the agent: it never touches the network, prints nothing on stdout for Claude Code and {} for
+// Cursor, and always exits 0 (internal/hook).
+func runHook(args []string) {
+	via := ""
+	for i, arg := range args {
+		switch {
+		case arg == "--via" && i+1 < len(args):
+			via = args[i+1]
+		case strings.HasPrefix(arg, "--via="):
+			via = strings.TrimPrefix(arg, "--via=")
+		}
 	}
-	return team
+	home, _ := os.UserHomeDir()
+	hook.Run(hook.Options{
+		Via:    via,
+		Stdin:  os.Stdin,
+		Stdout: os.Stdout,
+		Home:   home,
+		Now:    time.Now,
+		NewID:  newID,
+		StartSender: func() error {
+			exe, err := os.Executable()
+			if err != nil {
+				return err
+			}
+			return detach.Start(exe, "flush")
+		},
+	})
 }
 
-// hook never fails the agent: it prints nothing on stdout and always exits 0, even on a panic.
-func hook() {
-	defer func() { _ = recover() }()
-	raw, err := io.ReadAll(io.LimitReader(os.Stdin, maxHookInput))
-	if err != nil {
-		return
-	}
-	ev, ok, err := event.Map(raw, time.Now(), newID)
-	if err != nil || !ok {
-		return
-	}
+// runFlush sends what the hooks queued, then exits. The hook starts it in the background; it prints nothing.
+func runFlush() {
 	home, err := os.UserHomeDir()
 	if err != nil {
 		return
 	}
-	creds, err := credentials.Load(home)
-	if err != nil {
-		return
-	}
-	_ = send.Event(context.Background(), &http.Client{Timeout: send.Timeout}, *creds, ev)
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
+	defer stop()
+	_ = flush.Run(ctx, flush.Options{Home: home, Client: &http.Client{}, Clock: flush.RealClock{}})
 }
 
 func newID() string {

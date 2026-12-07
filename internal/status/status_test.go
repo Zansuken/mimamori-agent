@@ -1,0 +1,111 @@
+package status
+
+import (
+	"bytes"
+	"context"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/Zansuken/mimamori-agent/internal/credentials"
+	"github.com/Zansuken/mimamori-agent/internal/install"
+	"github.com/Zansuken/mimamori-agent/internal/spool"
+	"github.com/Zansuken/mimamori-agent/internal/state"
+)
+
+var t0 = time.Date(2026, 12, 7, 12, 0, 0, 0, time.UTC)
+
+func options(home string, client *http.Client, out *bytes.Buffer) Options {
+	exe := filepath.Join(home, "mima-build")
+	_ = os.WriteFile(exe, []byte("mima"), 0o755)
+	return Options{
+		Home:   home,
+		Client: client,
+		Now:    func() time.Time { return t0 },
+		Out:    out,
+		Install: install.Options{
+			Home:     home,
+			Exe:      exe,
+			GOOS:     "darwin",
+			Getenv:   func(string) string { return "" },
+			LookPath: func(string) (string, error) { return "", os.ErrNotExist },
+			Out:      &bytes.Buffer{},
+			Confirm:  func(string) bool { return true },
+			Yes:      true,
+			Now:      func() time.Time { return t0 },
+		},
+	}
+}
+
+func TestStatusShowsTheLinkEachPluginAndTheLastSend(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusAccepted)
+	}))
+	defer server.Close()
+	home := t.TempDir()
+	_ = os.MkdirAll(filepath.Join(home, ".cursor"), 0o755)
+	_ = credentials.Save(home, credentials.Credentials{API: server.URL, Token: "mima_t", MachineID: "m1", Name: "ada-mac", Team: "Acme"})
+	_ = state.Save(home, state.State{LastSend: &state.Send{At: t0.Add(-2 * time.Minute), Result: "accepted", Events: 3}})
+	_ = spool.Append(spool.Dir(home), []byte(`{"id":"evt_1"}`))
+	var out bytes.Buffer
+	opts := options(home, server.Client(), &out)
+	if err := install.Install(context.Background(), opts.Install); err != nil {
+		t.Fatal(err)
+	}
+
+	if code := Run(context.Background(), opts); code != 0 {
+		t.Errorf("exit code %d", code)
+	}
+	for _, want := range []string{
+		`Machine: linked as "ada-mac" to Acme`,
+		"Claude Code: not found",
+		"Cursor: plugin installed",
+		"Last send: 2 min ago, 3 events accepted",
+		"Waiting: 1 event",
+	} {
+		if !strings.Contains(out.String(), want) {
+			t.Errorf("output lacks %q:\n%s", want, out.String())
+		}
+	}
+	if strings.Contains(out.String(), "mima_t") {
+		t.Error("the machine token was printed")
+	}
+}
+
+func TestStatusOfAMachineNeverLinked(t *testing.T) {
+	home := t.TempDir()
+	_ = os.MkdirAll(filepath.Join(home, ".cursor"), 0o755)
+	var out bytes.Buffer
+	if code := Run(context.Background(), options(home, http.DefaultClient, &out)); code != 1 {
+		t.Errorf("exit code %d", code)
+	}
+	for _, want := range []string{"Machine: not linked", "Cursor: plugin missing, run mima install", "Last send: never"} {
+		if !strings.Contains(out.String(), want) {
+			t.Errorf("output lacks %q:\n%s", want, out.String())
+		}
+	}
+}
+
+func TestStatusOfARevokedMachine(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusUnauthorized)
+	}))
+	defer server.Close()
+	home := t.TempDir()
+	_ = credentials.Save(home, credentials.Credentials{API: server.URL, Token: "mima_t", MachineID: "m1"})
+	id := "m1"
+	_ = state.Save(home, state.State{LastSend: &state.Send{At: t0.Add(-30 * time.Second), Result: "unlinked", Events: 2}, UnlinkedMachine: &id})
+	var out bytes.Buffer
+	if code := Run(context.Background(), options(home, server.Client(), &out)); code != 1 {
+		t.Errorf("exit code %d", code)
+	}
+	for _, want := range []string{"Machine: unlinked", "Last send: 30 s ago, refused: this machine is unlinked"} {
+		if !strings.Contains(out.String(), want) {
+			t.Errorf("output lacks %q:\n%s", want, out.String())
+		}
+	}
+}

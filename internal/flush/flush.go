@@ -1,0 +1,200 @@
+// Package flush is `mima flush`: the background sender that `mima hook` starts. It holds the spool's lock, sends
+// what the hooks queued in batches, waits out network failures, and exits once the spool is empty.
+package flush
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"net/http"
+	"os"
+	"time"
+
+	"github.com/Zansuken/mimamori-agent/internal/credentials"
+	"github.com/Zansuken/mimamori-agent/internal/event"
+	"github.com/Zansuken/mimamori-agent/internal/send"
+	"github.com/Zansuken/mimamori-agent/internal/spool"
+	"github.com/Zansuken/mimamori-agent/internal/state"
+)
+
+const (
+	// MaxAge: an older event is dropped, never sent. The server ignores them too.
+	MaxAge = 10 * time.Minute
+	// BatchSize is the most events one request carries (packages/protocol, MAX_BATCH).
+	BatchSize = 100
+	// MaxBackoff bounds the wait between two attempts while the server cannot be reached.
+	MaxBackoff = 30 * time.Second
+)
+
+// Clock is the time flush runs on. Tests pass a fake one.
+type Clock interface {
+	Now() time.Time
+	Sleep(ctx context.Context, d time.Duration) error
+}
+
+// RealClock is the machine's clock.
+type RealClock struct{}
+
+// Now is the current time.
+func (RealClock) Now() time.Time { return time.Now() }
+
+// Sleep waits d, or less if ctx ends.
+func (RealClock) Sleep(ctx context.Context, d time.Duration) error {
+	timer := time.NewTimer(d)
+	defer timer.Stop()
+	select {
+	case <-timer.C:
+		return nil
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+}
+
+// Options are what `mima flush` runs with.
+type Options struct {
+	Home   string
+	Client *http.Client
+	Clock  Clock
+}
+
+var errUnlinked = errors.New("unlinked")
+
+// Run sends the spool until it is empty. It returns at once when another sender holds the lock.
+func Run(ctx context.Context, opts Options) error {
+	dir := spool.Dir(opts.Home)
+	for {
+		lock, ok, err := spool.TryLock(dir, opts.Clock.Now())
+		if err != nil || !ok {
+			return err
+		}
+		err = drain(ctx, opts, dir, lock)
+		_ = lock.Release()
+		if err != nil {
+			return err
+		}
+		// A hook that queued its event after the spool was found empty, but before the release, saw the lock held and
+		// started no sender: look once more.
+		if spool.Count(dir) == 0 {
+			return nil
+		}
+	}
+}
+
+type sender struct {
+	opts  Options
+	dir   string
+	lock  *spool.Lock
+	creds credentials.Credentials
+}
+
+func drain(ctx context.Context, opts Options, dir string, lock *spool.Lock) error {
+	creds, err := credentials.Load(opts.Home)
+	if err != nil || state.Load(opts.Home).Unlinked(*creds) {
+		// Not linked, or the server said the machine is unlinked: nothing queued can be sent.
+		return spool.Drop(dir)
+	}
+	s := sender{opts: opts, dir: dir, lock: lock, creds: *creds}
+	for {
+		files, err := spool.Take(dir)
+		if err != nil {
+			return err
+		}
+		if len(files) == 0 {
+			return nil
+		}
+		for _, path := range files {
+			err := s.sendFile(ctx, path)
+			if errors.Is(err, errUnlinked) {
+				return spool.Drop(dir)
+			}
+			if err != nil {
+				return err
+			}
+		}
+	}
+}
+
+// sendFile sends a file taken from the queue, then removes it. A line a hook wrote after the file was taken is read
+// on the way.
+func (s *sender) sendFile(ctx context.Context, path string) error {
+	var offset int64
+	for {
+		lines, next, err := spool.ReadFrom(path, offset)
+		if errors.Is(err, os.ErrNotExist) {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		if len(lines) == 0 {
+			return spool.Remove(path)
+		}
+		offset = next
+		events := parse(lines)
+		for start := 0; start < len(events); start += BatchSize {
+			if err := s.sendBatch(ctx, events[start:min(start+BatchSize, len(events))]); err != nil {
+				return err
+			}
+		}
+	}
+}
+
+func (s *sender) sendBatch(ctx context.Context, batch []event.Event) error {
+	backoff := time.Second
+	for {
+		now := s.opts.Clock.Now()
+		batch = fresh(batch, now)
+		if len(batch) == 0 {
+			return nil
+		}
+		if err := s.lock.Refresh(now); err != nil {
+			return err
+		}
+		result := send.Batch(ctx, s.opts.Client, s.creds, batch)
+		s.record(now, result, len(batch))
+		switch result {
+		case send.Accepted, send.Invalid:
+			return nil
+		case send.Unlinked:
+			return errUnlinked
+		}
+		if err := s.opts.Clock.Sleep(ctx, backoff); err != nil {
+			return err
+		}
+		backoff = min(2*backoff, MaxBackoff)
+	}
+}
+
+func (s *sender) record(now time.Time, result send.Result, events int) {
+	st := state.Load(s.opts.Home)
+	st.LastSend = &state.Send{At: now.UTC(), Result: result.Code(), Events: events}
+	if result == send.Unlinked {
+		id := s.creds.MachineID
+		st.UnlinkedMachine = &id
+	}
+	_ = state.Save(s.opts.Home, st)
+}
+
+// parse reads the queued events. A line that is not an event is skipped: the server would refuse the whole batch.
+func parse(lines [][]byte) []event.Event {
+	events := make([]event.Event, 0, len(lines))
+	for _, line := range lines {
+		var ev event.Event
+		if json.Unmarshal(line, &ev) == nil {
+			events = append(events, ev)
+		}
+	}
+	return events
+}
+
+// fresh keeps the events at most MaxAge old.
+func fresh(events []event.Event, now time.Time) []event.Event {
+	kept := events[:0:0]
+	for _, ev := range events {
+		at, err := time.Parse(time.RFC3339Nano, ev.At)
+		if err == nil && now.Sub(at) <= MaxAge {
+			kept = append(kept, ev)
+		}
+	}
+	return kept
+}

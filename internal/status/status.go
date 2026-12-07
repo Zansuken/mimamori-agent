@@ -1,0 +1,120 @@
+// Package status is `mima status`: the link, each tool's plugin, the last send and the events waiting. It never prints
+// the machine token.
+package status
+
+import (
+	"context"
+	"fmt"
+	"io"
+	"net/http"
+	"time"
+
+	"github.com/Zansuken/mimamori-agent/internal/credentials"
+	"github.com/Zansuken/mimamori-agent/internal/install"
+	"github.com/Zansuken/mimamori-agent/internal/link"
+	"github.com/Zansuken/mimamori-agent/internal/spool"
+	"github.com/Zansuken/mimamori-agent/internal/state"
+)
+
+// Options are what status runs with.
+type Options struct {
+	Home    string
+	Client  *http.Client
+	Install install.Options // to read each tool's plugin
+	Now     func() time.Time
+	Out     io.Writer
+}
+
+// Run prints the status and returns the exit code: 0 when the machine is linked.
+func Run(ctx context.Context, opts Options) int {
+	code := machine(ctx, opts)
+	for _, tool := range install.Check(opts.Install) {
+		say(opts.Out, "%s: %s\n", tool.Name, pluginText(tool.State))
+	}
+	waiting := spool.Count(spool.Dir(opts.Home))
+	say(opts.Out, "Last send: %s\n", lastSendText(state.Load(opts.Home).LastSend, opts.Now(), waiting))
+	say(opts.Out, "Waiting: %s\n", plural(waiting, "event"))
+	return code
+}
+
+func machine(ctx context.Context, opts Options) int {
+	creds, err := credentials.Load(opts.Home)
+	if err != nil {
+		say(opts.Out, "Machine: not linked. Run mima login.\n")
+		return 1
+	}
+	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+	switch link.Check(ctx, opts.Client, *creds) {
+	case link.Linked:
+		say(opts.Out, "Machine: linked as %q to %s (%s)\n", creds.Name, teamOr(creds.Team), creds.API)
+		return 0
+	case link.Unlinked:
+		say(opts.Out, "Machine: unlinked. It was revoked, or you left the team. Run mima login again.\n")
+	default:
+		say(opts.Out, "Machine: linked as %q, but %s can't be reached right now.\n", creds.Name, creds.API)
+	}
+	return 1
+}
+
+func pluginText(s install.State) string {
+	switch s {
+	case install.Installed:
+		return "plugin installed"
+	case install.Missing:
+		return "plugin missing, run mima install"
+	case install.OutOfDate:
+		return "plugin out of date, run mima install"
+	default:
+		return "not found on this machine"
+	}
+}
+
+func lastSendText(last *state.Send, now time.Time, waiting int) string {
+	if last == nil {
+		return "never"
+	}
+	when := ago(now.Sub(last.At), last.At)
+	switch last.Result {
+	case "accepted":
+		return fmt.Sprintf("%s, %s accepted", when, plural(last.Events, "event"))
+	case "invalid":
+		return fmt.Sprintf("%s, %s refused as invalid and dropped", when, plural(last.Events, "event"))
+	case "unlinked":
+		return when + ", refused: this machine is unlinked"
+	default:
+		if waiting > 0 {
+			return when + ", Mimamori could not be reached; mima keeps trying"
+		}
+		return when + ", Mimamori could not be reached"
+	}
+}
+
+func ago(d time.Duration, at time.Time) string {
+	switch {
+	case d < time.Minute:
+		return fmt.Sprintf("%d s ago", int(d.Seconds()))
+	case d < time.Hour:
+		return fmt.Sprintf("%d min ago", int(d.Minutes()))
+	case d < 24*time.Hour:
+		return fmt.Sprintf("%d h ago", int(d.Hours()))
+	default:
+		return at.Local().Format("Jan 2, 15:04")
+	}
+}
+
+func plural(n int, word string) string {
+	if n == 1 {
+		return "1 " + word
+	}
+	return fmt.Sprintf("%d %ss", n, word)
+}
+
+func teamOr(team string) string {
+	if team == "" {
+		return "your team"
+	}
+	return team
+}
+
+func say(out io.Writer, format string, args ...any) { _, _ = fmt.Fprintf(out, format, args...) }

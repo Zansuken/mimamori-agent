@@ -11,7 +11,7 @@ import (
 	"github.com/Zansuken/mimamori-agent/internal/event"
 )
 
-func TestEventPostsABatchWithTheMachineToken(t *testing.T) {
+func TestBatchPostsTheEventsWithTheMachineToken(t *testing.T) {
 	var got struct{ Events []event.Event }
 	var auth string
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -24,26 +24,50 @@ func TestEventPostsABatchWithTheMachineToken(t *testing.T) {
 	}))
 	defer server.Close()
 
-	ev := event.Event{V: 1, ID: "evt_1", At: "2026-12-06T00:00:00Z", Tool: "claude-code", Session: "s", Kind: "stop"}
-	err := Event(context.Background(), server.Client(), credentials.Credentials{API: server.URL, Token: "tok"}, ev)
-	if err != nil {
-		t.Fatal(err)
+	events := []event.Event{
+		{V: 1, ID: "evt_1", At: "2026-12-06T00:00:00Z", Tool: "claude-code", Session: "s", Kind: "prompt-submit"},
+		{V: 1, ID: "evt_2", At: "2026-12-06T00:00:01Z", Tool: "claude-code", Session: "s", Kind: "stop"},
+	}
+	result := Batch(context.Background(), server.Client(), credentials.Credentials{API: server.URL, Token: "tok"}, events)
+	if result != Accepted {
+		t.Fatalf("result = %v", result)
 	}
 	if auth != "Bearer tok" {
 		t.Errorf("Authorization = %q", auth)
 	}
-	if len(got.Events) != 1 || got.Events[0].ID != "evt_1" || got.Events[0].Kind != "stop" {
+	if len(got.Events) != 2 || got.Events[0].ID != "evt_1" || got.Events[1].Kind != "stop" {
 		t.Errorf("server got %+v", got)
 	}
 }
 
-func TestEventReportsARefusal(t *testing.T) {
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		w.WriteHeader(http.StatusUnauthorized)
+func TestBatchReadsTheServersAnswer(t *testing.T) {
+	cases := map[int]Result{
+		http.StatusAccepted:              Accepted,
+		http.StatusBadRequest:            Invalid,
+		http.StatusRequestEntityTooLarge: Invalid,
+		http.StatusUnauthorized:          Unlinked,
+		http.StatusTooManyRequests:       Retry,
+		http.StatusInternalServerError:   Retry,
+		http.StatusServiceUnavailable:    Retry,
+	}
+	for status, want := range cases {
+		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			w.WriteHeader(status)
+		}))
+		got := Batch(context.Background(), server.Client(), credentials.Credentials{API: server.URL, Token: "t"}, nil)
+		server.Close()
+		if got != want {
+			t.Errorf("HTTP %d: got %v, want %v", status, got, want)
+		}
+	}
+}
+
+func TestBatchRetriesWhenTheNetworkFails(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {
+		panic(http.ErrAbortHandler)
 	}))
 	defer server.Close()
-	err := Event(context.Background(), server.Client(), credentials.Credentials{API: server.URL, Token: "bad"}, event.Event{})
-	if err == nil {
-		t.Fatal("want an error on 401")
+	if got := Batch(context.Background(), server.Client(), credentials.Credentials{API: server.URL, Token: "t"}, nil); got != Retry {
+		t.Errorf("got %v, want Retry", got)
 	}
 }

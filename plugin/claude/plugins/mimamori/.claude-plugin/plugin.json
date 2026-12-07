@@ -1,0 +1,7 @@
+{
+  "name": "mimamori",
+  "version": "__VERSION__",
+  "description": "Sends this machine's agent activity, metadata only, to your Mimamori team. Written by mima install.",
+  "author": { "name": "Mimamori", "url": "https://mimamori.dev" },
+  "homepage": "https://mimamori.dev"
+}

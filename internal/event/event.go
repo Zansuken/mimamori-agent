@@ -16,6 +16,12 @@ const ProtocolVersion = 1
 
 const maxToolNameLength = 64
 
+// The plugin a hook comes from, given by `mima hook --via` (decision 0015).
+const (
+	ViaClaude = "claude"
+	ViaCursor = "cursor"
+)
+
 // Event is the shape sent to the server. Field order and names match packages/protocol.
 type Event struct {
 	V        int     `json:"v"`
@@ -51,6 +57,7 @@ var kinds = map[string]string{
 	"preToolUse":         "tool-start",
 	"PostToolUse":        "tool-end",
 	"postToolUse":        "tool-end",
+	"PostToolUseFailure": "tool-end",
 	"postToolUseFailure": "tool-end",
 	"Notification":       "waiting",
 	"PermissionRequest":  "waiting",
@@ -62,11 +69,16 @@ var kinds = map[string]string{
 	"preCompact":         "compact",
 }
 
-// Map builds the event for a hook input. ok is false when the hook is not one Mimamori follows.
-func Map(raw []byte, now time.Time, newID func() string) (ev Event, ok bool, err error) {
+// Map builds the event for a hook input, given the plugin the hook comes from (ViaClaude, ViaCursor, or "" for a hook
+// written before --via existed). ok is false when Mimamori does not follow the hook, and when Cursor runs a Claude Code
+// hook: its own plugin already sends that event.
+func Map(raw []byte, via string, now time.Time, newID func() string) (ev Event, ok bool, err error) {
 	var in input
 	if err := json.Unmarshal(raw, &in); err != nil {
 		return Event{}, false, err
+	}
+	if via == ViaClaude && in.CursorVersion != nil {
+		return Event{}, false, nil
 	}
 	kind, known := kinds[in.HookEventName]
 	if !known {
@@ -80,7 +92,7 @@ func Map(raw []byte, now time.Time, newID func() string) (ev Event, ok bool, err
 		return Event{}, false, nil
 	}
 	tool := "claude-code"
-	if in.CursorVersion != nil {
+	if via == ViaCursor || (via == "" && in.CursorVersion != nil) {
 		tool = "cursor"
 	}
 	ev = Event{

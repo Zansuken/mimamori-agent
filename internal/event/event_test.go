@@ -17,6 +17,15 @@ func fixedID() string { return "evt_test" }
 // The fixtures are shared with packages/protocol, which checks every .expected.json against its schema.
 const contract = "../../testdata/contract"
 
+// viaFor is the --via a fixture's hook runs with: its folder under hooks/, or its name's prefix under ignored/.
+func viaFor(path string) string {
+	name := filepath.Base(path)
+	if filepath.Base(filepath.Dir(path)) == "cursor" || strings.HasPrefix(name, "cursor-") {
+		return ViaCursor
+	}
+	return ViaClaude
+}
+
 func TestMapMatchesTheContract(t *testing.T) {
 	inputs, _ := filepath.Glob(filepath.Join(contract, "hooks", "*", "*.input.json"))
 	if len(inputs) == 0 {
@@ -25,7 +34,7 @@ func TestMapMatchesTheContract(t *testing.T) {
 	for _, path := range inputs {
 		t.Run(path, func(t *testing.T) {
 			raw := read(t, path)
-			ev, ok, err := Map(raw, fixedNow, fixedID)
+			ev, ok, err := Map(raw, viaFor(path), fixedNow, fixedID)
 			if err != nil || !ok {
 				t.Fatalf("Map: ok=%v err=%v", ok, err)
 			}
@@ -43,8 +52,11 @@ func TestMapMatchesTheContract(t *testing.T) {
 
 func TestMapIgnoresHooksItDoesNotFollow(t *testing.T) {
 	inputs, _ := filepath.Glob(filepath.Join(contract, "ignored", "*.input.json"))
+	if len(inputs) == 0 {
+		t.Fatal("no ignored fixtures found")
+	}
 	for _, path := range inputs {
-		_, ok, err := Map(read(t, path), fixedNow, fixedID)
+		_, ok, err := Map(read(t, path), viaFor(path), fixedNow, fixedID)
 		if err != nil || ok {
 			t.Errorf("%s: want ignored, got ok=%v err=%v", path, ok, err)
 		}
@@ -54,14 +66,50 @@ func TestMapIgnoresHooksItDoesNotFollow(t *testing.T) {
 // Ironclad rule: every fixture hides content in strings containing SECRET. None may reach an event.
 func TestMapNeverLeaksContent(t *testing.T) {
 	inputs, _ := filepath.Glob(filepath.Join(contract, "*", "*", "*.input.json"))
-	for _, path := range inputs {
-		ev, ok, _ := Map(read(t, path), fixedNow, fixedID)
+	ignored, _ := filepath.Glob(filepath.Join(contract, "ignored", "*.input.json"))
+	for _, path := range append(inputs, ignored...) {
+		ev, ok, _ := Map(read(t, path), "", fixedNow, fixedID)
 		if !ok {
 			continue
 		}
 		out, _ := json.Marshal(ev)
 		if strings.Contains(string(out), "SECRET") {
 			t.Errorf("%s: content leaked into %s", path, out)
+		}
+	}
+}
+
+// Cursor runs the Claude Code hooks it finds with its own input, cursor_version included (MIM-16). The Cursor plugin
+// already sends that event, so a --via claude hook drops it: nothing is counted twice (decision 0015).
+func TestMapDropsAClaudeCodeHookRunByCursor(t *testing.T) {
+	raw := []byte(`{"conversation_id":"conv-9","session_id":"conv-9","hook_event_name":"Stop","cursor_version":"3.33.23"}`)
+	if _, ok, err := Map(raw, ViaClaude, fixedNow, fixedID); err != nil || ok {
+		t.Fatalf("want dropped, got ok=%v err=%v", ok, err)
+	}
+	ev, ok, err := Map(raw, ViaCursor, fixedNow, fixedID)
+	if err != nil || !ok || ev.Tool != "cursor" {
+		t.Fatalf("--via cursor: want a cursor event, got %+v ok=%v err=%v", ev, ok, err)
+	}
+}
+
+func TestMapViaCursorSetsTheToolWithoutCursorVersion(t *testing.T) {
+	raw := []byte(`{"conversation_id":"conv-9","hook_event_name":"stop"}`)
+	ev, ok, err := Map(raw, ViaCursor, fixedNow, fixedID)
+	if err != nil || !ok || ev.Tool != "cursor" {
+		t.Fatalf("want a cursor event, got %+v ok=%v err=%v", ev, ok, err)
+	}
+}
+
+// Without --via (a hook written before it existed), cursor_version decides, as before.
+func TestMapWithoutViaReadsCursorVersion(t *testing.T) {
+	cases := map[string]string{
+		`{"session_id":"s","hook_event_name":"Stop"}`:                            "claude-code",
+		`{"session_id":"s","hook_event_name":"Stop","cursor_version":"3.33.23"}`: "cursor",
+	}
+	for raw, want := range cases {
+		ev, ok, err := Map([]byte(raw), "", fixedNow, fixedID)
+		if err != nil || !ok || ev.Tool != want {
+			t.Errorf("%s: want %s, got %+v ok=%v err=%v", raw, want, ev, ok, err)
 		}
 	}
 }

@@ -1,0 +1,12 @@
+{
+  "name": "mimamori",
+  "owner": { "name": "Mimamori", "url": "https://mimamori.dev" },
+  "description": "Mimamori's plugin, written by mima install.",
+  "plugins": [
+    {
+      "name": "mimamori",
+      "source": "./plugins/mimamori",
+      "description": "Sends this machine's agent activity, metadata only, to your Mimamori team."
+    }
+  ]
+}

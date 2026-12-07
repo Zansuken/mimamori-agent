@@ -25,7 +25,28 @@ Then `mima login` and `mima install`.
 `mima login` opens a page where you approve this machine for your team. It sends the machine's short
 hostname (or the name given with `--name`) and its OS, once; the token it gets back is kept in
 `~/.mimamori/credentials.json`, readable by you only. `--api <url>` (or `MIMA_API`) points it at
-another Mimamori, such as a staging one. `mima status` checks the link.
+another Mimamori, such as a staging one.
+
+`mima install` adds Mimamori's plugin to the tools it finds, after listing what it will change and
+asking (`--yes` skips the question):
+
+- Claude Code: a local marketplace in `~/.mimamori/plugin`, added with `claude plugin marketplace add`
+  and `claude plugin install mimamori@mimamori`. Without the `claude` command, the same two entries
+  (`extraKnownMarketplaces`, `enabledPlugins`) go into `~/.claude/settings.json`, after a backup.
+- Cursor: the plugin in `~/.cursor/plugins/local/mimamori`. Reload the Cursor window afterwards.
+
+Every hook runs `~/.mimamori/bin/mima`; `mima install` copies itself there when it runs from
+elsewhere. Run it again after a new `mima` to refresh the binary and the plugins. `mima uninstall`
+removes Mimamori's plugin entries and folders, nothing else. `mima status` shows the link, each
+plugin, the last send and the events waiting.
+
+## How events travel
+
+The hook never touches the network: it appends the event to `~/.mimamori/spool/events.jsonl` and
+returns in a few milliseconds. If no sender runs, it starts `mima flush` in the background, which
+posts the events in batches, waits out network failures (up to 30 seconds between attempts), drops
+events older than 10 minutes, and exits once the spool is empty. A hook prints nothing for Claude
+Code and `{}` for Cursor, and always exits 0.
 
 ## Develop
 

@@ -1,0 +1,69 @@
+// Package hook is `mima hook --via <claude|cursor>`, run by the plugins on every agent event.
+//
+// Ironclad rule 2: the hook never slows or breaks an agent. It never touches the network: it maps the event (metadata
+// only), appends it to the spool, starts `mima flush` in the background if no sender runs, and returns. It prints
+// nothing for Claude Code and {} for Cursor (the answer tested in MIM-16), whatever happens, and never panics out.
+package hook
+
+import (
+	"encoding/json"
+	"io"
+	"time"
+
+	"github.com/Zansuken/mimamori-agent/internal/credentials"
+	"github.com/Zansuken/mimamori-agent/internal/event"
+	"github.com/Zansuken/mimamori-agent/internal/spool"
+	"github.com/Zansuken/mimamori-agent/internal/state"
+)
+
+// MaxInput bounds what the hook reads from the tool.
+const MaxInput = 1 << 20
+
+// Options are what the hook runs with. Tests replace the clock, the ids and the sender's start.
+type Options struct {
+	Via         string // event.ViaClaude, event.ViaCursor, or "" for a hook written before --via
+	Stdin       io.Reader
+	Stdout      io.Writer
+	Home        string
+	Now         func() time.Time
+	NewID       func() string
+	StartSender func() error // starts `mima flush` detached
+}
+
+// Run handles one hook call. It never returns an error: the agent must not notice Mimamori.
+func Run(opts Options) {
+	defer func() {
+		_ = recover()
+		if opts.Via == event.ViaCursor {
+			_, _ = io.WriteString(opts.Stdout, "{}")
+		}
+	}()
+	queue(opts)
+}
+
+func queue(opts Options) {
+	raw, err := io.ReadAll(io.LimitReader(opts.Stdin, MaxInput))
+	if err != nil {
+		return
+	}
+	now := opts.Now()
+	ev, ok, err := event.Map(raw, opts.Via, now, opts.NewID)
+	if err != nil || !ok {
+		return
+	}
+	creds, err := credentials.Load(opts.Home)
+	if err != nil || state.Load(opts.Home).Unlinked(*creds) {
+		return
+	}
+	line, err := json.Marshal(ev)
+	if err != nil {
+		return
+	}
+	dir := spool.Dir(opts.Home)
+	if err := spool.Append(dir, line); err != nil {
+		return
+	}
+	if !spool.Held(dir, now) {
+		_ = opts.StartSender()
+	}
+}
