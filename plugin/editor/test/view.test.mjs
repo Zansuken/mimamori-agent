@@ -56,19 +56,15 @@ test("waiting sessions come first, oldest first, then each member, the signed-in
 	)
 })
 
-test("a session's line names the member, project, state, tool and how long", () => {
-	const line = sessionLine(
-		session("1", "u-ada", "waiting", ago(4), { tool: "grok", toolName: "Bash" }),
-		members,
-		"u-me",
-		now,
-	)
-	assert.equal(line.label, "acme · Ada")
-	assert.equal(line.description, "Waiting for someone · Grok · 4 min · using Bash")
-	assert.equal(
-		sessionLine(session("2", "u-x", "idle", ago(0), { project: null }), members, "u-me", now).label,
-		"No project · Someone new",
-	)
+test("a session's line: the project under a member, the member too under Look at now; the tools in the tooltip", () => {
+	const waiting = session("1", "u-ada", "waiting", ago(4), { tool: "grok", toolName: "Bash" })
+	const underAda = sessionLine(waiting, members, "u-me", { now })
+	assert.equal(underAda.label, "acme")
+	assert.equal(underAda.description, "Waiting for someone · 4 min")
+	assert.equal(underAda.tooltip, "acme · Ada\nWaiting for someone for 4 min\nGrok, using Bash")
+	assert.equal(sessionLine(waiting, members, "u-me", { withMember: true, now }).label, "acme · Ada")
+	const unknown = session("2", "u-x", "idle", ago(0), { project: null })
+	assert.equal(sessionLine(unknown, members, "u-me", { withMember: true, now }).label, "No project · Someone new")
 })
 
 test("the status bar counts the sessions waiting, and hides when none do", () => {

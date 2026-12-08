@@ -61,11 +61,11 @@ class TeamTree {
 			item.description = String(element.group.sessions.length)
 			return item
 		}
-		const line = view.sessionLine(element.session, this.members, this.me)
+		const line = view.sessionLine(element.session, this.members, this.me, { withMember: element.parent === "waiting" })
 		const item = new vscode.TreeItem(line.label, vscode.TreeItemCollapsibleState.None)
 		item.id = `${element.parent}/${element.session.key}`
 		item.description = line.description
-		item.tooltip = `${line.label}\n${line.description}`
+		item.tooltip = line.tooltip
 		item.iconPath = new vscode.ThemeIcon(line.icon[0], new vscode.ThemeColor(line.icon[1]))
 		item.command = { command: "mimamori.openTeam", title: "Open the Team page" }
 		return item

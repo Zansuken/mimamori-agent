@@ -86,13 +86,18 @@ function tree(sessions, members, me) {
 	return groups
 }
 
-/** One session's line: who and where, then what and since when. */
-function sessionLine(session, members, me, now = Date.now()) {
+/**
+ * One session's line. Under a member, the project only; under "Look at now", the project and the member. Then the state
+ * and how long, short enough for a narrow side bar; the tool and the agent's current tool go to the tooltip.
+ */
+function sessionLine(session, members, me, { withMember = false, now = Date.now() } = {}) {
 	const who = session.userId === me ? "You" : (members.find((m) => m.userId === session.userId)?.name ?? "Someone new")
-	const tool = session.toolName ? ` · using ${session.toolName}` : ""
+	const project = session.project ?? "No project"
+	const using = session.toolName ? `, using ${session.toolName}` : ""
 	return {
-		label: `${session.project ?? "No project"} · ${who}`,
-		description: `${stateLabel(session.state)} · ${toolLabel(session.tool)} · ${durationLabel(session.since, now)}${tool}`,
+		label: withMember ? `${project} · ${who}` : project,
+		description: `${stateLabel(session.state)} · ${durationLabel(session.since, now)}`,
+		tooltip: `${project} · ${who}\n${stateLabel(session.state)} for ${durationLabel(session.since, now)}\n${toolLabel(session.tool)}${using}`,
 		icon: STATE_ICONS[session.state] ?? STATE_ICONS.idle,
 	}
 }
