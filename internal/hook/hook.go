@@ -10,6 +10,7 @@ import (
 	"io"
 	"time"
 
+	"github.com/Zansuken/mimamori-agent/internal/chat"
 	"github.com/Zansuken/mimamori-agent/internal/credentials"
 	"github.com/Zansuken/mimamori-agent/internal/event"
 	"github.com/Zansuken/mimamori-agent/internal/spool"
@@ -52,8 +53,13 @@ func queue(opts Options) {
 		return
 	}
 	creds, err := credentials.Load(opts.Home)
-	if err != nil || state.Load(opts.Home).Unlinked(*creds) {
+	st := state.Load(opts.Home)
+	if err != nil || st.Unlinked(*creds) {
 		return
+	}
+	// The chat is shared (decision 0027): note where the transcript is, for flush. Nothing is read or sent here.
+	if st.Chat {
+		chat.Track(opts.Home, raw, ev.Tool, ev.Session)
 	}
 	line, err := json.Marshal(ev)
 	if err != nil {

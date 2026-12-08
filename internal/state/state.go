@@ -23,6 +23,8 @@ type State struct {
 	LastSend *Send `json:"lastSend,omitempty"`
 	// UnlinkedMachine is the machine id the server refused (401). A new `mima login` brings a new id, which clears it.
 	UnlinkedMachine *string `json:"unlinkedMachine,omitempty"`
+	// Chat: the server said the member's agents' chat may be sent (decision 0027). Off until it says so.
+	Chat bool `json:"chat,omitempty"`
 }
 
 // Path is where the state lives, given the home folder.

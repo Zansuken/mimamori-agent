@@ -3,10 +3,12 @@ package hook
 import (
 	"bytes"
 	"encoding/json"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/Zansuken/mimamori-agent/internal/chat"
 	"github.com/Zansuken/mimamori-agent/internal/credentials"
 	"github.com/Zansuken/mimamori-agent/internal/event"
 	"github.com/Zansuken/mimamori-agent/internal/spool"
@@ -171,5 +173,34 @@ func TestTheHookNeverFailsTheAgent(t *testing.T) {
 	})
 	if out.String() != "{}" {
 		t.Errorf("after a panic, printed %q", out.String())
+	}
+}
+
+func TestTheHookNotesTheTranscriptOnlyWhileTheChatIsShared(t *testing.T) {
+	const withTranscript = `{"session_id":"sess-1","cwd":"/Users/ada/code/acme-api","hook_event_name":"Stop","transcript_path":"/Users/ada/.claude/projects/x/sess-1.jsonl"}`
+	home := linkedHome(t)
+	run(home, event.ViaClaude, withTranscript, &starter{})
+	if notes, _ := filepath.Glob(filepath.Join(chat.Dir(home), "*.json")); len(notes) != 0 {
+		t.Fatalf("noted while not shared: %v", notes)
+	}
+	if err := state.Save(home, state.State{Chat: true}); err != nil {
+		t.Fatal(err)
+	}
+	run(home, event.ViaClaude, withTranscript, &starter{})
+	notes, _ := filepath.Glob(filepath.Join(chat.Dir(home), "*.json"))
+	if len(notes) != 1 {
+		t.Fatalf("notes: %v", notes)
+	}
+	// The event itself still carries no path.
+	for _, ev := range queued(t, home) {
+		raw, _ := json.Marshal(ev)
+		if strings.Contains(string(raw), "jsonl") || strings.Contains(string(raw), "/Users") {
+			t.Errorf("an event carries a path: %s", raw)
+		}
+	}
+	// Cursor's transcript is not read (spec MIM-8).
+	run(home, event.ViaCursor, `{"conversation_id":"c1","hook_event_name":"stop","cursor_version":"3","transcript_path":"/Users/ada/.cursor/c1.txt"}`, &starter{})
+	if notes, _ := filepath.Glob(filepath.Join(chat.Dir(home), "*.json")); len(notes) != 1 {
+		t.Errorf("Cursor's transcript was noted: %v", notes)
 	}
 }

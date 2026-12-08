@@ -6,6 +6,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"io"
 	"net/http"
 	"time"
 
@@ -37,8 +38,20 @@ func (r Result) Code() string {
 
 func (r Result) String() string { return r.Code() }
 
+// Reply is what an accepted batch's answer says besides the counts.
+type Reply struct {
+	// Chat: the member's agents' chat may be sent (decision 0027). Nil when the answer did not say.
+	Chat *bool `json:"chat"`
+}
+
 // Batch posts events in one request (packages/protocol, EventBatch).
 func Batch(ctx context.Context, client *http.Client, creds credentials.Credentials, events []event.Event) Result {
+	result, _ := BatchReply(ctx, client, creds, events)
+	return result
+}
+
+// BatchReply is Batch, with what the server's answer says when it accepts the batch.
+func BatchReply(ctx context.Context, client *http.Client, creds credentials.Credentials, events []event.Event) (Result, Reply) {
 	if events == nil {
 		events = []event.Event{}
 	}
@@ -46,27 +59,37 @@ func Batch(ctx context.Context, client *http.Client, creds credentials.Credentia
 		Events []event.Event `json:"events"`
 	}{events})
 	if err != nil {
-		return Invalid
+		return Invalid, Reply{}
 	}
 	ctx, cancel := context.WithTimeout(ctx, RequestTimeout)
 	defer cancel()
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, creds.API+"/api/events", bytes.NewReader(body))
 	if err != nil {
-		return Invalid
+		return Invalid, Reply{}
 	}
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("Authorization", "Bearer "+creds.Token)
 	res, err := client.Do(req)
 	if err != nil {
-		return Retry
+		return Retry, Reply{}
 	}
 	defer func() { _ = res.Body.Close() }()
+	result := Of(res.StatusCode)
+	var reply Reply
+	if result == Accepted {
+		_ = json.NewDecoder(io.LimitReader(res.Body, 4096)).Decode(&reply)
+	}
+	return result, reply
+}
+
+// Of reads an answer's status code.
+func Of(status int) Result {
 	switch {
-	case res.StatusCode >= 200 && res.StatusCode < 300:
+	case status >= 200 && status < 300:
 		return Accepted
-	case res.StatusCode == http.StatusUnauthorized:
+	case status == http.StatusUnauthorized:
 		return Unlinked
-	case res.StatusCode == http.StatusTooManyRequests, res.StatusCode == http.StatusRequestTimeout, res.StatusCode >= 500:
+	case status == http.StatusTooManyRequests, status == http.StatusRequestTimeout, status >= 500:
 		return Retry
 	default:
 		return Invalid

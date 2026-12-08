@@ -10,6 +10,7 @@ import (
 	"os"
 	"time"
 
+	"github.com/Zansuken/mimamori-agent/internal/chat"
 	"github.com/Zansuken/mimamori-agent/internal/credentials"
 	"github.com/Zansuken/mimamori-agent/internal/event"
 	"github.com/Zansuken/mimamori-agent/internal/send"
@@ -68,6 +69,9 @@ func Run(ctx context.Context, opts Options) error {
 			return err
 		}
 		err = drain(ctx, opts, dir, lock)
+		if err == nil {
+			sendChat(ctx, opts)
+		}
 		_ = lock.Release()
 		if err != nil {
 			return err
@@ -150,8 +154,8 @@ func (s *sender) sendBatch(ctx context.Context, batch []event.Event) error {
 		if err := s.lock.Refresh(now); err != nil {
 			return err
 		}
-		result := send.Batch(ctx, s.opts.Client, s.creds, batch)
-		s.record(now, result, len(batch))
+		result, reply := send.BatchReply(ctx, s.opts.Client, s.creds, batch)
+		s.record(now, result, len(batch), reply)
 		switch result {
 		case send.Accepted, send.Invalid:
 			return nil
@@ -165,14 +169,44 @@ func (s *sender) sendBatch(ctx context.Context, batch []event.Event) error {
 	}
 }
 
-func (s *sender) record(now time.Time, result send.Result, events int) {
+func (s *sender) record(now time.Time, result send.Result, events int, reply send.Reply) {
 	st := state.Load(s.opts.Home)
 	st.LastSend = &state.Send{At: now.UTC(), Result: result.Code(), Events: events}
+	if reply.Chat != nil {
+		st.Chat = *reply.Chat
+		if !st.Chat {
+			chat.Forget(s.opts.Home)
+		}
+	}
 	if result == send.Unlinked {
 		id := s.creds.MachineID
 		st.UnlinkedMachine = &id
 	}
 	_ = state.Save(s.opts.Home, st)
+}
+
+// sendChat posts what is new in the shared chat's transcripts, once the events are sent (decision 0027). It runs while
+// flush holds the lock, so one sender reads the notes at a time.
+func sendChat(ctx context.Context, opts Options) {
+	st := state.Load(opts.Home)
+	if !st.Chat {
+		return
+	}
+	creds, err := credentials.Load(opts.Home)
+	if err != nil || st.Unlinked(*creds) {
+		return
+	}
+	switch chat.Send(ctx, opts.Client, opts.Home, *creds, opts.Clock.Now()) {
+	case chat.Off:
+		st = state.Load(opts.Home)
+		st.Chat = false
+		_ = state.Save(opts.Home, st)
+	case chat.Unlinked:
+		st = state.Load(opts.Home)
+		id := creds.MachineID
+		st.UnlinkedMachine = &id
+		_ = state.Save(opts.Home, st)
+	}
 }
 
 // parse reads the queued events. A line that is not an event is skipped: the server would refuse the whole batch.

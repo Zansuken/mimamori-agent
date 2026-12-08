@@ -6,11 +6,14 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"reflect"
 	"sync"
 	"testing"
 	"time"
 
+	"github.com/Zansuken/mimamori-agent/internal/chat"
 	"github.com/Zansuken/mimamori-agent/internal/credentials"
 	"github.com/Zansuken/mimamori-agent/internal/event"
 	"github.com/Zansuken/mimamori-agent/internal/send"
@@ -236,5 +239,62 @@ func TestFlushDropsTheSpoolOfAMachineNeverLinked(t *testing.T) {
 	run(t, home, a, &fakeClock{now: t0})
 	if len(a.batches) != 0 || spool.Count(spool.Dir(home)) != 0 {
 		t.Error("events of an unlinked machine were sent or kept")
+	}
+}
+
+// chatAPI plays /api/events answering `chat` as told, and /api/chat, recording the chat's message ids.
+func chatAPI(t *testing.T, shared bool) (*httptest.Server, *[]string) {
+	var mu sync.Mutex
+	var sent []string
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		defer mu.Unlock()
+		if r.URL.Path == "/api/chat" {
+			var body struct{ Messages []struct{ ID string } }
+			_ = json.NewDecoder(r.Body).Decode(&body)
+			for _, m := range body.Messages {
+				sent = append(sent, m.ID)
+			}
+			w.WriteHeader(http.StatusAccepted)
+			return
+		}
+		w.WriteHeader(http.StatusAccepted)
+		_, _ = fmt.Fprintf(w, `{"accepted":1,"ignored":0,"chat":%v}`, shared)
+	}))
+	t.Cleanup(server.Close)
+	return server, &sent
+}
+
+func TestFlushFollowsTheServersChatSwitchAndSendsTheChatAfterTheEvents(t *testing.T) {
+	server, sent := chatAPI(t, true)
+	home := t.TempDir()
+	_ = credentials.Save(home, credentials.Credentials{API: server.URL, Token: "mima_test", MachineID: "m1"})
+	transcript := filepath.Join(t.TempDir(), "s.jsonl")
+	_ = os.WriteFile(transcript, []byte(`{"type":"user","uuid":"u1","timestamp":"t","message":{"content":"hi"}}`+"\n"), 0o600)
+	chat.Track(home, []byte(`{"transcript_path":"`+transcript+`"}`), "claude-code", "s")
+
+	queue(t, home, t0, "evt_1")
+	opts := Options{Home: home, Client: server.Client(), Clock: &fakeClock{now: t0}}
+	if err := Run(context.Background(), opts); err != nil {
+		t.Fatal(err)
+	}
+	if !state.Load(home).Chat {
+		t.Error("the server's chat: true was not kept")
+	}
+	if !reflect.DeepEqual(*sent, []string{"u1"}) {
+		t.Errorf("chat sent: %v", *sent)
+	}
+
+	off, _ := chatAPI(t, false)
+	_ = credentials.Save(home, credentials.Credentials{API: off.URL, Token: "mima_test", MachineID: "m1"})
+	queue(t, home, t0, "evt_2")
+	if err := Run(context.Background(), Options{Home: home, Client: off.Client(), Clock: &fakeClock{now: t0}}); err != nil {
+		t.Fatal(err)
+	}
+	if state.Load(home).Chat {
+		t.Error("chat still on")
+	}
+	if _, err := os.Stat(chat.Dir(home)); !os.IsNotExist(err) {
+		t.Error("the notes were kept")
 	}
 }
