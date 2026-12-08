@@ -34,9 +34,12 @@ type Event struct {
 	ToolName *string `json:"toolName"`
 }
 
-// input lists the only hook fields Map reads. Claude Code uses snake_case ids; Cursor adds its own.
+// input lists the only hook fields Map reads. Claude Code uses snake_case ids; Cursor adds its own. The grok terminal
+// runs Claude Code plugins and sends both Claude's snake_case fields and its own camelCase ones (MIM-18).
 type input struct {
 	HookEventName  string   `json:"hook_event_name"`
+	GrokEventName  string   `json:"hookEventName"`
+	Reason         string   `json:"reason"`
 	SessionID      string   `json:"session_id"`
 	ConversationID string   `json:"conversation_id"`
 	Cwd            string   `json:"cwd"`
@@ -69,9 +72,19 @@ var kinds = map[string]string{
 	"preCompact":         "compact",
 }
 
+// grokToolNames gives the grok terminal's tools the names of their Claude Code equivalents (MIM-18 saw these four).
+// Any other name is kept as grok sends it.
+var grokToolNames = map[string]string{
+	"run_terminal_command": "Bash",
+	"read_file":            "Read",
+	"grep":                 "Grep",
+	"list_dir":             "LS",
+}
+
 // Map builds the event for a hook input, given the plugin the hook comes from (ViaClaude, ViaCursor, or "" for a hook
-// written before --via existed). ok is false when Mimamori does not follow the hook, and when Cursor runs a Claude Code
-// hook: its own plugin already sends that event.
+// written before --via existed). ok is false when Mimamori does not follow the hook, when Cursor runs a Claude Code
+// hook (its own plugin already sends that event), and for the Stop grok sends after SessionEnd. A Claude Code hook run
+// by the grok terminal, told apart by grok's own `hookEventName` field, gives tool `grok` (decision 0021).
 func Map(raw []byte, via string, now time.Time, newID func() string) (ev Event, ok bool, err error) {
 	var in input
 	if err := json.Unmarshal(raw, &in); err != nil {
@@ -94,6 +107,12 @@ func Map(raw []byte, via string, now time.Time, newID func() string) (ev Event, 
 	tool := "claude-code"
 	if via == ViaCursor || (via == "" && in.CursorVersion != nil) {
 		tool = "cursor"
+	} else if in.GrokEventName != "" {
+		tool = "grok"
+		// grok ends every session with a second Stop, after SessionEnd: the session has already stopped.
+		if kind == "stop" && in.Reason == "shutdown" {
+			return Event{}, false, nil
+		}
 	}
 	ev = Event{
 		V:       ProtocolVersion,
@@ -106,6 +125,9 @@ func Map(raw []byte, via string, now time.Time, newID func() string) (ev Event, 
 	}
 	if (kind == "tool-start" || kind == "tool-end") && in.ToolName != "" {
 		name := in.ToolName
+		if renamed, ok := grokToolNames[name]; ok && tool == "grok" {
+			name = renamed
+		}
 		if len(name) > maxToolNameLength {
 			name = name[:maxToolNameLength]
 		}

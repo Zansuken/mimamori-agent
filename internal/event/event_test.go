@@ -135,3 +135,26 @@ func roundTrip(t *testing.T, ev Event) map[string]any {
 	}
 	return got
 }
+
+// A Claude Code hook run by the grok terminal is told apart by grok's own hookEventName field (decision 0021).
+func TestMapTellsGrokFromClaudeCode(t *testing.T) {
+	grok := read(t, filepath.Join(contract, "hooks", "grok", "pre-tool-use.input.json"))
+	var fields map[string]any
+	if err := json.Unmarshal(grok, &fields); err != nil {
+		t.Fatal(err)
+	}
+	delete(fields, "hookEventName")
+	claude, _ := json.Marshal(fields)
+	for _, c := range []struct {
+		raw            []byte
+		tool, toolName string
+	}{{grok, "grok", "Bash"}, {claude, "claude-code", "run_terminal_command"}} {
+		ev, ok, err := Map(c.raw, ViaClaude, fixedNow, fixedID)
+		if err != nil || !ok {
+			t.Fatalf("Map: ok=%v err=%v", ok, err)
+		}
+		if ev.Tool != c.tool || ev.ToolName == nil || *ev.ToolName != c.toolName {
+			t.Errorf("got tool %q toolName %v, want %q %q", ev.Tool, ev.ToolName, c.tool, c.toolName)
+		}
+	}
+}
