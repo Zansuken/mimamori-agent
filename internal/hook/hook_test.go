@@ -198,9 +198,9 @@ func TestTheHookNotesTheTranscriptOnlyWhileTheChatIsShared(t *testing.T) {
 			t.Errorf("an event carries a path: %s", raw)
 		}
 	}
-	// Cursor's transcript is not read (spec MIM-8).
-	run(home, event.ViaCursor, `{"conversation_id":"c1","hook_event_name":"stop","cursor_version":"3","transcript_path":"/Users/ada/.cursor/c1.txt"}`, &starter{})
-	if notes, _ := filepath.Glob(filepath.Join(chat.Dir(home), "*.json")); len(notes) != 1 {
-		t.Errorf("Cursor's transcript was noted: %v", notes)
+	// Cursor's transcript is noted too (MIM-23).
+	run(home, event.ViaCursor, `{"conversation_id":"c1","hook_event_name":"stop","cursor_version":"3","transcript_path":"/Users/ada/.cursor/c1.jsonl"}`, &starter{})
+	if notes, _ := filepath.Glob(filepath.Join(chat.Dir(home), "*.json")); len(notes) != 2 {
+		t.Errorf("Cursor's transcript was not noted: %v", notes)
 	}
 }

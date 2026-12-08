@@ -14,11 +14,11 @@ every fixture hides content in strings containing `SECRET`, and none may reach a
 (`internal/event/event_test.go`).
 
 **Shared chat, off by default.** When the team's owner allows agent chats and you turn on "Share my
-agents' chat" in the app, `mima` also sends your Claude Code sessions' prompts, the agent's text
+agents' chat" in the app, `mima` also sends your Claude Code, grok and Cursor sessions' prompts, the agent's text
 replies and the names of the tools it calls, read from the session's transcript. Never a tool's
 input or output (commands, file content, diffs), never thinking, never a path. The server keeps the
 last 200 messages of each session for at most 24 hours, and deletes them when either switch is
-turned off. The tests enforce what is kept (`internal/chat/transcript_test.go`).
+turned off. The tests enforce what is kept (`internal/chat/*_test.go`).
 
 ## Install
 

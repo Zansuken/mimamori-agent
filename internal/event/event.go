@@ -81,6 +81,14 @@ var grokToolNames = map[string]string{
 	"list_dir":             "LS",
 }
 
+// GrokToolName gives a grok tool its Claude Code name when MIM-18 saw it, else keeps it.
+func GrokToolName(name string) string {
+	if renamed, ok := grokToolNames[name]; ok {
+		return renamed
+	}
+	return name
+}
+
 // Map builds the event for a hook input, given the plugin the hook comes from (ViaClaude, ViaCursor, or "" for a hook
 // written before --via existed). ok is false when Mimamori does not follow the hook, when Cursor runs a Claude Code
 // hook (its own plugin already sends that event), and for the Stop grok sends after SessionEnd. A Claude Code hook run
@@ -125,8 +133,8 @@ func Map(raw []byte, via string, now time.Time, newID func() string) (ev Event, 
 	}
 	if (kind == "tool-start" || kind == "tool-end") && in.ToolName != "" {
 		name := in.ToolName
-		if renamed, ok := grokToolNames[name]; ok && tool == "grok" {
-			name = renamed
+		if tool == "grok" {
+			name = GrokToolName(name)
 		}
 		if len(name) > maxToolNameLength {
 			name = name[:maxToolNameLength]

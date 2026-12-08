@@ -168,11 +168,11 @@ func TestANoteWhoseTranscriptIsOldOrGoneIsDeleted(t *testing.T) {
 	}
 }
 
-func TestTrackNotesOnceAndOnlyClaudeCode(t *testing.T) {
+func TestTrackNotesOnceAndOnlyTheKnownTools(t *testing.T) {
 	home := t.TempDir()
 	Track(home, []byte(`{"transcript_path":"/a/one.jsonl"}`), "claude-code", "s")
 	Track(home, []byte(`{"transcript_path":"/a/two.jsonl"}`), "claude-code", "s")
-	Track(home, []byte(`{"transcript_path":"/a/c.jsonl"}`), "cursor", "c")
+	Track(home, []byte(`{"transcript_path":"/a/x.jsonl"}`), "other", "o")
 	Track(home, []byte(`{"transcript_path":"relative.jsonl"}`), "claude-code", "r")
 	notes, _ := filepath.Glob(filepath.Join(Dir(home), "*.json"))
 	if len(notes) != 1 {
@@ -181,6 +181,11 @@ func TestTrackNotesOnceAndOnlyClaudeCode(t *testing.T) {
 	note, _ := load(notes[0])
 	if note.Path != "/a/one.jsonl" || note.Offset != 0 {
 		t.Errorf("note %+v", note)
+	}
+	Track(home, []byte(`{"transcript_path":"/a/c.jsonl"}`), "cursor", "c")
+	Track(home, []byte(`{"transcript_path":"/a/g/chat_history.jsonl"}`), "grok", "g")
+	if notes, _ := filepath.Glob(filepath.Join(Dir(home), "*.json")); len(notes) != 3 {
+		t.Errorf("notes: %v", notes)
 	}
 }
 

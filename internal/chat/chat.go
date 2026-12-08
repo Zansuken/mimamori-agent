@@ -47,7 +47,7 @@ func notePath(home, tool, session string) string {
 	return filepath.Join(Dir(home), hex.EncodeToString(sum[:12])+".json")
 }
 
-// transcriptOf reads the transcript's path from a hook's input. Only Claude Code's transcript is read (spec MIM-8).
+// transcriptOf reads the transcript's path from a hook's input.
 func transcriptOf(raw []byte) string {
 	var in struct {
 		TranscriptPath string `json:"transcript_path"`
@@ -56,10 +56,9 @@ func transcriptOf(raw []byte) string {
 	return in.TranscriptPath
 }
 
-// Track notes the session's transcript, once, for flush to read. Called by the hook while the chat is shared, for
-// Claude Code only. It writes a small file at most once per session and never reads the transcript.
+// Track notes the session's transcript, once, for flush to read. Called by the hook while the chat is shared. It writes a small file at most once per session and never reads the transcript.
 func Track(home string, raw []byte, tool, session string) {
-	if tool != "claude-code" || session == "" {
+	if session == "" || (tool != "claude-code" && tool != "cursor" && tool != "grok") {
 		return
 	}
 	path := notePath(home, tool, session)
@@ -98,12 +97,12 @@ notes:
 			_ = os.Remove(path)
 			continue
 		}
-		info, err := os.Stat(note.Path)
+		info, err := os.Stat(source(note))
 		if err != nil || now.Sub(info.ModTime()) > Kept {
 			_ = os.Remove(path)
 			continue
 		}
-		messages, next, err := read(note.Path, note.Offset)
+		messages, next, err := read(note.Tool, source(note), note.Offset)
 		if err != nil {
 			continue
 		}
@@ -134,8 +133,35 @@ notes:
 	return Done
 }
 
-// read returns the messages of the whole lines after offset, and the offset after the last whole line.
-func read(path string, offset int64) ([]Message, int64, error) {
+// line is one whole line of a transcript and where it starts. Raw is nil for a line longer than maxLine, never read.
+type line struct {
+	Offset int64
+	Raw    []byte
+}
+
+// read returns the messages of the whole lines after offset, and the offset the next read starts from.
+func read(tool, path string, offset int64) ([]Message, int64, error) {
+	lines, next, err := readLines(path, offset)
+	if err != nil {
+		return nil, offset, err
+	}
+	switch tool {
+	case "cursor":
+		return parseCursorLines(lines), next, nil
+	case "grok":
+		messages, upTo := parseGrokLines(lines, next)
+		return messages, upTo, nil
+	default:
+		var messages []Message
+		for _, l := range lines {
+			messages = append(messages, Parse(l.Raw)...)
+		}
+		return messages, next, nil
+	}
+}
+
+// readLines returns the whole lines after offset, and the offset after the last whole line.
+func readLines(path string, offset int64) ([]line, int64, error) {
 	file, err := os.Open(path)
 	if err != nil {
 		return nil, offset, err
@@ -145,7 +171,7 @@ func read(path string, offset int64) ([]Message, int64, error) {
 		return nil, offset, err
 	}
 	reader := bufio.NewReaderSize(file, 64<<10)
-	var messages []Message
+	var lines []line
 	next := offset
 	for {
 		raw, err := reader.ReadSlice('\n')
@@ -157,35 +183,32 @@ func read(path string, offset int64) ([]Message, int64, error) {
 				size += int64(len(raw))
 			}
 			if err != nil {
-				return messages, next, nil
+				return lines, next, nil
 			}
-			next += size
+			l := line{Offset: next}
 			if size <= maxLine {
 				// Long but bounded: worth reading whole once.
-				messages = append(messages, readLineAt(path, next-size, size)...)
+				l.Raw = readAt(file, next, size)
 			}
+			lines = append(lines, l)
+			next += size
 			continue
 		}
 		if err != nil {
 			// The end, or a line still being written: it is read next time.
-			return messages, next, nil
+			return lines, next, nil
 		}
+		lines = append(lines, line{Offset: next, Raw: bytes.TrimSpace(bytes.Clone(raw))})
 		next += int64(len(raw))
-		messages = append(messages, Parse(bytes.TrimSpace(raw))...)
 	}
 }
 
-func readLineAt(path string, offset, size int64) []Message {
-	file, err := os.Open(path)
-	if err != nil {
-		return nil
-	}
-	defer func() { _ = file.Close() }()
+func readAt(file *os.File, offset, size int64) []byte {
 	raw := make([]byte, size)
 	if _, err := file.ReadAt(raw, offset); err != nil {
 		return nil
 	}
-	return Parse(bytes.TrimSpace(raw))
+	return bytes.TrimSpace(raw)
 }
 
 type answer int

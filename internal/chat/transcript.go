@@ -28,8 +28,8 @@ type Message struct {
 	Text string `json:"text"`
 }
 
-// line lists the only fields of a Claude Code transcript line that Parse reads.
-type line struct {
+// claudeLine lists the only fields of a Claude Code transcript line that Parse reads.
+type claudeLine struct {
 	Type             string `json:"type"`
 	UUID             string `json:"uuid"`
 	Timestamp        string `json:"timestamp"`
@@ -54,7 +54,7 @@ var tagged = regexp.MustCompile(`^\s*<[a-z][a-z-]*>`)
 // the person's prompts, the agent's text replies and the names of the tools it calls. A tool's input or result,
 // thinking, a subagent's line and any line Claude Code adds for itself give nothing.
 func Parse(raw []byte) []Message {
-	var l line
+	var l claudeLine
 	if json.Unmarshal(raw, &l) != nil || l.UUID == "" || l.IsSidechain || l.IsMeta || l.IsCompactSummary {
 		return nil
 	}
