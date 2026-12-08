@@ -1,0 +1,97 @@
+{
+	"name": "mimamori",
+	"displayName": "Mimamori",
+	"description": "Your team's coding agents, live: which work, which wait for someone. Written by mima install.",
+	"version": "__VERSION__",
+	"publisher": "mimamori",
+	"license": "SEE LICENSE IN LICENSE.md",
+	"type": "commonjs",
+	"engines": {
+		"vscode": "^1.90.0"
+	},
+	"categories": [
+		"Other"
+	],
+	"main": "./extension.js",
+	"activationEvents": [
+		"onStartupFinished"
+	],
+	"contributes": {
+		"configuration": {
+			"title": "Mimamori",
+			"properties": {
+				"mimamori.server": {
+					"type": "string",
+					"default": "__API__",
+					"description": "The Mimamori server. Written by mima install from the machine's link."
+				}
+			}
+		},
+		"commands": [
+			{
+				"command": "mimamori.signIn",
+				"title": "Sign In",
+				"category": "Mimamori"
+			},
+			{
+				"command": "mimamori.signOut",
+				"title": "Sign Out",
+				"category": "Mimamori"
+			},
+			{
+				"command": "mimamori.openTeam",
+				"title": "Open the Team Page",
+				"category": "Mimamori",
+				"icon": "$(link-external)"
+			}
+		],
+		"viewsContainers": {
+			"activitybar": [
+				{
+					"id": "mimamori",
+					"title": "Mimamori",
+					"icon": "media/eye.svg"
+				}
+			]
+		},
+		"views": {
+			"mimamori": [
+				{
+					"id": "mimamori.team",
+					"name": "Team"
+				}
+			]
+		},
+		"viewsWelcome": [
+			{
+				"view": "mimamori.team",
+				"contents": "See your team's agents here, live: which work, which wait for someone.\n[Sign in](command:mimamori.signIn)",
+				"when": "!mimamori.signedIn"
+			},
+			{
+				"view": "mimamori.team",
+				"contents": "No agent is running in your team right now.\n[Open the Team page](command:mimamori.openTeam)",
+				"when": "mimamori.signedIn"
+			}
+		],
+		"menus": {
+			"view/title": [
+				{
+					"command": "mimamori.openTeam",
+					"when": "view == mimamori.team",
+					"group": "navigation"
+				}
+			],
+			"commandPalette": [
+				{
+					"command": "mimamori.signIn",
+					"when": "!mimamori.signedIn"
+				},
+				{
+					"command": "mimamori.signOut",
+					"when": "mimamori.signedIn"
+				}
+			]
+		}
+	}
+}

@@ -10,5 +10,7 @@ import "embed"
 // Files: claude/ is a local Claude Code marketplace holding the plugin mimamori, written to ~/.mimamori/plugin;
 // cursor/ is the Cursor plugin, written to ~/.cursor/plugins/local/mimamori in the layout tested in MIM-16.
 //
-//go:embed all:claude all:cursor
+// editor/extension is the editor extension (MIM-4), packed into a VSIX by internal/install; editor/test is not shipped.
+//
+//go:embed all:claude all:cursor editor/extension
 var Files embed.FS

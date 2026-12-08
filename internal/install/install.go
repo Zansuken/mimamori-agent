@@ -64,6 +64,8 @@ type Options struct {
 	Confirm func(question string) bool
 	Yes     bool // --yes: no question
 	Now     func() time.Time
+	// EditorApps are where the editor's command may be when it is not on the PATH (see EditorApps).
+	EditorApps []string
 }
 
 // BinPath is where the hooks find mima.
@@ -85,6 +87,7 @@ type machine struct {
 	cursorFound bool
 	marketplace string
 	cursorDir   string
+	editorCLI   string // the Grok Build editor's command, or ""
 }
 
 func look(opts Options) machine {
@@ -103,6 +106,9 @@ func look(opts Options) machine {
 	}
 	m.claudeFound = m.claudeCLI != "" || isDir(m.claudeDir)
 	m.cursorFound = isDir(filepath.Join(opts.Home, ".cursor"))
+	if m.cursorFound {
+		m.editorCLI = editorCLI(opts)
+	}
 	return m
 }
 
@@ -155,6 +161,7 @@ func Install(ctx context.Context, opts Options) error {
 				return writeTree(m.cursorDir, files)
 			}})
 		}
+		steps = append(steps, m.installEditor()...)
 	}
 	if len(steps) == 0 {
 		say(opts.Out, "Nothing to add: mima and its plugins are up to date.\n")
@@ -172,6 +179,9 @@ func Install(ctx context.Context, opts Options) error {
 	}
 	if m.cursorFound {
 		say(opts.Out, "Cursor: reload the window (Developer: Reload Window) to load the plugin.\n")
+		if m.editorCLI != "" {
+			say(opts.Out, "Editor: open the Mimamori view in the side bar and sign in to see your team.\n")
+		}
 	}
 	if _, err := credentials.Load(opts.Home); err != nil {
 		say(opts.Out, "This machine is not linked yet: run mima login.\n")
@@ -266,6 +276,7 @@ func Uninstall(ctx context.Context, opts Options) error {
 			}})
 		}
 	}
+	steps = append(steps, m.uninstallEditor()...)
 	for _, dir := range []string{m.marketplace, m.cursorDir} {
 		if exists(dir) {
 			steps = append(steps, step{"Remove " + m.tilde(dir), func(context.Context) error { return os.RemoveAll(dir) }})
@@ -315,7 +326,11 @@ func Check(opts Options) []Tool {
 			}
 		}
 	}
-	return []Tool{claude, cursor}
+	tools := []Tool{claude, cursor}
+	if m.cursorFound {
+		tools = append(tools, m.checkEditor())
+	}
+	return tools
 }
 
 func (m machine) claude(args ...string) step {

@@ -74,6 +74,7 @@ type testMachine struct {
 	asked  []string
 	answer bool
 	hasCLI bool
+	editor *fakeEditor
 }
 
 // newMachine is a home with the tools given: "claude" (the command and ~/.claude), "claude-dir" (~/.claude only),
@@ -90,6 +91,10 @@ func newMachine(t *testing.T, tools ...string) *testMachine {
 			mkdir(t, filepath.Join(home, ".claude"))
 		case "cursor":
 			mkdir(t, filepath.Join(home, ".cursor"))
+		case "editor":
+			mkdir(t, filepath.Join(home, ".cursor"))
+			m.editor = &fakeEditor{t: t, cli: filepath.Join(home, "Apps", "Grok Build.app", "bin", "cursor"), home: home}
+			writeFile(t, m.editor.cli, "#!/bin/sh\n")
 		}
 	}
 	m.exe = filepath.Join(t.TempDir(), "mima")
@@ -112,12 +117,25 @@ func (m *testMachine) opts(yes bool) Options {
 			}
 			return "", os.ErrNotExist
 		},
-		Run:     m.claude.run,
-		Out:     &m.out,
-		Confirm: func(q string) bool { m.asked = append(m.asked, q); return m.answer },
-		Yes:     yes,
-		Now:     func() time.Time { return t0 },
+		Run: func(ctx context.Context, dir, name string, args ...string) ([]byte, error) {
+			if m.editor != nil && name == m.editor.cli {
+				return m.editor.run(args...)
+			}
+			return m.claude.run(ctx, dir, name, args...)
+		},
+		EditorApps: m.editorApps(),
+		Out:        &m.out,
+		Confirm:    func(q string) bool { m.asked = append(m.asked, q); return m.answer },
+		Yes:        yes,
+		Now:        func() time.Time { return t0 },
 	}
+}
+
+func (m *testMachine) editorApps() []string {
+	if m.editor == nil {
+		return []string{"/nowhere/cursor"}
+	}
+	return []string{"/nowhere/cursor", m.editor.cli}
 }
 
 func (m *testMachine) install(t *testing.T, yes bool) string {
@@ -342,8 +360,12 @@ func TestInstallRefusesABrokenSettingsFile(t *testing.T) {
 }
 
 func TestInstallRefreshesWhatIsOutOfDate(t *testing.T) {
-	m := newMachine(t, "claude", "cursor")
+	m := newMachine(t, "claude", "editor")
 	m.install(t, true)
+	installed, _ := filepath.Glob(filepath.Join(m.home, ".cursor", "extensions", ExtensionID+"-*"))
+	if len(installed) != 1 || os.Rename(installed[0], filepath.Join(filepath.Dir(installed[0]), ExtensionID+"-1.0.1")) != nil {
+		t.Fatalf("extension folders: %v", installed)
+	}
 	writeFile(t, filepath.Join(m.home, ".mimamori", "plugin", "plugins", "mimamori", "hooks", "hooks.json"), "{}")
 	writeFile(t, filepath.Join(m.home, ".cursor", "plugins", "local", "mimamori", "hooks", "hooks.json"), "{}")
 	if err := os.WriteFile(m.exe, []byte("mima binary v2"), 0o755); err != nil {
@@ -385,7 +407,7 @@ func TestInstallFromTheInstalledBinaryCopiesNothing(t *testing.T) {
 func TestCheckReadsEachTool(t *testing.T) {
 	m := newMachine(t, "cursor")
 	got := Check(m.opts(false))
-	if len(got) != 2 || got[0].State != NotFound || got[1].State != Missing {
+	if len(got) != 3 || got[0].State != NotFound || got[1].State != Missing || got[2].State != NotFound {
 		t.Errorf("before: %+v", got)
 	}
 	m.install(t, true)

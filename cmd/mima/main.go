@@ -157,9 +157,10 @@ func installOptions() (install.Options, error) {
 			cmd.Dir = dir
 			return cmd.CombinedOutput()
 		},
-		Out:     os.Stdout,
-		Confirm: func(question string) bool { return confirm(stdin, os.Stdout, question) },
-		Now:     time.Now,
+		Out:        os.Stdout,
+		Confirm:    func(question string) bool { return confirm(stdin, os.Stdout, question) },
+		Now:        time.Now,
+		EditorApps: install.EditorApps(home, runtime.GOOS),
 	}, nil
 }
 
