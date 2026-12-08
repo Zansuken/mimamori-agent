@@ -77,5 +77,5 @@ test("the status bar counts the sessions waiting, and hides when none do", () =>
 			session("3", "u-bob", "working", ago(1)),
 		],
 	})
-	assert.equal(statusText(sessions), "$(bell) 2 waiting")
+	assert.equal(statusText(sessions), "$(mimamori-mark) 2 waiting")
 })

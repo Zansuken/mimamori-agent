@@ -78,7 +78,7 @@ func TestInstallPutsTheExtensionInTheEditorFound(t *testing.T) {
 	if len(m.editor.calls) != 1 || m.editor.calls[0][0] != "--install-extension" || m.editor.calls[0][2] != "--force" {
 		t.Fatalf("editor calls: %v", m.editor.calls)
 	}
-	for _, name := range []string{"extension.vsixmanifest", "[Content_Types].xml", "extension/package.json", "extension/extension.js", "extension/view.js", "extension/media/eye.svg"} {
+	for _, name := range []string{"extension.vsixmanifest", "[Content_Types].xml", "extension/package.json", "extension/extension.js", "extension/view.js", "extension/media/mark.svg", "extension/media/icon.png", "extension/media/icons.woff"} {
 		if _, ok := m.editor.vsix[name]; !ok {
 			t.Errorf("the VSIX lacks %s", name)
 		}

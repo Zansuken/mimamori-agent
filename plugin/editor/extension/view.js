@@ -105,7 +105,7 @@ function sessionLine(session, members, me, { withMember = false, now = Date.now(
 /** The status bar's text, or null to hide it: the number of sessions waiting. */
 function statusText(sessions) {
 	const count = [...sessions.values()].filter((session) => isWaiting(session.state)).length
-	return count === 0 ? null : `$(bell) ${count} waiting`
+	return count === 0 ? null : `$(mimamori-mark) ${count} waiting`
 }
 
 module.exports = { applyMessage, durationLabel, isWaiting, sessionLine, stateLabel, statusText, toolLabel, tree }

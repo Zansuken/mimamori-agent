@@ -4,6 +4,7 @@
 	"description": "Your team's coding agents, live: which work, which wait for someone. Written by mima install.",
 	"version": "__VERSION__",
 	"publisher": "mimamori",
+	"icon": "media/icon.png",
 	"license": "SEE LICENSE IN LICENSE.md",
 	"type": "commonjs",
 	"engines": {
@@ -17,6 +18,15 @@
 		"onStartupFinished"
 	],
 	"contributes": {
+		"icons": {
+			"mimamori-mark": {
+				"description": "The Mimamori mark",
+				"default": {
+					"fontPath": "media/icons.woff",
+					"fontCharacter": "\\E000"
+				}
+			}
+		},
 		"configuration": {
 			"title": "Mimamori",
 			"properties": {
@@ -50,7 +60,7 @@
 				{
 					"id": "mimamori",
 					"title": "Mimamori",
-					"icon": "media/eye.svg"
+					"icon": "media/mark.svg"
 				}
 			]
 		},

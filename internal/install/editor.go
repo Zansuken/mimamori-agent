@@ -140,6 +140,7 @@ const vsixManifest = `<?xml version="1.0" encoding="utf-8"?>
 	<Metadata>
 		<Identity Language="en-US" Id="mimamori" Version="%s" Publisher="mimamori" />
 		<DisplayName>Mimamori</DisplayName>
+		<Icon>extension/media/icon.png</Icon>
 		<Description xml:space="preserve">Your team's coding agents, live: which work, which wait for someone.</Description>
 		<Properties>
 			<Property Id="Microsoft.VisualStudio.Code.Engine" Value="^1.90.0" />
@@ -151,12 +152,13 @@ const vsixManifest = `<?xml version="1.0" encoding="utf-8"?>
 	<Dependencies/>
 	<Assets>
 		<Asset Type="Microsoft.VisualStudio.Code.Manifest" Path="extension/package.json" Addressable="true" />
+		<Asset Type="Microsoft.VisualStudio.Services.Icons.Default" Path="extension/media/icon.png" Addressable="true" />
 	</Assets>
 </PackageManifest>
 `
 
 const contentTypes = `<?xml version="1.0" encoding="utf-8"?>
-<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension=".json" ContentType="application/json"/><Default Extension=".js" ContentType="application/javascript"/><Default Extension=".svg" ContentType="image/svg+xml"/><Default Extension=".vsixmanifest" ContentType="text/xml"/></Types>
+<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension=".json" ContentType="application/json"/><Default Extension=".js" ContentType="application/javascript"/><Default Extension=".svg" ContentType="image/svg+xml"/><Default Extension=".png" ContentType="image/png"/><Default Extension=".woff" ContentType="font/woff"/><Default Extension=".vsixmanifest" ContentType="text/xml"/></Types>
 `
 
 // installEditor is the step that installs the extension when the editor's command is found and the version installed
