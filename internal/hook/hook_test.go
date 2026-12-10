@@ -204,3 +204,28 @@ func TestTheHookNotesTheTranscriptOnlyWhileTheChatIsShared(t *testing.T) {
 		t.Errorf("Cursor's transcript was not noted: %v", notes)
 	}
 }
+
+func TestACloudSessionIsKnownByItsRemoteID(t *testing.T) {
+	for _, tc := range []struct{ remote, want string }{
+		{"cse_01AbCdEfGh23456789", "cse_01AbCdEfGh23456789"},
+		{"", "sess-1"},
+		{"not an id", "sess-1"},
+	} {
+		home := linkedHome(t)
+		var out bytes.Buffer
+		Run(Options{
+			Via:           event.ViaClaude,
+			Stdin:         strings.NewReader(claudeStop),
+			Stdout:        &out,
+			Home:          home,
+			Now:           func() time.Time { return t0 },
+			NewID:         func() string { return "evt_test" },
+			StartSender:   (&starter{}).start,
+			RemoteSession: tc.remote,
+		})
+		events := queued(t, home)
+		if len(events) != 1 || events[0].Session != tc.want {
+			t.Errorf("remote %q: queued %+v, want session %q", tc.remote, events, tc.want)
+		}
+	}
+}

@@ -8,6 +8,7 @@ package hook
 import (
 	"encoding/json"
 	"io"
+	"regexp"
 	"time"
 
 	"github.com/Zansuken/mimamori-agent/internal/chat"
@@ -16,6 +17,9 @@ import (
 	"github.com/Zansuken/mimamori-agent/internal/spool"
 	"github.com/Zansuken/mimamori-agent/internal/state"
 )
+
+// remoteSessionID is a Claude Code cloud session's id, as the environment gives it.
+var remoteSessionID = regexp.MustCompile(`^cse_[A-Za-z0-9]{8,120}$`)
 
 // MaxInput bounds what the hook reads from the tool.
 const MaxInput = 1 << 20
@@ -29,6 +33,9 @@ type Options struct {
 	Now         func() time.Time
 	NewID       func() string
 	StartSender func() error // starts `mima flush` detached
+	// RemoteSession is CLAUDE_CODE_REMOTE_SESSION_ID in a Claude Code cloud session (spec MIM-10): the session is known by
+	// it, so the live view can link to it. Empty on a computer.
+	RemoteSession string
 }
 
 // Run handles one hook call. It never returns an error: the agent must not notice Mimamori.
@@ -51,6 +58,9 @@ func queue(opts Options) {
 	ev, ok, err := event.Map(raw, opts.Via, now, opts.NewID)
 	if err != nil || !ok {
 		return
+	}
+	if ev.Tool == "claude-code" && remoteSessionID.MatchString(opts.RemoteSession) {
+		ev.Session = opts.RemoteSession
 	}
 	creds, err := credentials.Load(opts.Home)
 	st := state.Load(opts.Home)

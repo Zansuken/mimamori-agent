@@ -64,7 +64,7 @@ func main() {
 
 func usage() {
 	fmt.Fprintln(os.Stderr, `Usage:
-  mima login      link this machine to your Mimamori team (--api <url>, --name <name>)
+  mima login      link this machine to your Mimamori team (--api <url>, --name <name>, --token-from-env)
   mima install    add Mimamori's plugin to Claude Code and Cursor (--yes: don't ask)
   mima uninstall  remove Mimamori's plugin from them (--yes: don't ask)
   mima status     show the link, the plugins and the last send
@@ -78,6 +78,7 @@ func runLogin(args []string) int {
 	flags := flag.NewFlagSet("login", flag.ContinueOnError)
 	api := flags.String("api", envOr("MIMA_API", defaultAPI), "Mimamori's address")
 	name := flags.String("name", "", "this machine's name on the Machines page (default: its hostname)")
+	fromEnv := flags.Bool("token-from-env", false, "link with the token in MIMA_TOKEN, for a Claude Code cloud environment")
 	if err := flags.Parse(args); err != nil {
 		return 2
 	}
@@ -85,6 +86,13 @@ func runLogin(args []string) int {
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "mima login: no home folder:", err)
 		return 1
+	}
+	if *fromEnv {
+		if err := login.FromToken(home, *api, os.Getenv("MIMA_TOKEN"), os.Stdout); err != nil {
+			fmt.Fprintln(os.Stderr, "mima login:", err)
+			return 1
+		}
+		return 0
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
 	defer stop()
@@ -214,6 +222,8 @@ func runHook(args []string) {
 		Home:   home,
 		Now:    time.Now,
 		NewID:  newID,
+		// A Claude Code cloud session names itself here (spec MIM-10).
+		RemoteSession: os.Getenv("CLAUDE_CODE_REMOTE_SESSION_ID"),
 		StartSender: func() error {
 			exe, err := os.Executable()
 			if err != nil {
