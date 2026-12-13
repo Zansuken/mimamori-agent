@@ -19,6 +19,7 @@ import (
 	"github.com/Zansuken/mimamori-agent/internal/send"
 	"github.com/Zansuken/mimamori-agent/internal/spool"
 	"github.com/Zansuken/mimamori-agent/internal/state"
+	"github.com/Zansuken/mimamori-agent/internal/usage"
 )
 
 var t0 = time.Date(2026, 12, 7, 12, 0, 0, 0, time.UTC)
@@ -332,5 +333,95 @@ func TestFlushCachesTheTeamsScope(t *testing.T) {
 	run(`{"accepted":1,"ignored":0,"chat":false}`, "evt_3")
 	if st := state.Load(home); st.Scope == nil || st.UsageAllowed() || !st.Scope.Chat {
 		t.Errorf("scope after a reply without one: %+v", st.Scope)
+	}
+}
+
+// usageAPI plays POST /api/events with the team's Usage on or off, and POST /api/usage, which refuses while it is off.
+func usageAPI(t *testing.T, on bool) (*httptest.Server, *[]string) {
+	var sent []string
+	var mu sync.Mutex
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		defer mu.Unlock()
+		if r.URL.Path == "/api/usage" {
+			if !on {
+				w.WriteHeader(http.StatusForbidden)
+				_, _ = w.Write([]byte(`{"error":"usage-off"}`))
+				return
+			}
+			var body usage.Batch
+			_ = json.NewDecoder(r.Body).Decode(&body)
+			for _, reply := range body.Replies {
+				sent = append(sent, reply.ID)
+			}
+			w.WriteHeader(http.StatusAccepted)
+			return
+		}
+		w.WriteHeader(http.StatusAccepted)
+		_, _ = fmt.Fprintf(w, `{"accepted":1,"ignored":0,"chat":false,"scope":{"activity":true,"usage":%v,"chat":false}}`, on)
+	}))
+	t.Cleanup(server.Close)
+	return server, &sent
+}
+
+const usageLine = `{"type":"assistant","timestamp":"2026-12-07T12:00:00.000Z","message":{"id":"msg_1","model":"claude-opus-4-5","usage":{"input_tokens":1,"output_tokens":2}}}` + "\n"
+
+func TestFlushSendsUsageOnlyWhileTheTeamAllowsIt(t *testing.T) {
+	home := t.TempDir()
+	transcript := filepath.Join(t.TempDir(), "s.jsonl")
+	usage.Track(home, []byte(`{"transcript_path":"`+transcript+`"}`), "claude-code", "s", nil)
+	_ = os.WriteFile(transcript, []byte(usageLine), 0o600)
+	flush := func(server *httptest.Server, id string) {
+		_ = credentials.Save(home, credentials.Credentials{API: server.URL, Token: "mima_test", MachineID: "m1"})
+		queue(t, home, t0, id)
+		if err := Run(context.Background(), Options{Home: home, Client: server.Client(), Clock: &fakeClock{now: t0}}); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	// The server never said Usage is on: nothing is read or sent, even with a note on disk.
+	never, neverSent := usageAPI(t, true)
+	_ = state.Save(home, state.State{})
+	_ = credentials.Save(home, credentials.Credentials{API: never.URL, Token: "mima_test", MachineID: "m1"})
+	sendUsage(context.Background(), Options{Home: home, Client: never.Client(), Clock: &fakeClock{now: t0}})
+	if len(*neverSent) != 0 {
+		t.Errorf("sent before the server said Usage is on: %v", *neverSent)
+	}
+
+	on, sent := usageAPI(t, true)
+	flush(on, "evt_1")
+	if !reflect.DeepEqual(*sent, []string{"msg_1"}) {
+		t.Errorf("usage sent: %v", *sent)
+	}
+
+	// The owner turns Usage off: the events' reply closes the gate and the notes go, before any usage is read.
+	off, offSent := usageAPI(t, false)
+	flush(off, "evt_2")
+	if state.Load(home).UsageAllowed() {
+		t.Error("usage still allowed")
+	}
+	if _, err := os.Stat(usage.Dir(home)); !os.IsNotExist(err) {
+		t.Error("the usage notes were kept")
+	}
+	if len(*offSent) != 0 {
+		t.Errorf("sent while off: %v", *offSent)
+	}
+}
+
+func TestFlushClosesTheGateWhenTheServerRefusesUsage(t *testing.T) {
+	home := t.TempDir()
+	server, _ := usageAPI(t, false)
+	_ = credentials.Save(home, credentials.Credentials{API: server.URL, Token: "mima_test", MachineID: "m1"})
+	// The cache still says on: the server changed its mind since the last events.
+	_ = state.Save(home, state.State{Scope: &state.Scope{Activity: true, Usage: true}})
+	transcript := filepath.Join(t.TempDir(), "s.jsonl")
+	usage.Track(home, []byte(`{"transcript_path":"`+transcript+`"}`), "claude-code", "s", nil)
+	_ = os.WriteFile(transcript, []byte(usageLine), 0o600)
+	sendUsage(context.Background(), Options{Home: home, Client: server.Client(), Clock: &fakeClock{now: t0}})
+	if state.Load(home).UsageAllowed() {
+		t.Error("usage still allowed after usage-off")
+	}
+	if _, err := os.Stat(usage.Dir(home)); !os.IsNotExist(err) {
+		t.Error("the usage notes were kept")
 	}
 }

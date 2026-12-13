@@ -1,0 +1,1 @@
+{"tool":"claude-code","session":"sess-1","project":"acme-api","replies":[{"id":"msg_01A","at":"2026-12-13T18:00:05.010Z","model":"claude-opus-4-5-20251101","input":4,"output":212,"cacheRead":18210,"cacheCreation":1520,"toolName":"Bash","input":{"command":"ls"}}]}

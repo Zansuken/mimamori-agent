@@ -20,9 +20,16 @@ input or output (commands, file content, diffs), never thinking, never a path. T
 last 200 messages of each session for at most 24 hours, and deletes them when either switch is
 turned off. The tests enforce what is kept (`internal/chat/*_test.go`).
 
-**The team's scope.** The team's owner chooses what its agents send: Activity (always), Usage (the model and
-token counts of each reply, once a later `mima` collects them) and Chat. The server says the team's choice in
-every reply; `mima` keeps it in `~/.mimamori/state.json` and sends nothing outside it. `mima status` prints it.
+**The team's scope.** The team's owner chooses what its agents send: Activity (always), Usage and Chat. The
+server says the team's choice in every reply; `mima` keeps it in `~/.mimamori/state.json` and sends nothing
+outside it. `mima status` prints it.
+
+**Usage, if the team's owner turns it on.** For each Claude Code reply, `mima` sends the message id, its time,
+the model id and four token counts (input, output, cache read, cache creation), with the session id and the
+project folder's name. It reads them from the session's transcript (and its subagents' transcripts) in
+`mima flush`, only for replies written after it learned that Usage is on. Never a prompt, a reply's text, a
+tool's input or a path. Turning Usage off stops it at the next send and deletes what the server kept. The tests
+enforce what is sent (`internal/usage/usage_test.go`). Cursor, grok and Copilot send no usage yet.
 
 ## Install
 

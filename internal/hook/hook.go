@@ -16,6 +16,7 @@ import (
 	"github.com/Zansuken/mimamori-agent/internal/event"
 	"github.com/Zansuken/mimamori-agent/internal/spool"
 	"github.com/Zansuken/mimamori-agent/internal/state"
+	"github.com/Zansuken/mimamori-agent/internal/usage"
 )
 
 // remoteSessionID is a Claude Code cloud session's id, as the environment gives it.
@@ -70,6 +71,10 @@ func queue(opts Options) {
 	// The chat is shared (decision 0027): note where the transcript is, for flush. Nothing is read or sent here.
 	if st.Chat {
 		chat.Track(opts.Home, raw, ev.Tool, ev.Session)
+	}
+	// The team's Usage is on (decision 0042): note the transcript and its size, for flush. Nothing is read or sent here.
+	if st.UsageAllowed() {
+		usage.Track(opts.Home, raw, ev.Tool, ev.Session, ev.Project)
 	}
 	line, err := json.Marshal(ev)
 	if err != nil {

@@ -16,6 +16,7 @@ import (
 	"github.com/Zansuken/mimamori-agent/internal/send"
 	"github.com/Zansuken/mimamori-agent/internal/spool"
 	"github.com/Zansuken/mimamori-agent/internal/state"
+	"github.com/Zansuken/mimamori-agent/internal/usage"
 )
 
 const (
@@ -71,6 +72,7 @@ func Run(ctx context.Context, opts Options) error {
 		err = drain(ctx, opts, dir, lock)
 		if err == nil {
 			sendChat(ctx, opts)
+			sendUsage(ctx, opts)
 		}
 		_ = lock.Release()
 		if err != nil {
@@ -180,6 +182,9 @@ func (s *sender) record(now time.Time, result send.Result, events int, reply sen
 	}
 	if reply.Scope != nil {
 		st.Scope = reply.Scope
+		if !st.UsageAllowed() {
+			usage.Forget(s.opts.Home)
+		}
 	}
 	if result == send.Unlinked {
 		id := s.creds.MachineID
@@ -205,6 +210,32 @@ func sendChat(ctx context.Context, opts Options) {
 		st.Chat = false
 		_ = state.Save(opts.Home, st)
 	case chat.Unlinked:
+		st = state.Load(opts.Home)
+		id := creds.MachineID
+		st.UnlinkedMachine = &id
+		_ = state.Save(opts.Home, st)
+	}
+}
+
+// sendUsage posts what is new in the noted transcripts' usage, once the events are sent (decision 0042, MIM-40). It
+// reads nothing unless the server said the team's Usage is on.
+func sendUsage(ctx context.Context, opts Options) {
+	st := state.Load(opts.Home)
+	if !st.UsageAllowed() {
+		return
+	}
+	creds, err := credentials.Load(opts.Home)
+	if err != nil || st.Unlinked(*creds) {
+		return
+	}
+	switch usage.Send(ctx, opts.Client, opts.Home, *creds, opts.Clock.Now()) {
+	case usage.Off:
+		st = state.Load(opts.Home)
+		if st.Scope != nil {
+			st.Scope.Usage = false
+		}
+		_ = state.Save(opts.Home, st)
+	case usage.Unlinked:
 		st = state.Load(opts.Home)
 		id := creds.MachineID
 		st.UnlinkedMachine = &id

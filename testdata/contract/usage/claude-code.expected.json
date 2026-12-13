@@ -1,0 +1,34 @@
+{
+	"tool": "claude-code",
+	"session": "sess-1",
+	"project": "acme-api",
+	"replies": [
+		{
+			"id": "msg_01A",
+			"at": "2026-12-13T18:00:05.010Z",
+			"model": "claude-opus-4-5-20251101",
+			"input": 4,
+			"output": 212,
+			"cacheRead": 18210,
+			"cacheCreation": 1520
+		},
+		{
+			"id": "msg_01B",
+			"at": "2026-12-13T18:00:09.500Z",
+			"model": "claude-haiku-4-5-20251001",
+			"input": 900,
+			"output": 45,
+			"cacheRead": 0,
+			"cacheCreation": 0
+		},
+		{
+			"id": "msg_01C",
+			"at": "2026-12-13T18:00:12.000Z",
+			"model": "claude-opus-4-5-20251101",
+			"input": 2,
+			"output": 88,
+			"cacheRead": 19730,
+			"cacheCreation": 310
+		}
+	]
+}

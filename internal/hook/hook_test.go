@@ -13,6 +13,7 @@ import (
 	"github.com/Zansuken/mimamori-agent/internal/event"
 	"github.com/Zansuken/mimamori-agent/internal/spool"
 	"github.com/Zansuken/mimamori-agent/internal/state"
+	"github.com/Zansuken/mimamori-agent/internal/usage"
 )
 
 var t0 = time.Date(2026, 12, 7, 12, 0, 0, 0, time.UTC)
@@ -202,6 +203,32 @@ func TestTheHookNotesTheTranscriptOnlyWhileTheChatIsShared(t *testing.T) {
 	run(home, event.ViaCursor, `{"conversation_id":"c1","hook_event_name":"stop","cursor_version":"3","transcript_path":"/Users/ada/.cursor/c1.jsonl"}`, &starter{})
 	if notes, _ := filepath.Glob(filepath.Join(chat.Dir(home), "*.json")); len(notes) != 2 {
 		t.Errorf("Cursor's transcript was not noted: %v", notes)
+	}
+}
+
+func TestTheHookNotesTheTranscriptForUsageOnlyWhileTheTeamAllowsIt(t *testing.T) {
+	const withTranscript = `{"session_id":"sess-1","cwd":"/Users/ada/code/acme-api","hook_event_name":"Stop","transcript_path":"/Users/ada/.claude/projects/x/sess-1.jsonl"}`
+	home := linkedHome(t)
+	run(home, event.ViaClaude, withTranscript, &starter{})
+	if notes, _ := filepath.Glob(filepath.Join(usage.Dir(home), "*.json")); len(notes) != 0 {
+		t.Fatalf("noted before the server said Usage is on: %v", notes)
+	}
+	if err := state.Save(home, state.State{Scope: &state.Scope{Activity: true, Usage: false}}); err != nil {
+		t.Fatal(err)
+	}
+	run(home, event.ViaClaude, withTranscript, &starter{})
+	if notes, _ := filepath.Glob(filepath.Join(usage.Dir(home), "*.json")); len(notes) != 0 {
+		t.Fatalf("noted while Usage is off: %v", notes)
+	}
+	if err := state.Save(home, state.State{Scope: &state.Scope{Activity: true, Usage: true}}); err != nil {
+		t.Fatal(err)
+	}
+	run(home, event.ViaClaude, withTranscript, &starter{})
+	if notes, _ := filepath.Glob(filepath.Join(usage.Dir(home), "*.json")); len(notes) != 1 {
+		t.Fatalf("notes: %v", notes)
+	}
+	if notes, _ := filepath.Glob(filepath.Join(chat.Dir(home), "*.json")); len(notes) != 0 {
+		t.Errorf("Usage noted the chat too: %v", notes)
 	}
 }
 

@@ -295,3 +295,14 @@ func save(path string, note Note) error {
 	}
 	return os.Rename(tmp.Name(), path)
 }
+
+// ReadLines returns the whole lines of a transcript after offset, and the offset the next read starts from. A line
+// longer than the bound is skipped (nil), never read whole. Usage (MIM-40) reads transcripts the same way.
+func ReadLines(path string, offset int64) ([][]byte, int64, error) {
+	lines, next, err := readLines(path, offset)
+	raws := make([][]byte, 0, len(lines))
+	for _, l := range lines {
+		raws = append(raws, l.Raw)
+	}
+	return raws, next, err
+}

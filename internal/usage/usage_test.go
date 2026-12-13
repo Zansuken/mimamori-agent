@@ -1,0 +1,285 @@
+package usage
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"reflect"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/Zansuken/mimamori-agent/internal/credentials"
+)
+
+var contract = filepath.Join("..", "..", "testdata", "contract", "usage")
+
+func lines(t *testing.T, path string) [][]byte {
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var out [][]byte
+	for _, l := range bytes.Split(bytes.TrimSpace(raw), []byte("\n")) {
+		out = append(out, l)
+	}
+	return out
+}
+
+// The contract (ironclad rule 5): what mima builds from the transcript fixture is the batch packages/protocol accepts.
+func TestRepliesFromTheTranscriptFixtureMatchTheContract(t *testing.T) {
+	project := "acme-api"
+	got := Batch{Tool: "claude-code", Session: "sess-1", Project: &project,
+		Replies: Replies(lines(t, filepath.Join(contract, "claude-code.transcript.jsonl")))}
+	raw, err := os.ReadFile(filepath.Join(contract, "claude-code.expected.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var want Batch
+	if err := json.Unmarshal(raw, &want); err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("got %+v\nwant %+v", got, want)
+	}
+}
+
+// Counts, never words: the JSON of a reply has exactly the contract's fields, and no transcript text reaches it.
+func TestAReplyCarriesOnlyTheModelAndTokenCounts(t *testing.T) {
+	replies := Replies(lines(t, filepath.Join(contract, "claude-code.transcript.jsonl")))
+	raw, err := json.Marshal(replies)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if bytes.Contains(raw, []byte("SECRET")) || bytes.Contains(raw, []byte("/Users")) {
+		t.Errorf("content leaked: %s", raw)
+	}
+	var fields []map[string]any
+	_ = json.Unmarshal(raw, &fields)
+	want := []string{"at", "cacheCreation", "cacheRead", "id", "input", "model", "output"}
+	for _, f := range fields {
+		var keys []string
+		for k := range f {
+			keys = append(keys, k)
+		}
+		if len(keys) != len(want) {
+			t.Errorf("fields %v, want %v", keys, want)
+		}
+		for _, k := range want {
+			if _, ok := f[k]; !ok {
+				t.Errorf("missing %s in %v", k, keys)
+			}
+		}
+	}
+	batchType := reflect.TypeOf(Batch{})
+	for i := 0; i < batchType.NumField(); i++ {
+		if name := batchType.Field(i).Name; name == "Text" || name == "Path" {
+			t.Errorf("Batch has a %s field", name)
+		}
+	}
+}
+
+func TestParseSkipsWhatIsNotAModelReply(t *testing.T) {
+	for name, line := range map[string]string{
+		"a prompt":            `{"type":"user","message":{"id":"m","model":"x","usage":{"input_tokens":1}}}`,
+		"no usage":            `{"type":"assistant","message":{"id":"m","model":"claude-opus-4-5"}}`,
+		"no id":               `{"type":"assistant","message":{"model":"claude-opus-4-5","usage":{"input_tokens":1}}}`,
+		"a synthetic reply":   `{"type":"assistant","message":{"id":"m","model":"<synthetic>","usage":{"input_tokens":0}}}`,
+		"a negative count":    `{"type":"assistant","message":{"id":"m","model":"claude-opus-4-5","usage":{"input_tokens":-1}}}`,
+		"not JSON":            `SECRET`,
+		"a summary":           `{"type":"summary","summary":"SECRET"}`,
+		"too long a model id": `{"type":"assistant","message":{"id":"m","model":"` + strings.Repeat("x", 101) + `","usage":{}}}`,
+	} {
+		if _, ok := Parse([]byte(line)); ok {
+			t.Errorf("%s gave a reply", name)
+		}
+	}
+}
+
+// server plays POST /api/usage: statuses lists the answer to each request in turn, then 202.
+type server struct {
+	mu       sync.Mutex
+	statuses []string
+	got      []Batch
+	http     *httptest.Server
+}
+
+func newServer(t *testing.T, statuses ...string) *server {
+	s := &server{statuses: statuses}
+	s.http = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		if r.URL.Path != "/api/usage" || r.Header.Get("Authorization") != "Bearer mima_t" {
+			w.WriteHeader(http.StatusNotFound)
+			return
+		}
+		answer := "202"
+		if len(s.statuses) > 0 {
+			answer, s.statuses = s.statuses[0], s.statuses[1:]
+		}
+		var body Batch
+		_ = json.NewDecoder(r.Body).Decode(&body)
+		switch answer {
+		case "usage-off":
+			w.WriteHeader(http.StatusForbidden)
+			_, _ = w.Write([]byte(`{"error":"usage-off"}`))
+		case "500":
+			w.WriteHeader(http.StatusInternalServerError)
+		case "401":
+			w.WriteHeader(http.StatusUnauthorized)
+		default:
+			s.got = append(s.got, body)
+			w.WriteHeader(http.StatusAccepted)
+		}
+	}))
+	t.Cleanup(s.http.Close)
+	return s
+}
+
+func (s *server) ids() []string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	var ids []string
+	for _, b := range s.got {
+		for _, r := range b.Replies {
+			ids = append(ids, r.ID)
+		}
+	}
+	return ids
+}
+
+func replyLine(id string, output int) string {
+	return fmt.Sprintf(`{"type":"assistant","timestamp":"2026-12-13T18:00:00.000Z","message":{"id":%q,"model":"claude-opus-4-5-20251101","content":[{"type":"text","text":"SECRET"}],"usage":{"input_tokens":1,"output_tokens":%d,"cache_read_input_tokens":2,"cache_creation_input_tokens":3}}}`, id, output) + "\n"
+}
+
+func write(t *testing.T, path, text string) {
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	f, err := os.OpenFile(path, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o600)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = f.Close() }()
+	if _, err := f.WriteString(text); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func track(home, transcript string) {
+	project := "acme-api"
+	Track(home, []byte(fmt.Sprintf(`{"session_id":"sess-1","transcript_path":%q}`, transcript)), "claude-code", "sess-1", &project)
+}
+
+func creds(s *server) credentials.Credentials {
+	return credentials.Credentials{API: s.http.URL, Token: "mima_t", MachineID: "m1"}
+}
+
+func TestSendPostsNewRepliesOnceAndOnlyThoseAfterTheNote(t *testing.T) {
+	home := t.TempDir()
+	transcript := filepath.Join(t.TempDir(), "sess-1.jsonl")
+	write(t, transcript, replyLine("before-usage-on", 10))
+	track(home, transcript)
+	write(t, transcript, replyLine("m1", 10)+replyLine("m1", 10)+replyLine("m2", 20))
+	s := newServer(t)
+	if got := Send(context.Background(), http.DefaultClient, home, creds(s), time.Now()); got != Done {
+		t.Fatalf("outcome %v", got)
+	}
+	if ids := s.ids(); !reflect.DeepEqual(ids, []string{"m1", "m2"}) {
+		t.Errorf("sent %v", ids)
+	}
+	if s.got[0].Project == nil || *s.got[0].Project != "acme-api" || s.got[0].Session != "sess-1" || s.got[0].Tool != "claude-code" {
+		t.Errorf("batch %+v", s.got[0])
+	}
+	// Nothing new: nothing sent again.
+	Send(context.Background(), http.DefaultClient, home, creds(s), time.Now())
+	write(t, transcript, replyLine("m3", 30))
+	Send(context.Background(), http.DefaultClient, home, creds(s), time.Now())
+	if ids := s.ids(); !reflect.DeepEqual(ids, []string{"m1", "m2", "m3"}) {
+		t.Errorf("sent %v", ids)
+	}
+}
+
+func TestSendCountsSubagentsUnderTheParentSession(t *testing.T) {
+	home := t.TempDir()
+	dir := t.TempDir()
+	transcript := filepath.Join(dir, "sess-1.jsonl")
+	write(t, transcript, "")
+	old := filepath.Join(dir, "sess-1", "subagents", "agent-old.jsonl")
+	write(t, old, replyLine("sub-before", 1))
+	track(home, transcript)
+	write(t, old, replyLine("sub-old", 1))
+	write(t, filepath.Join(dir, "sess-1", "subagents", "agent-new.jsonl"), replyLine("sub-new", 1))
+	write(t, transcript, replyLine("main", 1))
+	s := newServer(t)
+	Send(context.Background(), http.DefaultClient, home, creds(s), time.Now())
+	ids := s.ids()
+	if len(ids) != 3 || ids[0] != "main" {
+		t.Errorf("sent %v", ids)
+	}
+	for _, b := range s.got {
+		if b.Session != "sess-1" {
+			t.Errorf("subagent sent under %q", b.Session)
+		}
+	}
+}
+
+func TestSendRetriesLaterAndStopsWhenUsageIsOff(t *testing.T) {
+	home := t.TempDir()
+	transcript := filepath.Join(t.TempDir(), "sess-1.jsonl")
+	track(home, transcript)
+	write(t, transcript, replyLine("m1", 1))
+	s := newServer(t, "500")
+	Send(context.Background(), http.DefaultClient, home, creds(s), time.Now())
+	Send(context.Background(), http.DefaultClient, home, creds(s), time.Now())
+	if ids := s.ids(); !reflect.DeepEqual(ids, []string{"m1"}) {
+		t.Errorf("after a retry, sent %v", ids)
+	}
+
+	write(t, transcript, replyLine("m2", 1))
+	off := newServer(t, "usage-off")
+	if got := Send(context.Background(), http.DefaultClient, home, creds(off), time.Now()); got != Off {
+		t.Errorf("outcome %v, want Off", got)
+	}
+	if _, err := os.Stat(Dir(home)); !os.IsNotExist(err) {
+		t.Errorf("the notes were kept: %v", err)
+	}
+
+	track(home, transcript)
+	write(t, transcript, replyLine("m3", 1))
+	if got := Send(context.Background(), http.DefaultClient, home, creds(newServer(t, "401")), time.Now()); got != Unlinked {
+		t.Errorf("outcome %v, want Unlinked", got)
+	}
+}
+
+func TestTrackNotesOnlyClaudeCodeWithAnAbsoluteTranscript(t *testing.T) {
+	home := t.TempDir()
+	Track(home, []byte(`{"transcript_path":"/x/c1.jsonl"}`), "cursor", "c1", nil)
+	Track(home, []byte(`{"transcript_path":"relative.jsonl"}`), "claude-code", "s1", nil)
+	Track(home, []byte(`{}`), "claude-code", "s2", nil)
+	Track(home, []byte(`{"transcript_path":"/x/s3.jsonl"}`), "claude-code", "", nil)
+	if notes, _ := filepath.Glob(filepath.Join(Dir(home), "*.json")); len(notes) != 0 {
+		t.Errorf("noted %v", notes)
+	}
+	Track(home, []byte(`{"transcript_path":"/x/s4.jsonl"}`), "claude-code", "s4", nil)
+	if notes, _ := filepath.Glob(filepath.Join(Dir(home), "*.json")); len(notes) != 1 {
+		t.Errorf("noted %v", notes)
+	}
+}
+
+func TestANoteIsDroppedOnceItsTranscriptIsQuiet(t *testing.T) {
+	home := t.TempDir()
+	transcript := filepath.Join(t.TempDir(), "sess-1.jsonl")
+	write(t, transcript, "")
+	track(home, transcript)
+	Send(context.Background(), http.DefaultClient, home, creds(newServer(t)), time.Now().Add(Kept+time.Hour))
+	if notes, _ := filepath.Glob(filepath.Join(Dir(home), "*.json")); len(notes) != 0 {
+		t.Errorf("kept %v", notes)
+	}
+}
