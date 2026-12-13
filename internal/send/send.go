@@ -12,6 +12,7 @@ import (
 
 	"github.com/Zansuken/mimamori-agent/internal/credentials"
 	"github.com/Zansuken/mimamori-agent/internal/event"
+	"github.com/Zansuken/mimamori-agent/internal/state"
 )
 
 // RequestTimeout bounds one request of `mima flush`.
@@ -42,6 +43,8 @@ func (r Result) String() string { return r.Code() }
 type Reply struct {
 	// Chat: the member's agents' chat may be sent (decision 0027). Nil when the answer did not say.
 	Chat *bool `json:"chat"`
+	// Scope: what the team's agents may send (decision 0042). Nil when the answer did not say.
+	Scope *state.Scope `json:"scope"`
 }
 
 // Batch posts events in one request (packages/protocol, EventBatch).

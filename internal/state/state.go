@@ -25,6 +25,16 @@ type State struct {
 	UnlinkedMachine *string `json:"unlinkedMachine,omitempty"`
 	// Chat: the server said the member's agents' chat may be sent (decision 0027). Off until it says so.
 	Chat bool `json:"chat,omitempty"`
+	// Scope is what the team's agents may send (decision 0042), as the server last said. Nil until it says so.
+	Scope *Scope `json:"scope,omitempty"`
+}
+
+// Scope is the team's choice of what its agents send (decision 0042). Activity is always on; the owner sets Usage and
+// Chat, and Chat also needs the member to share (State.Chat).
+type Scope struct {
+	Activity bool `json:"activity"`
+	Usage    bool `json:"usage"`
+	Chat     bool `json:"chat"`
 }
 
 // Path is where the state lives, given the home folder.
@@ -63,6 +73,9 @@ func Save(home string, s State) error {
 	}
 	return os.Rename(tmp.Name(), Path(home))
 }
+
+// UsageAllowed tells whether usage (model, token counts) may be sent: only once the server said the team's Usage is on.
+func (s State) UsageAllowed() bool { return s.Scope != nil && s.Scope.Usage }
 
 // Unlinked tells whether the server refused these credentials' machine.
 func (s State) Unlinked(creds credentials.Credentials) bool {

@@ -298,3 +298,39 @@ func TestFlushFollowsTheServersChatSwitchAndSendsTheChatAfterTheEvents(t *testin
 		t.Error("the notes were kept")
 	}
 }
+
+func scopeAPI(t *testing.T, body string) *httptest.Server {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusAccepted)
+		_, _ = w.Write([]byte(body))
+	}))
+	t.Cleanup(server.Close)
+	return server
+}
+
+func TestFlushCachesTheTeamsScope(t *testing.T) {
+	home := t.TempDir()
+	run := func(body, id string) {
+		server := scopeAPI(t, body)
+		_ = credentials.Save(home, credentials.Credentials{API: server.URL, Token: "mima_test", MachineID: "m1"})
+		queue(t, home, t0, id)
+		if err := Run(context.Background(), Options{Home: home, Client: server.Client(), Clock: &fakeClock{now: t0}}); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	run(`{"accepted":1,"ignored":0,"chat":false,"scope":{"activity":true,"usage":true,"chat":false}}`, "evt_1")
+	if !state.Load(home).UsageAllowed() {
+		t.Error("the team's usage: true was not kept")
+	}
+	run(`{"accepted":1,"ignored":0,"chat":false,"scope":{"activity":true,"usage":false,"chat":true}}`, "evt_2")
+	st := state.Load(home)
+	if st.UsageAllowed() || st.Scope == nil || !st.Scope.Chat {
+		t.Errorf("scope after the owner's change: %+v", st.Scope)
+	}
+	// An older server says nothing of the scope: what was last heard stays.
+	run(`{"accepted":1,"ignored":0,"chat":false}`, "evt_3")
+	if st := state.Load(home); st.Scope == nil || st.UsageAllowed() || !st.Scope.Chat {
+		t.Errorf("scope after a reply without one: %+v", st.Scope)
+	}
+}

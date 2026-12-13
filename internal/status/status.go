@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"strings"
 	"time"
 
 	"github.com/Zansuken/mimamori-agent/internal/credentials"
@@ -31,8 +32,10 @@ func Run(ctx context.Context, opts Options) int {
 	for _, tool := range install.Check(opts.Install) {
 		say(opts.Out, "%s: %s\n", tool.Name, pluginText(tool.State))
 	}
+	st := state.Load(opts.Home)
+	say(opts.Out, "Sends: %s\n", scopeText(st))
 	waiting := spool.Count(spool.Dir(opts.Home))
-	say(opts.Out, "Last send: %s\n", lastSendText(state.Load(opts.Home).LastSend, opts.Now(), waiting))
+	say(opts.Out, "Last send: %s\n", lastSendText(st.LastSend, opts.Now(), waiting))
 	say(opts.Out, "Waiting: %s\n", plural(waiting, "event"))
 	return code
 }
@@ -55,6 +58,33 @@ func machine(ctx context.Context, opts Options) int {
 		say(opts.Out, "Machine: linked as %q, but %s can't be reached right now.\n", creds.Name, creds.API)
 	}
 	return 1
+}
+
+// scopeText is what this machine's agents send, as the team's scope and the member's chat switch say (decision 0042).
+func scopeText(st state.State) string {
+	if st.Scope == nil {
+		return "activity. The team's choices arrive with the next send."
+	}
+	sent := []string{"activity"}
+	var off []string
+	if st.Scope.Usage {
+		sent = append(sent, "usage")
+	} else {
+		off = append(off, "usage (off for the team)")
+	}
+	switch {
+	case !st.Scope.Chat:
+		off = append(off, "chat (off for the team)")
+	case st.Chat:
+		sent = append(sent, "chat")
+	default:
+		off = append(off, "chat (you don't share yours)")
+	}
+	text := strings.Join(sent, ", ")
+	if len(off) > 0 {
+		text += ". Not sent: " + strings.Join(off, ", ")
+	}
+	return text
 }
 
 func pluginText(s install.State) string {

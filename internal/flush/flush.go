@@ -178,6 +178,9 @@ func (s *sender) record(now time.Time, result send.Result, events int, reply sen
 			chat.Forget(s.opts.Home)
 		}
 	}
+	if reply.Scope != nil {
+		st.Scope = reply.Scope
+	}
 	if result == send.Unlinked {
 		id := s.creds.MachineID
 		st.UnlinkedMachine = &id

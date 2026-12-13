@@ -71,3 +71,24 @@ func TestBatchRetriesWhenTheNetworkFails(t *testing.T) {
 		t.Errorf("got %v, want Retry", got)
 	}
 }
+
+func TestBatchReplyReadsTheTeamsScope(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusAccepted)
+		_, _ = w.Write([]byte(`{"accepted":0,"ignored":0,"chat":false,"scope":{"activity":true,"usage":true,"chat":false}}`))
+	}))
+	defer server.Close()
+	_, reply := BatchReply(context.Background(), server.Client(), credentials.Credentials{API: server.URL, Token: "t"}, nil)
+	if reply.Scope == nil || !reply.Scope.Activity || !reply.Scope.Usage || reply.Scope.Chat {
+		t.Errorf("scope = %+v", reply.Scope)
+	}
+
+	old := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusAccepted)
+		_, _ = w.Write([]byte(`{"accepted":0,"ignored":0,"chat":false}`))
+	}))
+	defer old.Close()
+	if _, reply := BatchReply(context.Background(), old.Client(), credentials.Credentials{API: old.URL, Token: "t"}, nil); reply.Scope != nil {
+		t.Errorf("an answer without scope said %+v", reply.Scope)
+	}
+}

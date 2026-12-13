@@ -38,3 +38,20 @@ func TestLoadIgnoresABrokenFile(t *testing.T) {
 		t.Errorf("got %+v", s)
 	}
 }
+
+func TestUsageStaysOffUntilTheServerSaysSo(t *testing.T) {
+	if (State{}).UsageAllowed() {
+		t.Error("a machine that never heard the team's scope must not send usage")
+	}
+	if (State{Scope: &Scope{Activity: true, Usage: false, Chat: true}}).UsageAllowed() {
+		t.Error("usage is off for the team")
+	}
+	if !(State{Scope: &Scope{Activity: true, Usage: true}}).UsageAllowed() {
+		t.Error("usage is on for the team")
+	}
+	home := t.TempDir()
+	_ = Save(home, State{Scope: &Scope{Activity: true, Usage: true}})
+	if got := Load(home); got.Scope == nil || !got.Scope.Usage || !got.Scope.Activity {
+		t.Errorf("scope not kept: %+v", got.Scope)
+	}
+}

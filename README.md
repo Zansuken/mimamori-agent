@@ -20,6 +20,10 @@ input or output (commands, file content, diffs), never thinking, never a path. T
 last 200 messages of each session for at most 24 hours, and deletes them when either switch is
 turned off. The tests enforce what is kept (`internal/chat/*_test.go`).
 
+**The team's scope.** The team's owner chooses what its agents send: Activity (always), Usage (the model and
+token counts of each reply, once a later `mima` collects them) and Chat. The server says the team's choice in
+every reply; `mima` keeps it in `~/.mimamori/state.json` and sends nothing outside it. `mima status` prints it.
+
 ## Install
 
 ```sh
@@ -45,7 +49,7 @@ asking (`--yes` skips the question):
 Every hook runs `~/.mimamori/bin/mima`; `mima install` copies itself there when it runs from
 elsewhere. Run it again after a new `mima` to refresh the binary and the plugins. `mima uninstall`
 removes Mimamori's plugin entries and folders, nothing else. `mima status` shows the link, each
-plugin, the last send and the events waiting.
+plugin, what the team lets this machine send, the last send and the events waiting.
 
 ## How events travel
 

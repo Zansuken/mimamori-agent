@@ -109,3 +109,38 @@ func TestStatusOfARevokedMachine(t *testing.T) {
 		}
 	}
 }
+
+func TestStatusPrintsWhatTheTeamsAgentsSend(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusAccepted)
+	}))
+	defer server.Close()
+	cases := []struct {
+		state state.State
+		want  string
+	}{
+		{state.State{}, "Sends: activity. The team's choices arrive with the next send."},
+		{
+			state.State{Scope: &state.Scope{Activity: true, Usage: true, Chat: true}, Chat: true},
+			"Sends: activity, usage, chat\n",
+		},
+		{
+			state.State{Scope: &state.Scope{Activity: true, Usage: false, Chat: true}},
+			"Sends: activity. Not sent: usage (off for the team), chat (you don't share yours)\n",
+		},
+		{
+			state.State{Scope: &state.Scope{Activity: true, Usage: true, Chat: false}},
+			"Sends: activity, usage. Not sent: chat (off for the team)\n",
+		},
+	}
+	for _, c := range cases {
+		home := t.TempDir()
+		_ = credentials.Save(home, credentials.Credentials{API: server.URL, Token: "mima_t", MachineID: "m1", Name: "ada-mac"})
+		_ = state.Save(home, c.state)
+		var out bytes.Buffer
+		Run(context.Background(), options(home, server.Client(), &out))
+		if !strings.Contains(out.String(), c.want) {
+			t.Errorf("output lacks %q:\n%s", c.want, out.String())
+		}
+	}
+}
