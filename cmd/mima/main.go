@@ -273,6 +273,17 @@ func runFlush() {
 			return update.Run(ctx, uo)
 		}
 	}
+	if _, release := update.ParseVersion(version); release {
+		// The plugins already installed follow this mima, once per version (MIM-52).
+		opts.Refresh = func(ctx context.Context) ([]string, error) {
+			o, err := installOptions()
+			if err != nil {
+				return nil, err
+			}
+			o.Out, o.Yes = io.Discard, true
+			return install.Refresh(ctx, o)
+		}
+	}
 	_ = flush.Run(ctx, opts)
 }
 

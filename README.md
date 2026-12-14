@@ -72,8 +72,8 @@ this repository, checks the release's `checksums.txt` against its Ed25519 signat
 against its checksum, then swaps the binary. The previous one stays as `mima.bak` and comes back if
 the new one does not start. When Mimamori says this version is below the team's minimum, the update
 happens at once. `mima update` updates now; `MIMA_NO_AUTO_UPDATE=1` turns the automatic update off.
-A development build never updates itself. A new release can change the plugins: `mima status` says
-when one is out of date, and `mima install` refreshes it.
+A development build never updates itself. The first send of a new version also brings the plugins
+already installed up to date with it, without asking; it never adds one to a tool that has none.
 
 ## How events travel
 

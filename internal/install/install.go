@@ -45,6 +45,13 @@ const (
 	OutOfDate State = "out-of-date" // the plugin or the installed binary differs from this mima: run mima install
 )
 
+// The tools' names, as Check and mima status give them.
+const (
+	ClaudeCode      = "Claude Code"
+	Cursor          = "Cursor"
+	EditorExtension = "Editor extension"
+)
+
 // Tool is one coding tool and its plugin's state.
 type Tool struct {
 	Name  string
@@ -296,11 +303,55 @@ func Uninstall(ctx context.Context, opts Options) error {
 	return nil
 }
 
+// Refresh brings the plugins already installed up to date with this mima, without asking (MIM-52): each tool whose
+// plugin Check finds out of date gets the steps `mima install` would run for it. A tool where the plugin is missing gets
+// nothing: only `mima install` adds one. The binary the hooks run is replaced when it exists and differs. It returns the
+// tools it refreshed.
+func Refresh(ctx context.Context, opts Options) ([]string, error) {
+	m := look(opts)
+	var steps []step
+	if exists(m.bin) && m.binaryDiffers() {
+		steps = append(steps, step{"Replace " + m.tilde(m.bin), func(context.Context) error {
+			return copyBinary(m.opts.Exe, m.bin, m.opts.GOOS)
+		}})
+	}
+	var refreshed []string
+	for _, tool := range Check(opts) {
+		if tool.State != OutOfDate {
+			continue
+		}
+		var toolSteps []step
+		switch tool.Name {
+		case ClaudeCode:
+			claudeSteps, err := m.installClaude()
+			if err != nil {
+				return nil, err
+			}
+			toolSteps = claudeSteps
+		case Cursor:
+			files := renderCursor(opts.Home, opts.GOOS)
+			if !treeMatches(m.cursorDir, files) {
+				toolSteps = []step{{"Update the Cursor plugin", func(context.Context) error { return writeTree(m.cursorDir, files) }}}
+			}
+		case EditorExtension:
+			toolSteps = m.installEditor()
+		}
+		if len(toolSteps) > 0 {
+			steps = append(steps, toolSteps...)
+			refreshed = append(refreshed, tool.Name)
+		}
+	}
+	if err := apply(ctx, steps); err != nil {
+		return refreshed, err
+	}
+	return refreshed, nil
+}
+
 // Check reads each tool's plugin, for mima status. It writes nothing.
 func Check(opts Options) []Tool {
 	m := look(opts)
 	binaryOK := !m.binaryDiffers()
-	claude := Tool{Name: "Claude Code", State: NotFound}
+	claude := Tool{Name: ClaudeCode, State: NotFound}
 	if m.claudeFound {
 		claude.State = Missing
 		if s, err := readSettings(m.settingsPath()); err == nil {
@@ -316,7 +367,7 @@ func Check(opts Options) []Tool {
 			}
 		}
 	}
-	cursor := Tool{Name: "Cursor", State: NotFound}
+	cursor := Tool{Name: Cursor, State: NotFound}
 	if m.cursorFound {
 		cursor.State = Missing
 		if exists(m.cursorDir) {

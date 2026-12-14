@@ -34,6 +34,10 @@ const (
 	RefreshAfter = 10 * time.Minute
 	// UpdateTimeout bounds a self-update, below the spool lock's StaleAfter so no other sender takes over meanwhile.
 	UpdateTimeout = 45 * time.Second
+	// RefreshRetry: after a failed plugin refresh, flush tries again this long after (MIM-52).
+	RefreshRetry = time.Hour
+	// RefreshTimeout bounds a plugin refresh: `claude plugin update` and the editor's install can take a while.
+	RefreshTimeout = 3 * time.Minute
 )
 
 // Clock is the time flush runs on. Tests pass a fake one.
@@ -71,6 +75,9 @@ type Options struct {
 	// most once a day, at once below the server's minimum version. Nil for a development build or when the machine
 	// turned self-update off (MIMA_NO_AUTO_UPDATE).
 	Update func(ctx context.Context) (update.Result, error)
+	// Refresh, when set, brings the plugins already installed up to date with this mima (install.Refresh, MIM-52).
+	// Flush calls it once per version, after the spool lock is released. Nil for a development build.
+	Refresh func(ctx context.Context) ([]string, error)
 }
 
 var errUnlinked = errors.New("unlinked")
@@ -96,6 +103,7 @@ func Run(ctx context.Context, opts Options) error {
 		// A hook that queued its event after the spool was found empty, but before the release, saw the lock held and
 		// started no sender: look once more.
 		if spool.Count(dir) == 0 {
+			refreshPlugins(ctx, opts)
 			return nil
 		}
 	}
@@ -298,6 +306,34 @@ func selfUpdate(ctx context.Context, opts Options, lock *spool.Lock) {
 	st.Update = &state.Update{CheckedAt: now.UTC(), From: res.From, To: res.To, Updated: res.Updated}
 	if err != nil {
 		st.Update.Error = err.Error()
+	}
+	_ = state.Save(opts.Home, st)
+}
+
+// refreshPlugins brings the installed plugins up to date with this mima, once per version (MIM-52): after a self-update,
+// `mima update` or the install line, the hooks and the editor extension follow the binary. A failure is retried after
+// RefreshRetry. It runs without the spool lock, which a slow `claude plugin update` would outlast; the "running" note
+// keeps a second sender from starting it meanwhile.
+func refreshPlugins(ctx context.Context, opts Options) {
+	if opts.Refresh == nil {
+		return
+	}
+	now := opts.Clock.Now()
+	st := state.Load(opts.Home)
+	if p := st.Plugins; p != nil && p.Version == opts.Current && (p.Error == "" || now.Sub(p.At) < RefreshRetry) {
+		return
+	}
+	st.Plugins = &state.Plugins{Version: opts.Current, At: now.UTC(), Error: "running"}
+	if state.Save(opts.Home, st) != nil {
+		return
+	}
+	ctx, cancel := context.WithTimeout(ctx, RefreshTimeout)
+	defer cancel()
+	refreshed, err := opts.Refresh(ctx)
+	st = state.Load(opts.Home)
+	st.Plugins = &state.Plugins{Version: opts.Current, At: now.UTC(), Refreshed: refreshed}
+	if err != nil {
+		st.Plugins.Error = err.Error()
 	}
 	_ = state.Save(opts.Home, st)
 }

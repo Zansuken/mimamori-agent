@@ -31,6 +31,19 @@ type State struct {
 	MinVersion string `json:"minVersion,omitempty"`
 	// Update is the last self-update attempt (MIM-51). Nil until the first one.
 	Update *Update `json:"update,omitempty"`
+	// Plugins is the last time mima brought its installed plugins up to date with itself (MIM-52). Nil until then.
+	Plugins *Plugins `json:"plugins,omitempty"`
+}
+
+// Plugins is a refresh of the installed plugins for one mima version.
+type Plugins struct {
+	// Version is the mima that checked its plugins.
+	Version string    `json:"version"`
+	At      time.Time `json:"at"`
+	// Refreshed names the tools whose plugin was updated; empty when all matched.
+	Refreshed []string `json:"refreshed,omitempty"`
+	// Error is why the refresh failed; "running" while one runs.
+	Error string `json:"error,omitempty"`
 }
 
 // Update is the last time mima looked for a new release of itself, and what came of it.

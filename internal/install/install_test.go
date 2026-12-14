@@ -547,3 +547,67 @@ func sorted(s []string) []string {
 	}
 	return out
 }
+
+// MIM-52: after a self-update, the plugins already installed follow the new mima, without a question.
+func TestRefreshUpdatesTheInstalledPluginsWithoutAsking(t *testing.T) {
+	m := newMachine(t, "claude", "editor")
+	m.install(t, true)
+	installed, _ := filepath.Glob(filepath.Join(m.home, ".cursor", "extensions", ExtensionID+"-*"))
+	if len(installed) != 1 || os.Rename(installed[0], filepath.Join(filepath.Dir(installed[0]), ExtensionID+"-1.0.1")) != nil {
+		t.Fatalf("extension folders: %v", installed)
+	}
+	writeFile(t, filepath.Join(m.home, ".mimamori", "plugin", "plugins", "mimamori", "hooks", "hooks.json"), "{}")
+	writeFile(t, filepath.Join(m.home, ".cursor", "plugins", "local", "mimamori", "hooks", "hooks.json"), "{}")
+	if err := os.WriteFile(m.exe, []byte("mima binary v2"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	m.claude.calls, m.editor.calls, m.asked = nil, nil, nil
+	refreshed, err := Refresh(context.Background(), m.opts(false))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(refreshed, []string{ClaudeCode, Cursor, EditorExtension}) {
+		t.Errorf("refreshed = %v", refreshed)
+	}
+	if len(m.asked) != 0 {
+		t.Errorf("asked %v", m.asked)
+	}
+	if !reflect.DeepEqual(m.claude.calls, [][]string{{"plugin", "update", "mimamori@mimamori", "--scope", "user"}}) {
+		t.Errorf("claude calls = %v", m.claude.calls)
+	}
+	if len(m.editor.calls) != 1 || m.editor.calls[0][0] != "--install-extension" {
+		t.Errorf("editor calls = %v", m.editor.calls)
+	}
+	if raw, _ := os.ReadFile(BinPath(m.home, "darwin")); string(raw) != "mima binary v2" {
+		t.Errorf("binary not replaced: %s", raw)
+	}
+	for _, tool := range Check(m.opts(false)) {
+		if tool.State != Installed {
+			t.Errorf("%s: %s after the refresh", tool.Name, tool.State)
+		}
+	}
+}
+
+func TestRefreshNeverAddsAMissingPlugin(t *testing.T) {
+	m := newMachine(t, "claude", "cursor")
+	// Nothing installed yet: the tools are there, Mimamori's plugins are not, and neither is the hooks' binary.
+	refreshed, err := Refresh(context.Background(), m.opts(false))
+	if err != nil || len(refreshed) != 0 || len(m.claude.calls) != 0 {
+		t.Fatalf("refreshed %v, calls %v, err %v", refreshed, m.claude.calls, err)
+	}
+	for _, dir := range []string{filepath.Join(m.home, ".mimamori"), filepath.Join(m.home, ".cursor", "plugins")} {
+		if exists(dir) {
+			t.Errorf("%s was written", dir)
+		}
+	}
+}
+
+func TestRefreshChangesNothingWhenUpToDate(t *testing.T) {
+	m := newMachine(t, "claude", "cursor")
+	m.install(t, true)
+	m.claude.calls = nil
+	refreshed, err := Refresh(context.Background(), m.opts(false))
+	if err != nil || len(refreshed) != 0 || len(m.claude.calls) != 0 {
+		t.Errorf("refreshed %v, calls %v, err %v", refreshed, m.claude.calls, err)
+	}
+}

@@ -529,3 +529,50 @@ func TestFlushNotesAFailedUpdate(t *testing.T) {
 		t.Errorf("update = %+v", st.Update)
 	}
 }
+
+// MIM-52: flush brings the installed plugins up to date once per mima version, and retries a failure an hour later.
+func TestFlushRefreshesThePluginsOncePerVersion(t *testing.T) {
+	home := t.TempDir()
+	server := scopeAPI(t, `{"accepted":1}`)
+	_ = credentials.Save(home, credentials.Credentials{API: server.URL, Token: "mima_test", MachineID: "m1"})
+	calls := 0
+	var fail error
+	step := func(version string, now time.Time, id string) {
+		t.Helper()
+		queue(t, home, now, id)
+		err := Run(context.Background(), Options{
+			Home: home, Client: server.Client(), Clock: &fakeClock{now: now}, Current: version,
+			Refresh: func(context.Context) ([]string, error) {
+				calls++
+				// The spool lock is released: a slow refresh never holds back the next sender.
+				if spool.Held(spool.Dir(home), now) {
+					t.Error("refresh ran under the spool lock")
+				}
+				return []string{"Claude Code"}, fail
+			},
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	step("0.1.7", t0, "evt_1")
+	step("0.1.7", t0.Add(time.Minute), "evt_2")
+	if calls != 1 {
+		t.Fatalf("same version twice: %d refreshes, want 1", calls)
+	}
+	if p := state.Load(home).Plugins; p == nil || p.Version != "0.1.7" || p.Error != "" || len(p.Refreshed) != 1 {
+		t.Errorf("plugins = %+v", p)
+	}
+	fail = errors.New("claude plugin update failed")
+	step("0.1.8", t0.Add(2*time.Minute), "evt_3")
+	step("0.1.8", t0.Add(3*time.Minute), "evt_4")
+	if calls != 2 {
+		t.Fatalf("after a failure: %d refreshes, want 2", calls)
+	}
+	fail = nil
+	step("0.1.8", t0.Add(2*time.Minute+RefreshRetry), "evt_5")
+	if calls != 3 || state.Load(home).Plugins.Error != "" {
+		t.Fatalf("an hour after the failure: %d refreshes, plugins %+v", calls, state.Load(home).Plugins)
+	}
+}

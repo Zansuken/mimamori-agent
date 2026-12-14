@@ -2,6 +2,14 @@
 
 What each `mima` release changes in what leaves the machine, and how it behaves.
 
+## 0.1.7 (unreleased)
+
+- **Plugins follow the binary (MIM-52).** The first `mima flush` of a new version brings the plugins already installed
+  (Claude Code, Cursor, the Grok Build editor extension) up to date with it, without asking, and copies itself to
+  `~/.mimamori/bin` when that binary differs. It never adds a plugin to a tool that does not have one. Once per
+  version, retried an hour after a failure; development builds never do it. Running sessions load the new plugin at
+  their next start or window reload.
+
 ## 0.1.6 (2026-12-14)
 
 - **Self-update (MIM-51, decision 0051).** `mima flush` looks for a new release once a day and installs it after

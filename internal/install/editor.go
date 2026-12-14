@@ -213,7 +213,7 @@ func (m machine) runEditor(ctx context.Context, args ...string) error {
 
 // checkEditor is the extension's state, for mima status.
 func (m machine) checkEditor() Tool {
-	tool := Tool{Name: "Editor extension", State: NotFound}
+	tool := Tool{Name: EditorExtension, State: NotFound}
 	if m.editorCLI == "" {
 		return tool
 	}
