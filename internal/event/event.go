@@ -6,9 +6,10 @@ package event
 
 import (
 	"encoding/json"
-	"path/filepath"
-	"strings"
+	"os"
 	"time"
+
+	"github.com/Zansuken/mimamori-agent/internal/repo"
 )
 
 // ProtocolVersion matches PROTOCOL_VERSION in packages/protocol.
@@ -145,7 +146,7 @@ func Map(raw []byte, via string, now time.Time, newID func() string) (ev Event, 
 }
 
 // Folder is the folder the agent works in, as its hook input says: for the folder scope (MIM-38), which `mima hook`
-// checks on the machine. It never goes into an event: only projectName's last part does.
+// checks on the machine. It never goes into an event: only projectName's short name does.
 func Folder(raw []byte) string {
 	var in input
 	if json.Unmarshal(raw, &in) != nil {
@@ -164,13 +165,11 @@ func folderOf(in input) string {
 	return ""
 }
 
-// projectName keeps the project folder's name only, never its path.
+// projectName names the project after the git repository the agent works in, else its folder (decision 0052):
+// a short name only, never a path or a remote URL.
 func projectName(in input) *string {
-	dir := strings.TrimRight(filepath.ToSlash(folderOf(in)), "/")
-	if dir == "" {
-		return nil
-	}
-	name := dir[strings.LastIndex(dir, "/")+1:]
+	home, _ := os.UserHomeDir()
+	name := repo.Name(folderOf(in), home)
 	if name == "" {
 		return nil
 	}

@@ -6,7 +6,8 @@ Claude Code and Cursor, so a team sees which agents are working, done or waiting
 ## What it sends
 
 Metadata only, never content. Each event holds: an event id, the time, the tool (`claude-code` or
-`cursor`), the session id, the project folder's **name** (not its path), the kind of event, and the
+`cursor`), the session id, the project's **name** (the git repository's name, read from its
+`origin` remote, else the folder's; never a path, a remote URL or its owner), the kind of event, and the
 name of the tool the agent uses (`Edit`, `Bash`…) without its input.
 
 Never sent: prompts, agent replies, file content, shell commands, file paths. The tests enforce it:
@@ -33,7 +34,7 @@ cloud environment is not covered by this rule.
 
 **Usage, if the team's owner turns it on.** For each Claude Code reply, `mima` sends the message id, its time,
 the model id and four token counts (input, output, cache read, cache creation), with the session id and the
-project folder's name. It reads them from the session's transcript (and its subagents' transcripts) in
+project's name. It reads them from the session's transcript (and its subagents' transcripts) in
 `mima flush`, only for replies written after it learned that Usage is on. Never a prompt, a reply's text, a
 tool's input or a path. Turning Usage off stops it at the next send and deletes what the server kept. The tests
 enforce what is sent (`internal/usage/usage_test.go`). Cursor, grok and Copilot send no usage yet.

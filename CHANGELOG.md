@@ -4,6 +4,11 @@ What each `mima` release changes in what leaves the machine, and how it behaves.
 
 ## 0.1.7 (unreleased)
 
+- **Agents named after their git repository (MIM-53, decision 0052).** An event's `project` is now the name of the
+  git repository the agent works in: the last part of its `origin` remote URL without `.git`, else the repository
+  folder's name. A clone in `mimamori-2`, a worktree or a session started in `apps/app` all show as `mimamori`.
+  Outside a repository, or in a repository rooted at the home folder, it is the folder's name, as before. `mima`
+  reads `.git` itself (no `git` process, no network); the URL, its host and owner, and every path stay on the machine.
 - **Plugins follow the binary (MIM-52).** The first `mima flush` of a new version brings the plugins already installed
   (Claude Code, Cursor, the Grok Build editor extension) up to date with it, without asking, and copies itself to
   `~/.mimamori/bin` when that binary differs. It never adds a plugin to a tool that does not have one. Once per

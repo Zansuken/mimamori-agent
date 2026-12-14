@@ -158,3 +158,31 @@ func TestMapTellsGrokFromClaudeCode(t *testing.T) {
 		}
 	}
 }
+
+// MIM-53, decision 0052: the project is the git repository's name, and nothing else of the remote or the path leaves.
+func TestMapNamesTheProjectAfterItsRepoOnly(t *testing.T) {
+	root := filepath.Join(t.TempDir(), "SECRET-folder")
+	if err := os.MkdirAll(filepath.Join(root, ".git"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	config := "[remote \"origin\"]\n\turl = https://SECRET-user:SECRET-token@SECRET-host.example/SECRET-owner/mimamori.git\n"
+	if err := os.WriteFile(filepath.Join(root, ".git", "config"), []byte(config), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	cwd := filepath.Join(root, "apps", "app")
+	if err := os.MkdirAll(cwd, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	raw, _ := json.Marshal(map[string]any{"session_id": "sess-1", "cwd": cwd, "hook_event_name": "Stop"})
+	ev, ok, err := Map(raw, ViaClaude, fixedNow, fixedID)
+	if err != nil || !ok {
+		t.Fatalf("Map = %v, %v", ok, err)
+	}
+	if ev.Project == nil || *ev.Project != "mimamori" {
+		t.Fatalf("project = %v, want mimamori", ev.Project)
+	}
+	out, _ := json.Marshal(ev)
+	if strings.Contains(string(out), "SECRET") || strings.Contains(string(out), "/") {
+		t.Errorf("more than the repo's name left: %s", out)
+	}
+}
