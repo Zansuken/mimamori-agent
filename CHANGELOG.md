@@ -2,7 +2,7 @@
 
 What each `mima` release changes in what leaves the machine, and how it behaves.
 
-## 0.1.6 (unreleased)
+## 0.1.6 (2026-12-14)
 
 - **Self-update (MIM-51, decision 0051).** `mima flush` looks for a new release once a day and installs it after
   checking the release's signed checksums. The previous binary stays as `mima.bak` and comes back if the new one does
@@ -10,7 +10,7 @@ What each `mima` release changes in what leaves the machine, and how it behaves.
   does it on demand; `MIMA_NO_AUTO_UPDATE=1` turns the automatic one off. `mima status` prints a `Version:` line.
 - Each event batch carries mima's version (`version`), shown on the Machines page.
 
-## 0.1.5 (2026-12-14)
+## 0.1.5 (never published: these changes ship in 0.1.6)
 
 - **Folder scope (MIM-38, decision 0050).** `mima scope add|remove|list` declares the folders whose agents send. The
   hook drops every event, chat and usage note of an agent working outside them, before anything is queued. Only the
