@@ -2,7 +2,7 @@
 
 What each `mima` release changes in what leaves the machine, and how it behaves.
 
-## Unreleased
+## 0.1.4 (2026-12-14)
 
 - **Grok Build editor usage (MIM-49, decision 0047).** While the team's owner has Usage on, the editor's `stop` hook
   keeps the turn's model id, four token counts and the editor's own price when it gives one, in a small pending file
