@@ -2,7 +2,7 @@
 
 What each `mima` release changes in what leaves the machine, and how it behaves.
 
-## Unreleased
+## 0.1.5 (2026-12-14)
 
 - **Folder scope (MIM-38, decision 0050).** `mima scope add|remove|list` declares the folders whose agents send. The
   hook drops every event, chat and usage note of an agent working outside them, before anything is queued. Only the
