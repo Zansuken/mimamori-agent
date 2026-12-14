@@ -256,3 +256,30 @@ func TestACloudSessionIsKnownByItsRemoteID(t *testing.T) {
 		}
 	}
 }
+
+// MIM-49: the editor's stop with token counts is held for flush only while Usage is on; the event is queued as before
+// and the hook still answers {}.
+func TestTheHookHoldsTheEditorsTurnUsageOnlyWhileTheTeamAllowsIt(t *testing.T) {
+	const withUsage = `{"conversation_id":"conv-9","generation_id":"gen-2","session_id":"conv-9","hook_event_name":"stop","cursor_version":"3.34.14","workspace_roots":["/Users/ada/code/acme-web"],"status":"completed","loop_count":3,"model":"grok-4.7-medium","input_tokens":1200,"output_tokens":80,"cache_read_tokens":900,"cache_write_tokens":0}`
+	home := linkedHome(t)
+	held := func() []string {
+		files, _ := filepath.Glob(filepath.Join(usage.Dir(home), "pending", "*.json"))
+		return files
+	}
+	run(home, event.ViaCursor, withUsage, &starter{})
+	if files := held(); len(files) != 0 {
+		t.Fatalf("held before the server said Usage is on: %v", files)
+	}
+	if err := state.Save(home, state.State{Scope: &state.Scope{Activity: true, Usage: true}}); err != nil {
+		t.Fatal(err)
+	}
+	if out := run(home, event.ViaCursor, withUsage, &starter{}); out != "{}" {
+		t.Errorf("answered %q", out)
+	}
+	if files := held(); len(files) != 1 {
+		t.Fatalf("held: %v", files)
+	}
+	if events := queued(t, home); len(events) != 2 || events[1].Kind != "stop" {
+		t.Errorf("events: %+v", events)
+	}
+}

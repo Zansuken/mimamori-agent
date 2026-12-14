@@ -4,6 +4,9 @@ What each `mima` release changes in what leaves the machine, and how it behaves.
 
 ## Unreleased
 
+- **Grok Build editor usage (MIM-49, decision 0047).** While the team's owner has Usage on, the editor's `stop` hook
+  keeps the turn's model id, four token counts and the editor's own price when it gives one, in a small pending file
+  that `mima flush` sends. Nothing else from the payload; `afterAgentResponse` (the reply's text) is still ignored.
 - **grok terminal usage (MIM-46, decision 0046).** While the team's owner has Usage on, `mima flush` also sends, for
   each ended turn of a `grok` session and each model it used, the model id, the four token counts, the number of model
   calls and grok's own price, read only from the session's `usage.json` (under `GROK_HOME` or `~/.grok`). Only turns

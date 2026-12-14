@@ -1,0 +1,18 @@
+{
+  "tool": "cursor",
+  "session": "conv-9",
+  "project": "acme-web",
+  "replies": [
+    {
+      "id": "conv-9:gen-2",
+      "at": "2026-12-14T12:00:00Z",
+      "model": "grok-4.7-medium",
+      "input": 30398,
+      "output": 140,
+      "cacheRead": 30112,
+      "cacheCreation": 512,
+      "cacheCreation1h": 0,
+      "cost": 73120
+    }
+  ]
+}

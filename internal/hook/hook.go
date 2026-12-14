@@ -75,6 +75,10 @@ func queue(opts Options) {
 	// The team's Usage is on (decision 0042): note the transcript and its size, for flush. Nothing is read or sent here.
 	if st.UsageAllowed() {
 		usage.Track(opts.Home, raw, ev.Tool, ev.Session, ev.Project)
+		// The editor's stop carries the turn's counts (MIM-49): only those numbers are kept, for flush.
+		if ev.Kind == "stop" {
+			usage.Hold(opts.Home, raw, ev.Tool, ev.Session, ev.Project, now)
+		}
 	}
 	line, err := json.Marshal(ev)
 	if err != nil {

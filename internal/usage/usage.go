@@ -205,6 +205,15 @@ const (
 
 // Send posts what is new in each noted transcript, its subagents' included. It stops at the first answer that says to.
 func Send(ctx context.Context, client *http.Client, home string, creds credentials.Credentials, now time.Time) Outcome {
+	// The editor's held turns first (MIM-49): each is one small batch.
+	dropStalePending(home, now)
+	switch got, stop := sendPending(func(b Batch) answer { return post(ctx, client, creds, b) }, home); {
+	case stop && got == answerOff:
+		Forget(home)
+		return Off
+	case stop:
+		return Unlinked
+	}
 	paths, _ := filepath.Glob(filepath.Join(Dir(home), "*.json"))
 	for _, path := range paths {
 		note, err := load(path)
@@ -342,11 +351,16 @@ func load(path string) (Note, error) {
 
 // save writes a note through a temporary file, so a reader never sees half of it.
 func save(path string, note Note) error {
-	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
-		return err
-	}
 	raw, err := json.Marshal(note)
 	if err != nil {
+		return err
+	}
+	return writeFile(path, raw)
+}
+
+// writeFile writes through a temporary file in the same folder, so a reader never sees half of it.
+func writeFile(path string, raw []byte) error {
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
 		return err
 	}
 	tmp, err := os.CreateTemp(filepath.Dir(path), ".note-*.json")
