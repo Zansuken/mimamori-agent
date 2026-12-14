@@ -83,7 +83,10 @@ func Hold(home string, raw []byte, tool, session string, project *string, now ti
 	}
 	sum := sha256.Sum256([]byte(tool + "\x00" + reply.ID))
 	path := filepath.Join(pendingDir(home), hex.EncodeToString(sum[:12])+".json")
-	_ = writeFile(path, body)
+	if writeFile(path, body) == nil {
+		// Staleness is judged on the file's time: stamp it with the hook's clock, not the file system's.
+		_ = os.Chtimes(path, now, now)
+	}
 }
 
 // PendingKept: a held turn the server could not take for this long is dropped.
