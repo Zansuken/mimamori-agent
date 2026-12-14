@@ -67,13 +67,21 @@ func CursorReply(raw []byte, now time.Time) (Reply, bool) {
 	return reply, true
 }
 
-// Hold keeps a turn's usage from the editor's `stop` hook for flush: called by the hook while the team's Usage is on.
+// Hold keeps a turn's usage from the editor's `stop` hook, or a request's from Codex's PostModelRequest, for flush: called by the hook while the team's Usage is on.
 // It writes one small file and never touches the network.
 func Hold(home string, raw []byte, tool, session string, project *string, now time.Time) {
-	if tool != "cursor" || session == "" {
+	if session == "" {
 		return
 	}
-	reply, ok := CursorReply(raw, now)
+	var reply Reply
+	var ok bool
+	switch tool {
+	case "cursor":
+		reply, ok = CursorReply(raw, now)
+	case "codex":
+		// Codex's PostModelRequest, one per model request (MIM-32).
+		reply, ok = CodexReply(raw, now)
+	}
 	if !ok {
 		return
 	}

@@ -2,6 +2,17 @@
 
 What each `mima` release changes in what leaves the machine, and how it behaves.
 
+## 0.1.8 (2026-12-14)
+
+- **Codex CLI (MIM-32, decision 0054).** `mima install` adds Mimamori's hooks to `$CODEX_HOME/hooks.json`
+  (default `~/.codex`), beside the person's own and after a backup; `mima uninstall` takes only them out. Codex runs
+  them once trusted in `/hooks`. A Codex session reports as tool `codex`: Working, Waiting on a permission request,
+  Your turn after Stop or an interrupt (Esc), Ended. The hook prints nothing for Codex.
+- While the team's Usage is on, each Codex model request's model and token counts (PostModelRequest) are held and
+  sent like the editor's turns. Input is the part not read from the cache.
+- While the chat is shared, a Codex session's prompts, tool names and each turn's last reply come from its hooks,
+  kept in `~/.mimamori/chat/<id>.codex.jsonl` (mode 0600) until sent; that log goes with its note.
+
 ## 0.1.7 (2026-12-14)
 
 - **Agents named after their git repository (MIM-53, decision 0052).** An event's `project` is now the name of the

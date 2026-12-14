@@ -20,6 +20,9 @@ const contract = "../../testdata/contract"
 // viaFor is the --via a fixture's hook runs with: its folder under hooks/, or its name's prefix under ignored/.
 func viaFor(path string) string {
 	name := filepath.Base(path)
+	if filepath.Base(filepath.Dir(path)) == "codex" || strings.HasPrefix(name, "codex-") {
+		return ViaCodex
+	}
 	if filepath.Base(filepath.Dir(path)) == "cursor" || strings.HasPrefix(name, "cursor-") {
 		return ViaCursor
 	}

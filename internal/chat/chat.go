@@ -74,7 +74,12 @@ func Track(home string, raw []byte, tool, session string) {
 
 // Untrack deletes one session's note: its agent works outside the machine's folders (MIM-38), so nothing more of it
 // is read.
-func Untrack(home, tool, session string) { _ = os.Remove(notePath(home, tool, session)) }
+func Untrack(home, tool, session string) {
+	_ = os.Remove(notePath(home, tool, session))
+	if tool == "codex" {
+		_ = os.Remove(codexLog(home, session))
+	}
+}
 
 // Forget deletes every note: the chat is no longer shared.
 func Forget(home string) { _ = os.RemoveAll(Dir(home)) }
@@ -104,6 +109,10 @@ notes:
 		info, err := os.Stat(source(note))
 		if err != nil || now.Sub(info.ModTime()) > Kept {
 			_ = os.Remove(path)
+			if note.Tool == "codex" {
+				// The log is Mimamori's own copy (MIM-32): it goes with its note.
+				_ = os.Remove(codexLog(home, note.Session))
+			}
 			continue
 		}
 		messages, next, err := read(note.Tool, source(note), note.Offset)
@@ -155,6 +164,8 @@ func read(tool, path string, offset int64) ([]Message, int64, error) {
 	case "grok":
 		messages, upTo := parseGrokLines(lines, next)
 		return messages, upTo, nil
+	case "codex":
+		return parseCodexLines(lines), next, nil
 	default:
 		var messages []Message
 		for _, l := range lines {

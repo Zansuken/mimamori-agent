@@ -402,3 +402,95 @@ func TestACloudEnvironmentIsExemptFromTheFolders(t *testing.T) {
 		t.Fatalf("cloud: queued %+v", events)
 	}
 }
+
+// MIM-32: Codex reads plain stdout as context for the model, so its hook prints nothing at all.
+const codexPrompt = `{"session_id":"019b-codex","transcript_path":"/Users/ada/.codex/sessions/rollout.jsonl","cwd":"/Users/ada/code/acme-api","hook_event_name":"UserPromptSubmit","model":"gpt-5.3-codex","turn_id":"turn-1","prompt":"Fix the login bug"}`
+const codexTool = `{"session_id":"019b-codex","cwd":"/Users/ada/code/acme-api","hook_event_name":"PreToolUse","model":"gpt-5.3-codex","turn_id":"turn-1","tool_name":"Bash","tool_use_id":"call_7","tool_input":{"command":"echo SECRET"}}`
+const codexStop = `{"session_id":"019b-codex","cwd":"/Users/ada/code/acme-api","hook_event_name":"Stop","model":"gpt-5.3-codex","turn_id":"turn-1","stop_hook_active":false,"last_assistant_message":"Fixed: the token was compared before trimming."}`
+const codexRequest = `{"session_id":"019b-codex","cwd":"/Users/ada/code/acme-api","hook_event_name":"PostModelRequest","model":"gpt-5.3-codex","turn_id":"turn-1","thread_id":"th","request_id":"req-1","attempt_number":1,"kind":"sampling","status":"completed","error":null,"response_id":"resp_1","transcript_path":null,"token_usage":{"input_tokens":1200,"cached_input_tokens":800,"output_tokens":300,"reasoning_output_tokens":100,"total_tokens":1500}}`
+
+func TestTheCodexHookPrintsNothing(t *testing.T) {
+	home := linkedHome(t)
+	for _, in := range []string{codexPrompt, codexTool, codexStop, codexRequest, `not json`} {
+		if out := run(home, event.ViaCodex, in, &starter{}); out != "" {
+			t.Errorf("printed %q", out)
+		}
+	}
+	events := queued(t, home)
+	if len(events) != 3 || events[0].Tool != "codex" || events[0].Kind != "prompt-submit" || events[2].Kind != "stop" {
+		t.Errorf("queued %+v", events)
+	}
+}
+
+// Codex's PostModelRequest queues no event: it only holds the request's counts, and only while Usage is on.
+func TestTheCodexHookHoldsEachRequestsUsageOnlyWhileTheTeamAllowsIt(t *testing.T) {
+	home := linkedHome(t)
+	held := func() []string {
+		files, _ := filepath.Glob(filepath.Join(usage.Dir(home), "pending", "*.json"))
+		return files
+	}
+	run(home, event.ViaCodex, codexRequest, &starter{})
+	if files := held(); len(files) != 0 {
+		t.Fatalf("held before the server said Usage is on: %v", files)
+	}
+	if err := state.Save(home, state.State{Scope: &state.Scope{Activity: true, Usage: true}}); err != nil {
+		t.Fatal(err)
+	}
+	run(home, event.ViaCodex, codexRequest, &starter{})
+	files := held()
+	if len(files) != 1 {
+		t.Fatalf("held: %v", files)
+	}
+	raw, _ := os.ReadFile(files[0])
+	var batch usage.Batch
+	if err := json.Unmarshal(raw, &batch); err != nil {
+		t.Fatal(err)
+	}
+	if batch.Tool != "codex" || batch.Session != "019b-codex" || len(batch.Replies) != 1 {
+		t.Fatalf("batch %+v", batch)
+	}
+	r := batch.Replies[0]
+	if r.ID != "resp_1" || r.Model != "gpt-5.3-codex" || r.Input != 400 || r.CacheRead != 800 || r.Output != 300 {
+		t.Errorf("reply %+v", r)
+	}
+	if events := queued(t, home); len(events) != 0 {
+		t.Errorf("a model request queued events: %+v", events)
+	}
+}
+
+// The chat comes from Codex's hooks (decision 0054): prompt, tool names, last reply. A tool's input never.
+func TestTheCodexHookRecordsTheChatOnlyWhileItIsShared(t *testing.T) {
+	home := linkedHome(t)
+	run(home, event.ViaCodex, codexPrompt, &starter{})
+	if notes, _ := filepath.Glob(filepath.Join(chat.Dir(home), "*")); len(notes) != 0 {
+		t.Fatalf("recorded before the chat was shared: %v", notes)
+	}
+	if err := state.Save(home, state.State{Chat: true}); err != nil {
+		t.Fatal(err)
+	}
+	for _, in := range []string{codexPrompt, codexTool, codexStop} {
+		run(home, event.ViaCodex, in, &starter{})
+	}
+	logs, _ := filepath.Glob(filepath.Join(chat.Dir(home), "*.codex.jsonl"))
+	notes, _ := filepath.Glob(filepath.Join(chat.Dir(home), "*.json"))
+	if len(logs) != 1 || len(notes) != 1 {
+		t.Fatalf("logs %v, notes %v", logs, notes)
+	}
+	raw, _ := os.ReadFile(logs[0])
+	if strings.Contains(string(raw), "SECRET") {
+		t.Errorf("a tool's input reached the log: %s", raw)
+	}
+	lines := strings.Split(strings.TrimSpace(string(raw)), "\n")
+	want := []string{`"role":"prompt","text":"Fix the login bug"`, `"role":"tool","text":"Bash"`, `"role":"reply","text":"Fixed: the token`}
+	if len(lines) != 3 {
+		t.Fatalf("lines: %v", lines)
+	}
+	for i, w := range want {
+		if !strings.Contains(lines[i], w) {
+			t.Errorf("line %d = %s, want %s", i, lines[i], w)
+		}
+	}
+	if info, _ := os.Stat(logs[0]); info.Mode().Perm() != 0o600 {
+		t.Errorf("log mode %v", info.Mode().Perm())
+	}
+}

@@ -2,7 +2,8 @@
 // the machine, and removes them (decisions 0015 and 0017).
 //
 // Claude Code gets a local marketplace in ~/.mimamori/plugin, registered with the claude command, or with the two
-// settings entries when the command is missing. Cursor gets its plugin in ~/.cursor/plugins/local/mimamori. Every hook
+// settings entries when the command is missing. Cursor gets its plugin in ~/.cursor/plugins/local/mimamori. Codex gets
+// its hooks in $CODEX_HOME/hooks.json, beside the person's own (MIM-32). Every hook
 // runs ~/.mimamori/bin/mima by its absolute path; mima copies itself there when it runs from elsewhere. Nothing is
 // written before the person says yes, and nothing outside Mimamori's own entries and folders is touched.
 package install
@@ -92,6 +93,7 @@ type machine struct {
 	claudeDir   string
 	claudeFound bool
 	cursorFound bool
+	codexFound  bool
 	marketplace string
 	cursorDir   string
 	editorCLI   string // the Grok Build editor's command, or ""
@@ -113,6 +115,7 @@ func look(opts Options) machine {
 	}
 	m.claudeFound = m.claudeCLI != "" || isDir(m.claudeDir)
 	m.cursorFound = isDir(filepath.Join(opts.Home, ".cursor"))
+	m.codexFound = codexFound(opts)
 	if m.cursorFound {
 		m.editorCLI = editorCLI(opts)
 	}
@@ -136,8 +139,11 @@ func Install(ctx context.Context, opts Options) error {
 	if !m.cursorFound {
 		say(opts.Out, "Cursor: not found on this machine.\n")
 	}
-	if !m.claudeFound && !m.cursorFound {
-		say(opts.Out, "Nothing to install: mima works with Claude Code and Cursor.\n")
+	if !m.codexFound {
+		say(opts.Out, "Codex: not found on this machine.\n")
+	}
+	if !m.claudeFound && !m.cursorFound && !m.codexFound {
+		say(opts.Out, "Nothing to install: mima works with Claude Code, Cursor and Codex.\n")
 		return nil
 	}
 	var steps []step
@@ -170,6 +176,15 @@ func Install(ctx context.Context, opts Options) error {
 		}
 		steps = append(steps, m.installEditor()...)
 	}
+	var codexAdded bool
+	if m.codexFound {
+		codexSteps, err := m.installCodex()
+		if err != nil {
+			return err
+		}
+		codexAdded = len(codexSteps) > 0
+		steps = append(steps, codexSteps...)
+	}
 	if len(steps) == 0 {
 		say(opts.Out, "Nothing to add: mima and its plugins are up to date.\n")
 		return nil
@@ -189,6 +204,10 @@ func Install(ctx context.Context, opts Options) error {
 		if m.editorCLI != "" {
 			say(opts.Out, "Editor: open the Mimamori view in the side bar and sign in to see your team.\n")
 		}
+	}
+	if codexAdded {
+		// Codex runs a hook only once the person has trusted it, and asks again whenever it changes.
+		say(opts.Out, "Codex: run /hooks in Codex once and trust Mimamori's hooks, then start a new session.\n")
 	}
 	if _, err := credentials.Load(opts.Home); err != nil {
 		say(opts.Out, "This machine is not linked yet: run mima login.\n")
@@ -284,6 +303,11 @@ func Uninstall(ctx context.Context, opts Options) error {
 		}
 	}
 	steps = append(steps, m.uninstallEditor()...)
+	codexSteps, err := m.uninstallCodex()
+	if err != nil {
+		return err
+	}
+	steps = append(steps, codexSteps...)
 	for _, dir := range []string{m.marketplace, m.cursorDir} {
 		if exists(dir) {
 			steps = append(steps, step{"Remove " + m.tilde(dir), func(context.Context) error { return os.RemoveAll(dir) }})
@@ -335,6 +359,12 @@ func Refresh(ctx context.Context, opts Options) ([]string, error) {
 			}
 		case EditorExtension:
 			toolSteps = m.installEditor()
+		case Codex:
+			codexSteps, err := m.installCodex()
+			if err != nil {
+				return nil, err
+			}
+			toolSteps = codexSteps
 		}
 		if len(toolSteps) > 0 {
 			steps = append(steps, toolSteps...)
@@ -381,7 +411,18 @@ func Check(opts Options) []Tool {
 	if m.cursorFound {
 		tools = append(tools, m.checkEditor())
 	}
-	return tools
+	codex := Tool{Name: Codex, State: NotFound}
+	if m.codexFound {
+		codex.State = Missing
+		if state, _, err := m.codexState(); err == nil {
+			codex.State = state
+			// The hooks call ~/.mimamori/bin/mima: a different binary there is out of date too.
+			if state == Installed && !binaryOK {
+				codex.State = OutOfDate
+			}
+		}
+	}
+	return append(tools, codex)
 }
 
 func (m machine) claude(args ...string) step {

@@ -21,6 +21,7 @@ const maxToolNameLength = 64
 const (
 	ViaClaude = "claude"
 	ViaCursor = "cursor"
+	ViaCodex  = "codex"
 )
 
 // Event is the shape sent to the server. Field order and names match packages/protocol.
@@ -71,6 +72,8 @@ var kinds = map[string]string{
 	"subagentStop":       "subagent-stop",
 	"PreCompact":         "compact",
 	"preCompact":         "compact",
+	// Codex CLI fires Interrupt when the person stops a turn (Esc): the agent then waits for them, as after Stop.
+	"Interrupt": "stop",
 }
 
 // grokToolNames gives the grok terminal's tools the names of their Claude Code equivalents (MIM-18 saw these four).
@@ -90,7 +93,7 @@ func GrokToolName(name string) string {
 	return name
 }
 
-// Map builds the event for a hook input, given the plugin the hook comes from (ViaClaude, ViaCursor, or "" for a hook
+// Map builds the event for a hook input, given the plugin the hook comes from (ViaClaude, ViaCursor, ViaCodex, or "" for a hook
 // written before --via existed). ok is false when Mimamori does not follow the hook, when Cursor runs a Claude Code
 // hook (its own plugin already sends that event), and for the Stop grok sends after SessionEnd. A Claude Code hook run
 // by the grok terminal, told apart by grok's own `hookEventName` field, gives tool `grok` (decision 0021).
@@ -114,7 +117,9 @@ func Map(raw []byte, via string, now time.Time, newID func() string) (ev Event, 
 		return Event{}, false, nil
 	}
 	tool := "claude-code"
-	if via == ViaCursor || (via == "" && in.CursorVersion != nil) {
+	if via == ViaCodex {
+		tool = "codex"
+	} else if via == ViaCursor || (via == "" && in.CursorVersion != nil) {
 		tool = "cursor"
 	} else if in.GrokEventName != "" {
 		tool = "grok"
@@ -143,6 +148,16 @@ func Map(raw []byte, via string, now time.Time, newID func() string) (ev Event, 
 		ev.ToolName = &name
 	}
 	return ev, true, nil
+}
+
+// CodexUsage reads a Codex PostModelRequest hook (MIM-32): not an event, it only carries a model request's usage. It
+// gives the session and the project's short name for the usage batch, and ok false for any other hook.
+func CodexUsage(raw []byte, via string) (session string, project *string, ok bool) {
+	var in input
+	if via != ViaCodex || json.Unmarshal(raw, &in) != nil || in.HookEventName != "PostModelRequest" || in.SessionID == "" {
+		return "", nil, false
+	}
+	return in.SessionID, projectName(in), true
 }
 
 // Folder is the folder the agent works in, as its hook input says: for the folder scope (MIM-38), which `mima hook`

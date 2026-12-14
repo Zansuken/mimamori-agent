@@ -1,0 +1,17 @@
+{
+  "tool": "codex",
+  "session": "019b1d2e-7c4a-7f10-9a1b-3c5d7e9f0a12",
+  "project": "acme-api",
+  "replies": [
+    {
+      "id": "resp_1",
+      "at": "2026-12-14T12:00:00Z",
+      "model": "gpt-5.3-codex",
+      "input": 400,
+      "output": 300,
+      "cacheRead": 800,
+      "cacheCreation": 0,
+      "cacheCreation1h": 0
+    }
+  ]
+}

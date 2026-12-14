@@ -1,12 +1,12 @@
 # mima
 
 The Mimamori agent: links a machine to [Mimamori](https://mimamori.dev) and runs as the hook of
-Claude Code and Cursor, so a team sees which agents are working, done or waiting for someone.
+Claude Code, Cursor and Codex CLI, so a team sees which agents are working, done or waiting for someone.
 
 ## What it sends
 
-Metadata only, never content. Each event holds: an event id, the time, the tool (`claude-code` or
-`cursor`), the session id, the project's **name** (the git repository's name, read from its
+Metadata only, never content. Each event holds: an event id, the time, the tool (`claude-code`,
+`cursor`, `grok` or `codex`), the session id, the project's **name** (the git repository's name, read from its
 `origin` remote, else the folder's; never a path, a remote URL or its owner), the kind of event, and the
 name of the tool the agent uses (`Edit`, `Bash`…) without its input.
 
@@ -15,8 +15,10 @@ every fixture hides content in strings containing `SECRET`, and none may reach a
 (`internal/event/event_test.go`).
 
 **Shared chat, off by default.** When the team's owner allows agent chats and you turn on "Share my
-agents' chat" in the app, `mima` also sends your Claude Code, grok and Cursor sessions' prompts, the agent's text
-replies and the names of the tools it calls, read from the session's transcript. Never a tool's
+agents' chat" in the app, `mima` also sends your Claude Code, grok, Cursor and Codex sessions' prompts, the agent's text
+replies and the names of the tools it calls, read from the session's transcript. Codex's come from its
+hooks instead (prompt, tool names, the turn's last reply), kept in a log of `mima`'s own in
+`~/.mimamori/chat` until sent, and gone with the session's note. Never a tool's
 input or output (commands, file content, diffs), never thinking, never a path. The server keeps the
 last 200 messages of each session for at most 24 hours, and deletes them when either switch is
 turned off. The tests enforce what is kept (`internal/chat/*_test.go`).
@@ -37,7 +39,9 @@ the model id and four token counts (input, output, cache read, cache creation), 
 project's name. It reads them from the session's transcript (and its subagents' transcripts) in
 `mima flush`, only for replies written after it learned that Usage is on. Never a prompt, a reply's text, a
 tool's input or a path. Turning Usage off stops it at the next send and deletes what the server kept. The tests
-enforce what is sent (`internal/usage/usage_test.go`). Cursor, grok and Copilot send no usage yet.
+enforce what is sent (`internal/usage/usage_test.go`). The grok terminal sends its own per-turn counts and cost,
+the Grok Build editor its turn's counts from its stop hook, and Codex each model request's counts from its
+PostModelRequest hook.
 
 ## Install
 
@@ -60,6 +64,8 @@ asking (`--yes` skips the question):
   and `claude plugin install mimamori@mimamori`. Without the `claude` command, the same two entries
   (`extraKnownMarketplaces`, `enabledPlugins`) go into `~/.claude/settings.json`, after a backup.
 - Cursor: the plugin in `~/.cursor/plugins/local/mimamori`. Reload the Cursor window afterwards.
+- Codex CLI: Mimamori's hooks in `$CODEX_HOME/hooks.json` (default `~/.codex/hooks.json`), beside
+  your own, after a backup. Codex runs a hook only once you trust it: type `/hooks` in Codex once.
 
 Every hook runs `~/.mimamori/bin/mima`; `mima install` copies itself there when it runs from
 elsewhere. Run it again after a new `mima` to refresh the binary and the plugins. `mima uninstall`
@@ -82,7 +88,7 @@ The hook never touches the network: it appends the event to `~/.mimamori/spool/e
 returns in a few milliseconds. If no sender runs, it starts `mima flush` in the background, which
 posts the events in batches, waits out network failures (up to 30 seconds between attempts), drops
 events older than 10 minutes, and exits once the spool is empty. A hook prints nothing for Claude
-Code and `{}` for Cursor, and always exits 0.
+Code and Codex and `{}` for Cursor, and always exits 0.
 
 ## Develop
 

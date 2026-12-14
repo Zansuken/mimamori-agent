@@ -1,8 +1,9 @@
-// Package hook is `mima hook --via <claude|cursor>`, run by the plugins on every agent event.
+// Package hook is `mima hook --via <claude|cursor|codex>`, run by the plugins on every agent event.
 //
 // Ironclad rule 2: the hook never slows or breaks an agent. It never touches the network: it maps the event (metadata
 // only), appends it to the spool, starts `mima flush` in the background if no sender runs, and returns. It prints
-// nothing for Claude Code and {} for Cursor (the answer tested in MIM-16), whatever happens, and never panics out.
+// nothing for Claude Code and Codex, and {} for Cursor (the answer tested in MIM-16), whatever happens, and never panics
+// out. Codex would read any plain text as context for the model (MIM-32).
 package hook
 
 import (
@@ -32,7 +33,7 @@ const MaxInput = 1 << 20
 
 // Options are what the hook runs with. Tests replace the clock, the ids and the sender's start.
 type Options struct {
-	Via         string // event.ViaClaude, event.ViaCursor, or "" for a hook written before --via
+	Via         string // event.ViaClaude, event.ViaCursor, event.ViaCodex, or "" for a hook written before --via
 	Stdin       io.Reader
 	Stdout      io.Writer
 	Home        string
@@ -62,8 +63,17 @@ func queue(opts Options) {
 	}
 	now := opts.Now()
 	ev, ok, err := event.Map(raw, opts.Via, now, opts.NewID)
-	if err != nil || !ok {
+	if err != nil {
 		return
+	}
+	// Codex's PostModelRequest is no event: it only carries a model request's usage (MIM-32), held below.
+	usageOnly := false
+	if !ok {
+		session, project, isUsage := event.CodexUsage(raw, opts.Via)
+		if !isUsage {
+			return
+		}
+		ev, usageOnly = event.Event{Tool: "codex", Session: session, Project: project}, true
 	}
 	if ev.Tool == "claude-code" && remoteSessionID.MatchString(opts.RemoteSession) {
 		ev.Session = opts.RemoteSession
@@ -93,15 +103,24 @@ func queue(opts Options) {
 	}
 	// The chat is shared (decision 0027): note where the transcript is, for flush. Nothing is read or sent here.
 	if st.Chat {
-		chat.Track(opts.Home, raw, ev.Tool, ev.Session)
+		if ev.Tool == "codex" {
+			// Codex's transcript is no stable interface: its hooks give the prompt, tool names and reply (MIM-32).
+			chat.RecordCodex(opts.Home, raw, ev.Session, opts.NewID, now)
+		} else {
+			chat.Track(opts.Home, raw, ev.Tool, ev.Session)
+		}
 	}
 	// The team's Usage is on (decision 0042): note the transcript and its size, for flush. Nothing is read or sent here.
 	if st.UsageAllowed() {
 		usage.Track(opts.Home, raw, ev.Tool, ev.Session, ev.Project)
-		// The editor's stop carries the turn's counts (MIM-49): only those numbers are kept, for flush.
-		if ev.Kind == "stop" {
+		// The editor's stop carries the turn's counts (MIM-49), Codex's PostModelRequest a request's (MIM-32): only those
+		// numbers are kept, for flush.
+		if ev.Kind == "stop" || usageOnly {
 			usage.Hold(opts.Home, raw, ev.Tool, ev.Session, ev.Project, now)
 		}
+	}
+	if usageOnly {
+		return
 	}
 	line, err := json.Marshal(ev)
 	if err != nil {
