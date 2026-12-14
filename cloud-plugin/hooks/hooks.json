@@ -1,0 +1,120 @@
+{
+  "description": "Mimamori for Claude Code cloud sessions (MIM-57): queues each agent event (metadata only) for mima flush to send. Only acts where CLAUDE_CODE_REMOTE is set and the setup line installed mima.",
+  "hooks": {
+    "SessionStart": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "[ -n \"$CLAUDE_CODE_REMOTE\" ] && [ -x \"$HOME/.mimamori/bin/mima\" ] && \"$HOME/.mimamori/bin/mima\" hook --via claude; exit 0"
+          }
+        ]
+      }
+    ],
+    "SessionEnd": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "[ -n \"$CLAUDE_CODE_REMOTE\" ] && [ -x \"$HOME/.mimamori/bin/mima\" ] && \"$HOME/.mimamori/bin/mima\" hook --via claude; exit 0"
+          }
+        ]
+      }
+    ],
+    "UserPromptSubmit": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "[ -n \"$CLAUDE_CODE_REMOTE\" ] && [ -x \"$HOME/.mimamori/bin/mima\" ] && \"$HOME/.mimamori/bin/mima\" hook --via claude; exit 0"
+          }
+        ]
+      }
+    ],
+    "PreToolUse": [
+      {
+        "matcher": "*",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "[ -n \"$CLAUDE_CODE_REMOTE\" ] && [ -x \"$HOME/.mimamori/bin/mima\" ] && \"$HOME/.mimamori/bin/mima\" hook --via claude; exit 0"
+          }
+        ]
+      }
+    ],
+    "PostToolUse": [
+      {
+        "matcher": "*",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "[ -n \"$CLAUDE_CODE_REMOTE\" ] && [ -x \"$HOME/.mimamori/bin/mima\" ] && \"$HOME/.mimamori/bin/mima\" hook --via claude; exit 0"
+          }
+        ]
+      }
+    ],
+    "PostToolUseFailure": [
+      {
+        "matcher": "*",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "[ -n \"$CLAUDE_CODE_REMOTE\" ] && [ -x \"$HOME/.mimamori/bin/mima\" ] && \"$HOME/.mimamori/bin/mima\" hook --via claude; exit 0"
+          }
+        ]
+      }
+    ],
+    "Notification": [
+      {
+        "matcher": "permission_prompt|elicitation_dialog",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "[ -n \"$CLAUDE_CODE_REMOTE\" ] && [ -x \"$HOME/.mimamori/bin/mima\" ] && \"$HOME/.mimamori/bin/mima\" hook --via claude; exit 0"
+          }
+        ]
+      }
+    ],
+    "PermissionRequest": [
+      {
+        "matcher": "*",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "[ -n \"$CLAUDE_CODE_REMOTE\" ] && [ -x \"$HOME/.mimamori/bin/mima\" ] && \"$HOME/.mimamori/bin/mima\" hook --via claude; exit 0"
+          }
+        ]
+      }
+    ],
+    "Stop": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "[ -n \"$CLAUDE_CODE_REMOTE\" ] && [ -x \"$HOME/.mimamori/bin/mima\" ] && \"$HOME/.mimamori/bin/mima\" hook --via claude; exit 0"
+          }
+        ]
+      }
+    ],
+    "SubagentStop": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "[ -n \"$CLAUDE_CODE_REMOTE\" ] && [ -x \"$HOME/.mimamori/bin/mima\" ] && \"$HOME/.mimamori/bin/mima\" hook --via claude; exit 0"
+          }
+        ]
+      }
+    ],
+    "PreCompact": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "[ -n \"$CLAUDE_CODE_REMOTE\" ] && [ -x \"$HOME/.mimamori/bin/mima\" ] && \"$HOME/.mimamori/bin/mima\" hook --via claude; exit 0"
+          }
+        ]
+      }
+    ]
+  }
+}

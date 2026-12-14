@@ -1,0 +1,7 @@
+{
+  "name": "mimamori-cloud",
+  "version": "1.0.0",
+  "description": "Sends a cloud session's agent activity, metadata only, to your Mimamori team through mima. Only acts in a cloud session where mima is installed.",
+  "author": { "name": "Mimamori", "url": "https://mimamori.dev" },
+  "homepage": "https://mimamori.dev"
+}

@@ -1,0 +1,12 @@
+{
+  "name": "mimamori",
+  "owner": { "name": "Mimamori", "url": "https://mimamori.dev" },
+  "description": "Mimamori's plugin for Claude Code cloud sessions and Claude project threads (MIM-57).",
+  "plugins": [
+    {
+      "name": "mimamori-cloud",
+      "source": "./cloud-plugin",
+      "description": "Sends a cloud session's agent activity, metadata only, to your Mimamori team through mima. Does nothing where mima is not installed."
+    }
+  ]
+}
