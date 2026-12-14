@@ -21,6 +21,7 @@ import (
 	"github.com/Zansuken/mimamori-agent/internal/browser"
 	"github.com/Zansuken/mimamori-agent/internal/detach"
 	"github.com/Zansuken/mimamori-agent/internal/flush"
+	"github.com/Zansuken/mimamori-agent/internal/folders"
 	"github.com/Zansuken/mimamori-agent/internal/hook"
 	"github.com/Zansuken/mimamori-agent/internal/install"
 	"github.com/Zansuken/mimamori-agent/internal/login"
@@ -51,6 +52,8 @@ func main() {
 		os.Exit(runInstall(os.Args[2:], install.Uninstall))
 	case "status":
 		os.Exit(runStatus())
+	case "scope":
+		os.Exit(runScope(os.Args[2:]))
 	case "version", "--version", "-v":
 		fmt.Println("mima", version)
 	case "update":
@@ -68,6 +71,7 @@ func usage() {
   mima install    add Mimamori's plugin to Claude Code and Cursor (--yes: don't ask)
   mima uninstall  remove Mimamori's plugin from them (--yes: don't ask)
   mima status     show the link, the plugins and the last send
+  mima scope      choose the folders whose agents send (add, remove, list)
   mima update     update mima (not built yet)
   mima version    print the version
   mima hook       run by the plugins on each event (--via claude|cursor, JSON on stdin)
@@ -184,7 +188,18 @@ func runStatus() int {
 		Install: opts,
 		Now:     time.Now,
 		Out:     os.Stdout,
+		Cloud:   os.Getenv("CLAUDE_CODE_REMOTE_SESSION_ID") != "",
 	})
+}
+
+// runScope is `mima scope`: the folders whose agents send (MIM-38). They never leave this machine.
+func runScope(args []string) int {
+	home, err := os.UserHomeDir()
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "mima scope: no home folder:", err)
+		return 1
+	}
+	return folders.Command(context.Background(), folders.Options{Home: home, Args: args, Out: os.Stdout, Client: &http.Client{}})
 }
 
 // confirm asks a yes-or-no question; anything but y or yes is a no.

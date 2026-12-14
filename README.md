@@ -24,6 +24,13 @@ turned off. The tests enforce what is kept (`internal/chat/*_test.go`).
 server says the team's choice in every reply; `mima` keeps it in `~/.mimamori/state.json` and sends nothing
 outside it. `mima status` prints it.
 
+**Folders, chosen on the machine.** `mima scope add ~/code/acme` limits this machine to the projects under that
+folder (and any others you add): an agent working anywhere else sends nothing at all, chat and usage included.
+`mima scope list` shows them, `mima scope remove` drops one. They stay in `~/.mimamori/folders.json`: Mimamori
+only learns how many there are. With none declared, every folder sends, unless the team's owner chose "Only
+declared folders": then the machine sends nothing until you add one, and `mima status` says so. A Claude Code
+cloud environment is not covered by this rule.
+
 **Usage, if the team's owner turns it on.** For each Claude Code reply, `mima` sends the message id, its time,
 the model id and four token counts (input, output, cache read, cache creation), with the session id and the
 project folder's name. It reads them from the session's transcript (and its subagents' transcripts) in

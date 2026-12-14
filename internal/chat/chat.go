@@ -72,6 +72,10 @@ func Track(home string, raw []byte, tool, session string) {
 	_ = save(path, Note{Tool: tool, Session: session, Path: transcript})
 }
 
+// Untrack deletes one session's note: its agent works outside the machine's folders (MIM-38), so nothing more of it
+// is read.
+func Untrack(home, tool, session string) { _ = os.Remove(notePath(home, tool, session)) }
+
 // Forget deletes every note: the chat is no longer shared.
 func Forget(home string) { _ = os.RemoveAll(Dir(home)) }
 

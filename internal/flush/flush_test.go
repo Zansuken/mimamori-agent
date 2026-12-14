@@ -425,3 +425,38 @@ func TestFlushClosesTheGateWhenTheServerRefusesUsage(t *testing.T) {
 		t.Error("the usage notes were kept")
 	}
 }
+
+// MIM-38: with nothing queued, flush asks the server for the team's choices once RefreshAfter has passed since its last
+// answer, and reports how many folders the machine declared (a count, never a path).
+func TestFlushRefreshesTheScopeOfAMachineThatQueuesNothing(t *testing.T) {
+	var bodies []map[string]json.RawMessage
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var body map[string]json.RawMessage
+		_ = json.NewDecoder(r.Body).Decode(&body)
+		bodies = append(bodies, body)
+		w.WriteHeader(http.StatusAccepted)
+		_, _ = w.Write([]byte(`{"accepted":0,"ignored":0,"chat":false,"scope":{"activity":true,"usage":false,"chat":false,"folders":"all"}}`))
+	}))
+	t.Cleanup(server.Close)
+	home := t.TempDir()
+	_ = credentials.Save(home, credentials.Credentials{API: server.URL, Token: "mima_test", MachineID: "m1"})
+	recent := &state.Send{At: t0.Add(-time.Minute), Result: "accepted"}
+	_ = state.Save(home, state.State{LastSend: recent, Scope: &state.Scope{Activity: true, Folders: "declared"}})
+	clock := &fakeClock{now: t0}
+	if err := Run(context.Background(), Options{Home: home, Client: server.Client(), Clock: clock}); err != nil {
+		t.Fatal(err)
+	}
+	if len(bodies) != 0 {
+		t.Fatalf("asked again a minute after the last answer: %v", bodies)
+	}
+	clock.now = t0.Add(RefreshAfter)
+	if err := Run(context.Background(), Options{Home: home, Client: server.Client(), Clock: clock}); err != nil {
+		t.Fatal(err)
+	}
+	if len(bodies) != 1 || string(bodies[0]["events"]) != "[]" || string(bodies[0]["folders"]) != "0" {
+		t.Fatalf("bodies = %v", bodies)
+	}
+	if st := state.Load(home); st.DeclaredOnly() || !st.LastSend.At.Equal(clock.now) {
+		t.Errorf("state = %+v, scope %+v", st, st.Scope)
+	}
+}

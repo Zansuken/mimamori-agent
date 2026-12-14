@@ -25,6 +25,9 @@ type fakeAPI struct {
 	clientID   string
 	machine    map[string]string
 	bearer     string
+	// folders is the team's choice for machines with no folder declared, as POST /api/events answers it ("" = no
+	// answer).
+	folders string
 }
 
 func (f *fakeAPI) handler(t *testing.T) http.Handler {
@@ -71,6 +74,14 @@ func (f *fakeAPI) handler(t *testing.T) http.Handler {
 			"machine": map[string]string{"id": "m-1", "name": body["name"], "os": body["os"]},
 			"team":    "Acme",
 		})
+	})
+	mux.HandleFunc("POST /api/events", func(w http.ResponseWriter, _ *http.Request) {
+		if f.folders == "" {
+			w.WriteHeader(http.StatusNotFound)
+			return
+		}
+		writeJSON(w, 202, map[string]any{"accepted": 0, "ignored": 0, "chat": false,
+			"scope": map[string]any{"activity": true, "usage": false, "chat": false, "folders": f.folders}})
 	})
 	return mux
 }
@@ -269,5 +280,21 @@ func TestMachineName(t *testing.T) {
 	}
 	if got := machineName("Mine", "studio.local"); got != "Mine" {
 		t.Errorf("a given name: %q", got)
+	}
+}
+
+// MIM-38: when the team sends only declared folders, login says how to declare one.
+func TestLoginMentionsScopeWhenTheTeamWantsDeclaredFolders(t *testing.T) {
+	for mode, want := range map[string]bool{"declared": true, "all": false} {
+		api := &fakeAPI{folders: mode}
+		server := httptest.NewServer(api.handler(t))
+		r := &run{}
+		if err := Run(context.Background(), r.options(server.URL, t.TempDir())); err != nil {
+			t.Fatal(err)
+		}
+		server.Close()
+		if got := strings.Contains(r.out.String(), "mima scope add <folder>"); got != want {
+			t.Errorf("%s: mentions scope %v, want %v:\n%s", mode, got, want, r.out.String())
+		}
 	}
 }

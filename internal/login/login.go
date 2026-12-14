@@ -17,6 +17,9 @@ import (
 	"unicode/utf8"
 
 	"github.com/Zansuken/mimamori-agent/internal/credentials"
+	"github.com/Zansuken/mimamori-agent/internal/folders"
+	"github.com/Zansuken/mimamori-agent/internal/link"
+	"github.com/Zansuken/mimamori-agent/internal/state"
 )
 
 // ClientID is the only client Mimamori's device flow accepts.
@@ -97,7 +100,27 @@ func Run(ctx context.Context, opts Options) error {
 		return fmt.Errorf("could not save the link in %s: %w", credentials.Path(opts.Home), err)
 	}
 	say(opts.Out, "Linked as %q to %s. Next: mima install.\n", creds.Name, teamOr(creds.Team))
+	foldersHint(ctx, opts, creds)
 	return nil
+}
+
+// foldersHint asks the server for the team's choices, and says how to declare folders when the team sends only
+// declared ones and this machine has none (MIM-38): without one, it sends nothing.
+func foldersHint(ctx context.Context, opts Options, creds credentials.Credentials) {
+	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	declared := len(folders.Load(opts.Home))
+	linked, scope := link.Check(ctx, opts.Client, creds, declared)
+	if linked != link.Linked || scope == nil {
+		return
+	}
+	st := state.Load(opts.Home)
+	st.Scope = scope
+	_ = state.Save(opts.Home, st)
+	if st.DeclaredOnly() && declared == 0 {
+		say(opts.Out, "%s sends only the folders you declare: until you add one, this machine sends nothing.\n", teamOr(creds.Team))
+		say(opts.Out, "Add each folder whose projects belong to the team: mima scope add <folder>\n")
+	}
 }
 
 // poll waits for the person's decision, at the interval the server asks for, until the code expires.

@@ -35,6 +35,9 @@ type Scope struct {
 	Activity bool `json:"activity"`
 	Usage    bool `json:"usage"`
 	Chat     bool `json:"chat"`
+	// Folders is what a machine with no folder declared sends (MIM-38, decision 0050): "all", or "declared" when the
+	// team wants only declared folders, so such a machine sends nothing. Empty from a server older than MIM-38: "all".
+	Folders string `json:"folders,omitempty"`
 }
 
 // Path is where the state lives, given the home folder.
@@ -76,6 +79,9 @@ func Save(home string, s State) error {
 
 // UsageAllowed tells whether usage (model, token counts) may be sent: only once the server said the team's Usage is on.
 func (s State) UsageAllowed() bool { return s.Scope != nil && s.Scope.Usage }
+
+// DeclaredOnly tells whether the team wants only declared folders (decision 0050): a machine with none sends nothing.
+func (s State) DeclaredOnly() bool { return s.Scope != nil && s.Scope.Folders == "declared" }
 
 // Unlinked tells whether the server refused these credentials' machine.
 func (s State) Unlinked(creds credentials.Credentials) bool {

@@ -47,20 +47,23 @@ type Reply struct {
 	Scope *state.Scope `json:"scope"`
 }
 
-// Batch posts events in one request (packages/protocol, EventBatch).
-func Batch(ctx context.Context, client *http.Client, creds credentials.Credentials, events []event.Event) Result {
-	result, _ := BatchReply(ctx, client, creds, events)
+// Batch posts events in one request (packages/protocol, EventBatch), with the count of the machine's declared folders.
+func Batch(ctx context.Context, client *http.Client, creds credentials.Credentials, events []event.Event, folders int) Result {
+	result, _ := BatchReply(ctx, client, creds, events, folders)
 	return result
 }
 
-// BatchReply is Batch, with what the server's answer says when it accepts the batch.
-func BatchReply(ctx context.Context, client *http.Client, creds credentials.Credentials, events []event.Event) (Result, Reply) {
+// BatchReply is Batch, with what the server's answer says when it accepts the batch. folders is how many folders the
+// machine declared (MIM-38, decision 0050): only the count, never a path. 0 means none: every folder sends, unless the
+// team wants declared folders.
+func BatchReply(ctx context.Context, client *http.Client, creds credentials.Credentials, events []event.Event, folders int) (Result, Reply) {
 	if events == nil {
 		events = []event.Event{}
 	}
 	body, err := json.Marshal(struct {
-		Events []event.Event `json:"events"`
-	}{events})
+		Events  []event.Event `json:"events"`
+		Folders int           `json:"folders"`
+	}{events, folders})
 	if err != nil {
 		return Invalid, Reply{}
 	}

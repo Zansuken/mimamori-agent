@@ -13,6 +13,7 @@ import (
 	"github.com/Zansuken/mimamori-agent/internal/chat"
 	"github.com/Zansuken/mimamori-agent/internal/credentials"
 	"github.com/Zansuken/mimamori-agent/internal/event"
+	"github.com/Zansuken/mimamori-agent/internal/folders"
 	"github.com/Zansuken/mimamori-agent/internal/send"
 	"github.com/Zansuken/mimamori-agent/internal/spool"
 	"github.com/Zansuken/mimamori-agent/internal/state"
@@ -26,6 +27,10 @@ const (
 	BatchSize = 100
 	// MaxBackoff bounds the wait between two attempts while the server cannot be reached.
 	MaxBackoff = 30 * time.Second
+	// RefreshAfter: with nothing queued and no answer from the server for this long, flush posts an empty batch, to learn
+	// the team's choices and report the folder count (MIM-38). The hook starts flush for it only on a machine that sends
+	// nothing because the team wants declared folders.
+	RefreshAfter = 10 * time.Minute
 )
 
 // Clock is the time flush runs on. Tests pass a fake one.
@@ -100,12 +105,15 @@ func drain(ctx context.Context, opts Options, dir string, lock *spool.Lock) erro
 		return spool.Drop(dir)
 	}
 	s := sender{opts: opts, dir: dir, lock: lock, creds: *creds}
-	for {
+	for first := true; ; first = false {
 		files, err := spool.Take(dir)
 		if err != nil {
 			return err
 		}
 		if len(files) == 0 {
+			if first {
+				s.refresh(ctx)
+			}
 			return nil
 		}
 		for _, path := range files {
@@ -156,7 +164,7 @@ func (s *sender) sendBatch(ctx context.Context, batch []event.Event) error {
 		if err := s.lock.Refresh(now); err != nil {
 			return err
 		}
-		result, reply := send.BatchReply(ctx, s.opts.Client, s.creds, batch)
+		result, reply := send.BatchReply(ctx, s.opts.Client, s.creds, batch, len(folders.Load(s.opts.Home)))
 		s.record(now, result, len(batch), reply)
 		switch result {
 		case send.Accepted, send.Invalid:
@@ -169,6 +177,17 @@ func (s *sender) sendBatch(ctx context.Context, batch []event.Event) error {
 		}
 		backoff = min(2*backoff, MaxBackoff)
 	}
+}
+
+// refresh posts an empty batch when the server has not answered for RefreshAfter: a machine that queues nothing still
+// learns the team's choices. One attempt: the next hook tries again.
+func (s *sender) refresh(ctx context.Context) {
+	now := s.opts.Clock.Now()
+	if last := state.Load(s.opts.Home).LastSend; last != nil && now.Sub(last.At) < RefreshAfter {
+		return
+	}
+	result, reply := send.BatchReply(ctx, s.opts.Client, s.creds, nil, len(folders.Load(s.opts.Home)))
+	s.record(now, result, 0, reply)
 }
 
 func (s *sender) record(now time.Time, result send.Result, events int, reply send.Reply) {

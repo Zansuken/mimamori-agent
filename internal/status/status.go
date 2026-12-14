@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/Zansuken/mimamori-agent/internal/credentials"
+	"github.com/Zansuken/mimamori-agent/internal/folders"
 	"github.com/Zansuken/mimamori-agent/internal/install"
 	"github.com/Zansuken/mimamori-agent/internal/link"
 	"github.com/Zansuken/mimamori-agent/internal/spool"
@@ -24,6 +25,8 @@ type Options struct {
 	Install install.Options // to read each tool's plugin
 	Now     func() time.Time
 	Out     io.Writer
+	// Cloud: this is a Claude Code cloud environment, which the folder rule does not cover (decision 0050).
+	Cloud bool
 }
 
 // Run prints the status and returns the exit code: 0 when the machine is linked.
@@ -34,6 +37,7 @@ func Run(ctx context.Context, opts Options) int {
 	}
 	st := state.Load(opts.Home)
 	say(opts.Out, "Sends: %s\n", scopeText(st))
+	say(opts.Out, "Folders: %s\n", foldersText(st, len(folders.Load(opts.Home)), opts.Cloud))
 	waiting := spool.Count(spool.Dir(opts.Home))
 	say(opts.Out, "Last send: %s\n", lastSendText(st.LastSend, opts.Now(), waiting))
 	say(opts.Out, "Waiting: %s\n", plural(waiting, "event"))
@@ -48,7 +52,14 @@ func machine(ctx context.Context, opts Options) int {
 	}
 	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
-	switch link.Check(ctx, opts.Client, *creds) {
+	linked, scope := link.Check(ctx, opts.Client, *creds, len(folders.Load(opts.Home)))
+	if scope != nil {
+		// The answer carries the team's choices: keep them, as flush does, so this status and the hook are current.
+		st := state.Load(opts.Home)
+		st.Scope = scope
+		_ = state.Save(opts.Home, st)
+	}
+	switch linked {
 	case link.Linked:
 		say(opts.Out, "Machine: linked as %q to %s (%s)\n", creds.Name, teamOr(creds.Team), creds.API)
 		return 0
@@ -85,6 +96,21 @@ func scopeText(st state.State) string {
 		text += ". Not sent: " + strings.Join(off, ", ")
 	}
 	return text
+}
+
+// foldersText is which folders' agents send (MIM-38, decision 0050): the declared ones, or all of them, or none when
+// the team wants declared folders and the machine has none.
+func foldersText(st state.State, declared int, cloud bool) string {
+	switch {
+	case cloud:
+		return "all: a Claude Code cloud environment works for your team."
+	case declared > 0:
+		return fmt.Sprintf("limited to %s (mima scope list). Agents elsewhere send nothing.", plural(declared, "folder"))
+	case st.DeclaredOnly():
+		return "none declared, and your team sends only declared folders: this machine sends nothing. Add one with mima scope add <folder>."
+	default:
+		return "all. To send only some projects, run mima scope add <folder>."
+	}
 }
 
 func pluginText(s install.State) string {

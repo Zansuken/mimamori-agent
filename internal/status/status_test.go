@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/Zansuken/mimamori-agent/internal/credentials"
+	"github.com/Zansuken/mimamori-agent/internal/folders"
 	"github.com/Zansuken/mimamori-agent/internal/install"
 	"github.com/Zansuken/mimamori-agent/internal/spool"
 	"github.com/Zansuken/mimamori-agent/internal/state"
@@ -142,5 +143,42 @@ func TestStatusPrintsWhatTheTeamsAgentsSend(t *testing.T) {
 		if !strings.Contains(out.String(), c.want) {
 			t.Errorf("output lacks %q:\n%s", c.want, out.String())
 		}
+	}
+}
+
+// MIM-38: status says which folders send, and keeps the team's choices the server's answer carries.
+func TestStatusShowsTheFolders(t *testing.T) {
+	answer := `{"accepted":0,"ignored":0,"chat":false,"scope":{"activity":true,"usage":false,"chat":false,"folders":"declared"}}`
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusAccepted)
+		_, _ = w.Write([]byte(answer))
+	}))
+	defer server.Close()
+	home := t.TempDir()
+	_ = credentials.Save(home, credentials.Credentials{API: server.URL, Token: "mima_t", MachineID: "m1", Name: "ada-mac", Team: "Acme"})
+	var out bytes.Buffer
+	Run(context.Background(), options(home, server.Client(), &out))
+	if !strings.Contains(out.String(), "Folders: none declared, and your team sends only declared folders: this machine sends nothing. Add one with mima scope add <folder>.") {
+		t.Errorf("no folder, declared only:\n%s", out.String())
+	}
+	if !state.Load(home).DeclaredOnly() {
+		t.Error("the team's choice from the answer was not kept")
+	}
+
+	_, _, _ = folders.Add(home, t.TempDir())
+	_, _, _ = folders.Add(home, t.TempDir())
+	out.Reset()
+	Run(context.Background(), options(home, server.Client(), &out))
+	if !strings.Contains(out.String(), "Folders: limited to 2 folders (mima scope list).") {
+		t.Errorf("two folders:\n%s", out.String())
+	}
+
+	answer = strings.Replace(answer, `"declared"`, `"all"`, 1)
+	home = t.TempDir()
+	_ = credentials.Save(home, credentials.Credentials{API: server.URL, Token: "mima_t", MachineID: "m1"})
+	out.Reset()
+	Run(context.Background(), options(home, server.Client(), &out))
+	if !strings.Contains(out.String(), "Folders: all. To send only some projects, run mima scope add <folder>.") {
+		t.Errorf("no folder, everything sends:\n%s", out.String())
 	}
 }

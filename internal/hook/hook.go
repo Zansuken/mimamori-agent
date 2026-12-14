@@ -14,6 +14,7 @@ import (
 	"github.com/Zansuken/mimamori-agent/internal/chat"
 	"github.com/Zansuken/mimamori-agent/internal/credentials"
 	"github.com/Zansuken/mimamori-agent/internal/event"
+	"github.com/Zansuken/mimamori-agent/internal/folders"
 	"github.com/Zansuken/mimamori-agent/internal/spool"
 	"github.com/Zansuken/mimamori-agent/internal/state"
 	"github.com/Zansuken/mimamori-agent/internal/usage"
@@ -21,6 +22,10 @@ import (
 
 // remoteSessionID is a Claude Code cloud session's id, as the environment gives it.
 var remoteSessionID = regexp.MustCompile(`^cse_[A-Za-z0-9]{8,120}$`)
+
+// RefreshAfter: a machine that sends nothing because the team wants declared folders and it has none still asks the
+// server for the team's choices this often, through flush, so it starts sending once the owner changes them.
+const RefreshAfter = 10 * time.Minute
 
 // MaxInput bounds what the hook reads from the tool.
 const MaxInput = 1 << 20
@@ -67,6 +72,24 @@ func queue(opts Options) {
 	st := state.Load(opts.Home)
 	if err != nil || st.Unlinked(*creds) {
 		return
+	}
+	// The folder scope (MIM-38, decision 0050), checked on the machine: an agent outside the declared folders sends
+	// nothing, chat and usage included. A Claude Code cloud environment works for the team: it is exempt.
+	if opts.RemoteSession == "" {
+		if declared := folders.Load(opts.Home); len(declared) > 0 {
+			if !folders.Covers(declared, event.Folder(raw)) {
+				chat.Untrack(opts.Home, ev.Tool, ev.Session)
+				usage.Untrack(opts.Home, ev.Tool, ev.Session)
+				return
+			}
+		} else if st.DeclaredOnly() {
+			if st.LastSend == nil || now.Sub(st.LastSend.At) >= RefreshAfter {
+				if !spool.Held(spool.Dir(opts.Home), now) {
+					_ = opts.StartSender()
+				}
+			}
+			return
+		}
 	}
 	// The chat is shared (decision 0027): note where the transcript is, for flush. Nothing is read or sent here.
 	if st.Chat {

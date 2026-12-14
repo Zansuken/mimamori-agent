@@ -2,6 +2,14 @@
 
 What each `mima` release changes in what leaves the machine, and how it behaves.
 
+## Unreleased
+
+- **Folder scope (MIM-38, decision 0050).** `mima scope add|remove|list` declares the folders whose agents send. The
+  hook drops every event, chat and usage note of an agent working outside them, before anything is queued. Only the
+  count of folders leaves the machine, in each batch (`folders`). Under the team's "Only declared folders", a machine
+  with none sends nothing and asks the server for the team's choice every 10 minutes at most. `mima status` prints a
+  `Folders:` line, and `mima login` says to run `mima scope add` when the team requires it.
+
 ## 0.1.4 (2026-12-14)
 
 - **Grok Build editor usage (MIM-49, decision 0047).** While the team's owner has Usage on, the editor's `stop` hook

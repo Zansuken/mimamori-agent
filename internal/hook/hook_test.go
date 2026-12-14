@@ -3,6 +3,7 @@ package hook
 import (
 	"bytes"
 	"encoding/json"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -11,6 +12,7 @@ import (
 	"github.com/Zansuken/mimamori-agent/internal/chat"
 	"github.com/Zansuken/mimamori-agent/internal/credentials"
 	"github.com/Zansuken/mimamori-agent/internal/event"
+	"github.com/Zansuken/mimamori-agent/internal/folders"
 	"github.com/Zansuken/mimamori-agent/internal/spool"
 	"github.com/Zansuken/mimamori-agent/internal/state"
 	"github.com/Zansuken/mimamori-agent/internal/usage"
@@ -281,5 +283,122 @@ func TestTheHookHoldsTheEditorsTurnUsageOnlyWhileTheTeamAllowsIt(t *testing.T) {
 	}
 	if events := queued(t, home); len(events) != 2 || events[1].Kind != "stop" {
 		t.Errorf("events: %+v", events)
+	}
+}
+
+// MIM-38: with folders declared, an agent outside them queues nothing and notes no transcript; one in a sub-folder
+// does. The Claude Code hook, the editor's and the grok terminal's go through the same check.
+func TestTheHookDropsAgentsOutsideTheDeclaredFolders(t *testing.T) {
+	home := linkedHome(t)
+	acme := filepath.Join(t.TempDir(), "acme")
+	if err := os.MkdirAll(filepath.Join(acme, "api"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := folders.Add(home, acme); err != nil {
+		t.Fatal(err)
+	}
+	if err := state.Save(home, state.State{Chat: true, Scope: &state.Scope{Activity: true, Usage: true, Chat: true}}); err != nil {
+		t.Fatal(err)
+	}
+	side := filepath.Join(t.TempDir(), "side-project")
+	inputs := func(dir string) []struct{ via, raw string } {
+		d, _ := json.Marshal(dir)
+		return []struct{ via, raw string }{
+			{event.ViaClaude, `{"session_id":"s1","cwd":` + string(d) + `,"hook_event_name":"Stop","transcript_path":"/tmp/x/s1.jsonl"}`},
+			{event.ViaCursor, `{"conversation_id":"c1","hook_event_name":"stop","cursor_version":"3","workspace_roots":[` + string(d) + `],"transcript_path":"/tmp/x/c1.jsonl","model":"m","input_tokens":1,"output_tokens":1,"cache_read_tokens":0,"cache_write_tokens":0,"generation_id":"g"}`},
+			{event.ViaClaude, `{"session_id":"g1","cwd":` + string(d) + `,"hook_event_name":"UserPromptSubmit","hookEventName":"UserPromptSubmit"}`},
+		}
+	}
+	s := &starter{}
+	for _, in := range inputs(side) {
+		run(home, in.via, in.raw, s)
+	}
+	if events := queued(t, home); len(events) != 0 {
+		t.Fatalf("queued outside the folders: %+v", events)
+	}
+	for _, dir := range []string{chat.Dir(home), usage.Dir(home)} {
+		if notes, _ := filepath.Glob(filepath.Join(dir, "*", "*.json")); len(notes) != 0 {
+			t.Errorf("held outside the folders: %v", notes)
+		}
+		if notes, _ := filepath.Glob(filepath.Join(dir, "*.json")); len(notes) != 0 {
+			t.Errorf("noted outside the folders: %v", notes)
+		}
+	}
+	if s.calls != 0 {
+		t.Errorf("a sender was started %d times for nothing", s.calls)
+	}
+	for _, in := range inputs(filepath.Join(acme, "api")) {
+		run(home, in.via, in.raw, s)
+	}
+	if events := queued(t, home); len(events) != 3 {
+		t.Fatalf("queued in a sub-folder: %+v", events)
+	}
+	if notes, _ := filepath.Glob(filepath.Join(chat.Dir(home), "*.json")); len(notes) != 2 {
+		t.Errorf("chat notes in a sub-folder: %v", notes)
+	}
+}
+
+// A session noted while it was inside the folders stops being read once its agent works outside them.
+func TestTheHookForgetsASessionThatLeavesTheFolders(t *testing.T) {
+	home := linkedHome(t)
+	acme := t.TempDir()
+	_, _, _ = folders.Add(home, acme)
+	_ = state.Save(home, state.State{Chat: true, Scope: &state.Scope{Activity: true, Usage: true, Chat: true}})
+	in := func(dir string) string {
+		d, _ := json.Marshal(dir)
+		return `{"session_id":"s1","cwd":` + string(d) + `,"hook_event_name":"Stop","transcript_path":"/tmp/x/s1.jsonl"}`
+	}
+	run(home, event.ViaClaude, in(acme), &starter{})
+	if notes, _ := filepath.Glob(filepath.Join(usage.Dir(home), "*.json")); len(notes) != 1 {
+		t.Fatalf("usage notes: %v", notes)
+	}
+	run(home, event.ViaClaude, in(t.TempDir()), &starter{})
+	for _, dir := range []string{chat.Dir(home), usage.Dir(home)} {
+		if notes, _ := filepath.Glob(filepath.Join(dir, "*.json")); len(notes) != 0 {
+			t.Errorf("still noted after leaving the folders: %v", notes)
+		}
+	}
+}
+
+// Under "only declared folders", a machine with none queues nothing, but starts a sender now and then so that it learns
+// when the owner changes the team's choice. With no folder and "everything sends", it queues as before.
+func TestAMachineWithNoFolderSendsNothingWhenTheTeamWantsDeclaredFolders(t *testing.T) {
+	home := linkedHome(t)
+	_ = state.Save(home, state.State{Scope: &state.Scope{Activity: true, Folders: "all"}})
+	run(home, event.ViaClaude, claudeStop, &starter{})
+	if events := queued(t, home); len(events) != 1 {
+		t.Fatalf("everything sends: queued %+v", events)
+	}
+	home = linkedHome(t)
+	recent := &state.Send{At: t0.Add(-time.Minute), Result: "accepted"}
+	_ = state.Save(home, state.State{LastSend: recent, Scope: &state.Scope{Activity: true, Folders: "declared"}})
+	s := &starter{}
+	run(home, event.ViaClaude, claudeStop, s)
+	if events := queued(t, home); len(events) != 0 {
+		t.Fatalf("declared only, no folder: queued %+v", events)
+	}
+	if s.calls != 0 {
+		t.Errorf("asked the server again a minute after the last answer")
+	}
+	stale := &state.Send{At: t0.Add(-RefreshAfter), Result: "accepted"}
+	_ = state.Save(home, state.State{LastSend: stale, Scope: &state.Scope{Activity: true, Folders: "declared"}})
+	run(home, event.ViaClaude, claudeStop, s)
+	if s.calls != 1 {
+		t.Errorf("did not ask the server for the team's choices after %v", RefreshAfter)
+	}
+}
+
+// A Claude Code cloud environment works for the team: the folder rule does not apply to it (decision 0050).
+func TestACloudEnvironmentIsExemptFromTheFolders(t *testing.T) {
+	home := linkedHome(t)
+	_ = state.Save(home, state.State{Scope: &state.Scope{Activity: true, Folders: "declared"}})
+	var out bytes.Buffer
+	Run(Options{
+		Via: event.ViaClaude, Stdin: strings.NewReader(claudeStop), Stdout: &out, Home: home,
+		Now: func() time.Time { return t0 }, NewID: func() string { return "evt_test" }, StartSender: (&starter{}).start,
+		RemoteSession: "cse_01AbCdEfGh23456789",
+	})
+	if events := queued(t, home); len(events) != 1 {
+		t.Fatalf("cloud: queued %+v", events)
 	}
 }

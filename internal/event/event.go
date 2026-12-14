@@ -144,13 +144,29 @@ func Map(raw []byte, via string, now time.Time, newID func() string) (ev Event, 
 	return ev, true, nil
 }
 
+// Folder is the folder the agent works in, as its hook input says: for the folder scope (MIM-38), which `mima hook`
+// checks on the machine. It never goes into an event: only projectName's last part does.
+func Folder(raw []byte) string {
+	var in input
+	if json.Unmarshal(raw, &in) != nil {
+		return ""
+	}
+	return folderOf(in)
+}
+
+func folderOf(in input) string {
+	if in.Cwd != "" {
+		return in.Cwd
+	}
+	if len(in.WorkspaceRoots) > 0 {
+		return in.WorkspaceRoots[0]
+	}
+	return ""
+}
+
 // projectName keeps the project folder's name only, never its path.
 func projectName(in input) *string {
-	dir := in.Cwd
-	if dir == "" && len(in.WorkspaceRoots) > 0 {
-		dir = in.WorkspaceRoots[0]
-	}
-	dir = strings.TrimRight(filepath.ToSlash(dir), "/")
+	dir := strings.TrimRight(filepath.ToSlash(folderOf(in)), "/")
 	if dir == "" {
 		return nil
 	}

@@ -188,6 +188,10 @@ func Track(home string, raw []byte, tool, session string, project *string) {
 	_ = save(path, note)
 }
 
+// Untrack deletes one session's note: its agent works outside the machine's folders (MIM-38), so nothing more of it
+// is read.
+func Untrack(home, tool, session string) { _ = os.Remove(notePath(home, tool, session)) }
+
 // Forget deletes every note: Usage is off.
 func Forget(home string) { _ = os.RemoveAll(Dir(home)) }
 
