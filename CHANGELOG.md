@@ -2,7 +2,7 @@
 
 What each `mima` release changes in what leaves the machine, and how it behaves.
 
-## 0.1.7 (unreleased)
+## 0.1.7 (2026-12-14)
 
 - **Agents named after their git repository (MIM-53, decision 0052).** An event's `project` is now the name of the
   git repository the agent works in: the last part of its `origin` remote URL without `.git`, else the repository
