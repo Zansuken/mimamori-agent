@@ -16,6 +16,7 @@ import (
 	"github.com/Zansuken/mimamori-agent/internal/link"
 	"github.com/Zansuken/mimamori-agent/internal/spool"
 	"github.com/Zansuken/mimamori-agent/internal/state"
+	"github.com/Zansuken/mimamori-agent/internal/update"
 )
 
 // Options are what status runs with.
@@ -27,6 +28,9 @@ type Options struct {
 	Out     io.Writer
 	// Cloud: this is a Claude Code cloud environment, which the folder rule does not cover (decision 0050).
 	Cloud bool
+	// Version is the running mima's; Auto tells whether it updates itself (MIM-51).
+	Version string
+	Auto    bool
 }
 
 // Run prints the status and returns the exit code: 0 when the machine is linked.
@@ -36,6 +40,7 @@ func Run(ctx context.Context, opts Options) int {
 		say(opts.Out, "%s: %s\n", tool.Name, pluginText(tool.State))
 	}
 	st := state.Load(opts.Home)
+	say(opts.Out, "Version: %s\n", versionText(opts.Version, opts.Auto, st, opts.Now()))
 	say(opts.Out, "Sends: %s\n", scopeText(st))
 	say(opts.Out, "Folders: %s\n", foldersText(st, len(folders.Load(opts.Home)), opts.Cloud))
 	waiting := spool.Count(spool.Dir(opts.Home))
@@ -110,6 +115,31 @@ func foldersText(st state.State, declared int, cloud bool) string {
 		return "none declared, and your team sends only declared folders: this machine sends nothing. Add one with mima scope add <folder>."
 	default:
 		return "all. To send only some projects, run mima scope add <folder>."
+	}
+}
+
+// versionText is the running version, whether it updates itself and how the last check went (MIM-51).
+func versionText(version string, auto bool, st state.State, now time.Time) string {
+	text := version
+	if st.MinVersion != "" && update.Older(version, st.MinVersion) {
+		text += fmt.Sprintf(", below the %s your team needs", st.MinVersion)
+	}
+	if !auto {
+		if _, release := update.ParseVersion(version); !release {
+			return text + " (development build: no automatic update)"
+		}
+		return text + " (automatic update off: MIMA_NO_AUTO_UPDATE). Run mima update."
+	}
+	u := st.Update
+	switch {
+	case u == nil:
+		return text + ", updates itself once a day"
+	case u.Error != "":
+		return text + fmt.Sprintf(", updates itself once a day. Last try %s failed: %s", ago(now.Sub(u.CheckedAt), u.CheckedAt), u.Error)
+	case u.Updated:
+		return text + fmt.Sprintf(", updates itself once a day. Updated from %s %s", u.From, ago(now.Sub(u.CheckedAt), u.CheckedAt))
+	default:
+		return text + fmt.Sprintf(", updates itself once a day. Checked %s", ago(now.Sub(u.CheckedAt), u.CheckedAt))
 	}
 }
 

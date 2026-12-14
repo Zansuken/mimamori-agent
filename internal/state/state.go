@@ -27,6 +27,22 @@ type State struct {
 	Chat bool `json:"chat,omitempty"`
 	// Scope is what the team's agents may send (decision 0042), as the server last said. Nil until it says so.
 	Scope *Scope `json:"scope,omitempty"`
+	// MinVersion is the oldest mima the server wants, as it last said (MIM-51). Below it, flush updates mima at once.
+	MinVersion string `json:"minVersion,omitempty"`
+	// Update is the last self-update attempt (MIM-51). Nil until the first one.
+	Update *Update `json:"update,omitempty"`
+}
+
+// Update is the last time mima looked for a new release of itself, and what came of it.
+type Update struct {
+	CheckedAt time.Time `json:"checkedAt"`
+	// From and To: the versions before and after, To being the latest release found.
+	From string `json:"from,omitempty"`
+	To   string `json:"to,omitempty"`
+	// Updated: this attempt replaced the binary.
+	Updated bool `json:"updated,omitempty"`
+	// Error is why the attempt failed; empty when it did not.
+	Error string `json:"error,omitempty"`
 }
 
 // Scope is the team's choice of what its agents send (decision 0042). Activity is always on; the owner sets Usage and

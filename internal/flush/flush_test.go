@@ -3,6 +3,7 @@ package flush
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -19,6 +20,7 @@ import (
 	"github.com/Zansuken/mimamori-agent/internal/send"
 	"github.com/Zansuken/mimamori-agent/internal/spool"
 	"github.com/Zansuken/mimamori-agent/internal/state"
+	"github.com/Zansuken/mimamori-agent/internal/update"
 	"github.com/Zansuken/mimamori-agent/internal/usage"
 )
 
@@ -458,5 +460,72 @@ func TestFlushRefreshesTheScopeOfAMachineThatQueuesNothing(t *testing.T) {
 	}
 	if st := state.Load(home); st.DeclaredOnly() || !st.LastSend.At.Equal(clock.now) {
 		t.Errorf("state = %+v, scope %+v", st, st.Scope)
+	}
+}
+
+// MIM-51: flush updates mima once a day, and at once when the server's minimum is above the running version.
+func TestFlushUpdatesMimaDailyAndAtOnceBelowTheServersMinimum(t *testing.T) {
+	home := t.TempDir()
+	calls := 0
+	opts := func(body string, now time.Time) Options {
+		server := scopeAPI(t, body)
+		_ = credentials.Save(home, credentials.Credentials{API: server.URL, Token: "mima_test", MachineID: "m1"})
+		return Options{
+			Home: home, Client: server.Client(), Clock: &fakeClock{now: now}, Current: "0.1.6",
+			Update: func(context.Context) (update.Result, error) {
+				calls++
+				return update.Result{From: "0.1.6", To: "0.1.6"}, nil
+			},
+		}
+	}
+	step := func(body string, now time.Time, id string) {
+		t.Helper()
+		queue(t, home, now, id)
+		if err := Run(context.Background(), opts(body, now)); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	step(`{"accepted":1}`, t0, "evt_1")
+	if calls != 1 {
+		t.Fatalf("first flush: %d update checks, want 1", calls)
+	}
+	step(`{"accepted":1}`, t0.Add(time.Hour), "evt_2")
+	if calls != 1 {
+		t.Fatalf("an hour later: %d update checks, want still 1", calls)
+	}
+	step(`{"accepted":1,"agent":{"minVersion":"0.1.7"}}`, t0.Add(2*time.Hour), "evt_3")
+	if calls != 2 {
+		t.Fatalf("below the minimum: %d update checks, want 2", calls)
+	}
+	if st := state.Load(home); st.MinVersion != "0.1.7" || st.Update == nil || !st.Update.CheckedAt.Equal(t0.Add(2*time.Hour)) {
+		t.Errorf("state = %+v", st)
+	}
+	step(`{"accepted":1,"agent":{"minVersion":"0.1.6"}}`, t0.Add(25*time.Hour), "evt_4")
+	if calls != 2 {
+		t.Fatalf("a day after the last check was not reached yet: %d", calls)
+	}
+	step(`{"accepted":1}`, t0.Add(26*time.Hour+time.Minute), "evt_5")
+	if calls != 3 {
+		t.Fatalf("a day later: %d update checks, want 3", calls)
+	}
+}
+
+func TestFlushNotesAFailedUpdate(t *testing.T) {
+	home := t.TempDir()
+	server := scopeAPI(t, `{"accepted":1}`)
+	_ = credentials.Save(home, credentials.Credentials{API: server.URL, Token: "mima_test", MachineID: "m1"})
+	queue(t, home, t0, "evt_1")
+	err := Run(context.Background(), Options{
+		Home: home, Client: server.Client(), Clock: &fakeClock{now: t0}, Current: "0.1.6",
+		Update: func(context.Context) (update.Result, error) {
+			return update.Result{From: "0.1.6"}, errors.New("checksums.txt is not signed by Mimamori")
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if st := state.Load(home); st.Update == nil || st.Update.Error == "" || st.Update.Updated {
+		t.Errorf("update = %+v", st.Update)
 	}
 }

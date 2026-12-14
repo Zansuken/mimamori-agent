@@ -17,6 +17,7 @@ import (
 	"github.com/Zansuken/mimamori-agent/internal/send"
 	"github.com/Zansuken/mimamori-agent/internal/spool"
 	"github.com/Zansuken/mimamori-agent/internal/state"
+	"github.com/Zansuken/mimamori-agent/internal/update"
 	"github.com/Zansuken/mimamori-agent/internal/usage"
 )
 
@@ -31,6 +32,8 @@ const (
 	// the team's choices and report the folder count (MIM-38). The hook starts flush for it only on a machine that sends
 	// nothing because the team wants declared folders.
 	RefreshAfter = 10 * time.Minute
+	// UpdateTimeout bounds a self-update, below the spool lock's StaleAfter so no other sender takes over meanwhile.
+	UpdateTimeout = 45 * time.Second
 )
 
 // Clock is the time flush runs on. Tests pass a fake one.
@@ -62,6 +65,12 @@ type Options struct {
 	Home   string
 	Client *http.Client
 	Clock  Clock
+	// Current is the running mima's version (MIM-51).
+	Current string
+	// Update, when set, replaces mima with its latest release (update.Run). Flush calls it once update.Due says so: at
+	// most once a day, at once below the server's minimum version. Nil for a development build or when the machine
+	// turned self-update off (MIMA_NO_AUTO_UPDATE).
+	Update func(ctx context.Context) (update.Result, error)
 }
 
 var errUnlinked = errors.New("unlinked")
@@ -78,6 +87,7 @@ func Run(ctx context.Context, opts Options) error {
 		if err == nil {
 			sendChat(ctx, opts)
 			sendUsage(ctx, opts)
+			selfUpdate(ctx, opts, lock)
 		}
 		_ = lock.Release()
 		if err != nil {
@@ -199,6 +209,9 @@ func (s *sender) record(now time.Time, result send.Result, events int, reply sen
 			chat.Forget(s.opts.Home)
 		}
 	}
+	if reply.Agent != nil {
+		st.MinVersion = reply.Agent.MinVersion
+	}
 	if reply.Scope != nil {
 		st.Scope = reply.Scope
 		if !st.UsageAllowed() {
@@ -260,6 +273,33 @@ func sendUsage(ctx context.Context, opts Options) {
 		st.UnlinkedMachine = &id
 		_ = state.Save(opts.Home, st)
 	}
+}
+
+// selfUpdate replaces mima with its latest release when update.Due says it is time (MIM-51, decision 0051), and notes
+// the attempt in state.json for `mima status` and the next check.
+func selfUpdate(ctx context.Context, opts Options, lock *spool.Lock) {
+	if opts.Update == nil {
+		return
+	}
+	st := state.Load(opts.Home)
+	var checkedAt time.Time
+	failed := false
+	if st.Update != nil {
+		checkedAt, failed = st.Update.CheckedAt, st.Update.Error != ""
+	}
+	now := opts.Clock.Now()
+	if !update.Due(now, checkedAt, failed, opts.Current, st.MinVersion) || lock.Refresh(now) != nil {
+		return
+	}
+	ctx, cancel := context.WithTimeout(ctx, UpdateTimeout)
+	defer cancel()
+	res, err := opts.Update(ctx)
+	st = state.Load(opts.Home)
+	st.Update = &state.Update{CheckedAt: now.UTC(), From: res.From, To: res.To, Updated: res.Updated}
+	if err != nil {
+		st.Update.Error = err.Error()
+	}
+	_ = state.Save(opts.Home, st)
 }
 
 // parse reads the queued events. A line that is not an event is skipped: the server would refuse the whole batch.

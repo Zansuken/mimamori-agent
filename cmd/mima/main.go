@@ -6,6 +6,7 @@ import (
 	"context"
 	"crypto/rand"
 	"encoding/hex"
+	"errors"
 	"flag"
 	"fmt"
 	"io"
@@ -25,7 +26,10 @@ import (
 	"github.com/Zansuken/mimamori-agent/internal/hook"
 	"github.com/Zansuken/mimamori-agent/internal/install"
 	"github.com/Zansuken/mimamori-agent/internal/login"
+	"github.com/Zansuken/mimamori-agent/internal/send"
+	"github.com/Zansuken/mimamori-agent/internal/state"
 	"github.com/Zansuken/mimamori-agent/internal/status"
+	"github.com/Zansuken/mimamori-agent/internal/update"
 )
 
 // version is set at build time by GoReleaser.
@@ -35,6 +39,7 @@ var version = "dev"
 const defaultAPI = "https://mimamori.dev"
 
 func main() {
+	send.Version = version
 	if len(os.Args) < 2 {
 		usage()
 		os.Exit(2)
@@ -57,8 +62,7 @@ func main() {
 	case "version", "--version", "-v":
 		fmt.Println("mima", version)
 	case "update":
-		fmt.Fprintln(os.Stderr, "mima update: not built yet")
-		os.Exit(1)
+		os.Exit(runUpdate())
 	default:
 		usage()
 		os.Exit(2)
@@ -72,7 +76,7 @@ func usage() {
   mima uninstall  remove Mimamori's plugin from them (--yes: don't ask)
   mima status     show the link, the plugins and the last send
   mima scope      choose the folders whose agents send (add, remove, list)
-  mima update     update mima (not built yet)
+  mima update     update mima to its latest release now (it also updates itself once a day)
   mima version    print the version
   mima hook       run by the plugins on each event (--via claude|cursor, JSON on stdin)
   mima flush      started by the hook: sends the queued events, then exits`)
@@ -189,6 +193,8 @@ func runStatus() int {
 		Now:     time.Now,
 		Out:     os.Stdout,
 		Cloud:   os.Getenv("CLAUDE_CODE_REMOTE_SESSION_ID") != "",
+		Version: version,
+		Auto:    autoUpdate(),
 	})
 }
 
@@ -257,7 +263,72 @@ func runFlush() {
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
 	defer stop()
-	_ = flush.Run(ctx, flush.Options{Home: home, Client: &http.Client{}, Clock: flush.RealClock{}})
+	opts := flush.Options{Home: home, Client: &http.Client{}, Clock: flush.RealClock{}, Current: version}
+	if autoUpdate() {
+		opts.Update = func(ctx context.Context) (update.Result, error) {
+			uo, err := updateOptions()
+			if err != nil {
+				return update.Result{From: version}, err
+			}
+			return update.Run(ctx, uo)
+		}
+	}
+	_ = flush.Run(ctx, opts)
+}
+
+// autoUpdate tells whether flush may update mima by itself (MIM-51): a release build, unless MIMA_NO_AUTO_UPDATE is set.
+func autoUpdate() bool {
+	_, release := update.ParseVersion(version)
+	return release && os.Getenv("MIMA_NO_AUTO_UPDATE") == ""
+}
+
+func updateOptions() (update.Options, error) {
+	exe, err := os.Executable()
+	if err != nil {
+		return update.Options{}, err
+	}
+	if resolved, err := filepath.EvalSymlinks(exe); err == nil {
+		exe = resolved
+	}
+	return update.Options{
+		Current: version, Exe: exe, OS: runtime.GOOS, Arch: runtime.GOARCH,
+		// MIMA_RELEASES points at another releases page, for a test: what it serves must still carry Mimamori's signature.
+		Releases: os.Getenv("MIMA_RELEASES"),
+		Client:   &http.Client{Timeout: 60 * time.Second},
+	}, nil
+}
+
+// runUpdate is `mima update`: the self-update flush runs once a day, now, and said.
+func runUpdate() int {
+	opts, err := updateOptions()
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "mima update:", err)
+		return 1
+	}
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
+	defer stop()
+	res, err := update.Run(ctx, opts)
+	if home, herr := os.UserHomeDir(); herr == nil && !errors.Is(err, update.ErrNotRelease) {
+		st := state.Load(home)
+		st.Update = &state.Update{CheckedAt: time.Now().UTC(), From: res.From, To: res.To, Updated: res.Updated}
+		if err != nil {
+			st.Update.Error = err.Error()
+		}
+		_ = state.Save(home, st)
+	}
+	switch {
+	case errors.Is(err, update.ErrNotRelease):
+		fmt.Fprintf(os.Stderr, "mima update: %s is a development build. Install a release: curl -fsSL %s/install | sh\n", version, defaultAPI)
+		return 1
+	case err != nil:
+		fmt.Fprintln(os.Stderr, "mima update:", err)
+		return 1
+	case res.Updated:
+		fmt.Printf("Updated mima from %s to %s.\n", res.From, res.To)
+	default:
+		fmt.Printf("mima %s is the latest release.\n", res.From)
+	}
+	return 0
 }
 
 func newID() string {

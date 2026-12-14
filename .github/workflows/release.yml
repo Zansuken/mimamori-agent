@@ -16,6 +16,16 @@ jobs:
         with:
           go-version-file: go.mod
       - run: go vet ./... && go test ./...
+      # The private half of the key whose public half is in internal/update (decision 0051). No key, no release:
+      # mima refuses an update whose checksums are not signed.
+      - name: Signing key
+        env:
+          KEY: ${{ secrets.MIMA_SIGNING_KEY }}
+        run: |
+          test -n "$KEY" || { echo "The MIMA_SIGNING_KEY secret is missing." >&2; exit 1; }
+          printf '%s\n' "$KEY" > "$RUNNER_TEMP/signing.pem"
+          chmod 600 "$RUNNER_TEMP/signing.pem"
+          echo "MIMA_SIGNING_KEY_FILE=$RUNNER_TEMP/signing.pem" >> "$GITHUB_ENV"
       - uses: goreleaser/goreleaser-action@v7
         with:
           version: "~> v2"

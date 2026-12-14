@@ -39,12 +39,22 @@ func (r Result) Code() string {
 
 func (r Result) String() string { return r.Code() }
 
+// Version is the running mima's version, sent with each batch (MIM-51, decision 0051). main sets it; empty sends none.
+var Version string
+
 // Reply is what an accepted batch's answer says besides the counts.
 type Reply struct {
 	// Chat: the member's agents' chat may be sent (decision 0027). Nil when the answer did not say.
 	Chat *bool `json:"chat"`
 	// Scope: what the team's agents may send (decision 0042). Nil when the answer did not say.
 	Scope *state.Scope `json:"scope"`
+	// Agent: what the server says about mima's versions (MIM-51). Nil from a server older than MIM-51.
+	Agent *Agent `json:"agent"`
+}
+
+// Agent is the server's word on mima's versions: a mima below MinVersion updates itself at once.
+type Agent struct {
+	MinVersion string `json:"minVersion"`
 }
 
 // Batch posts events in one request (packages/protocol, EventBatch), with the count of the machine's declared folders.
@@ -63,7 +73,8 @@ func BatchReply(ctx context.Context, client *http.Client, creds credentials.Cred
 	body, err := json.Marshal(struct {
 		Events  []event.Event `json:"events"`
 		Folders int           `json:"folders"`
-	}{events, folders})
+		Version string        `json:"version,omitempty"`
+	}{events, folders, Version})
 	if err != nil {
 		return Invalid, Reply{}
 	}

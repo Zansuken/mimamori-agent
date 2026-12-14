@@ -65,6 +65,16 @@ elsewhere. Run it again after a new `mima` to refresh the binary and the plugins
 removes Mimamori's plugin entries and folders, nothing else. `mima status` shows the link, each
 plugin, what the team lets this machine send, the last send and the events waiting.
 
+## Updates
+
+`mima` updates itself (decision 0051). Once a day, the background sender looks for a new release of
+this repository, checks the release's `checksums.txt` against its Ed25519 signature and the archive
+against its checksum, then swaps the binary. The previous one stays as `mima.bak` and comes back if
+the new one does not start. When Mimamori says this version is below the team's minimum, the update
+happens at once. `mima update` updates now; `MIMA_NO_AUTO_UPDATE=1` turns the automatic update off.
+A development build never updates itself. A new release can change the plugins: `mima status` says
+when one is out of date, and `mima install` refreshes it.
+
 ## How events travel
 
 The hook never touches the network: it appends the event to `~/.mimamori/spool/events.jsonl` and

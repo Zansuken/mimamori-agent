@@ -121,6 +121,8 @@ func TestBatchMatchesTheContract(t *testing.T) {
 	defer server.Close()
 	project := "acme-api"
 	events := []event.Event{{V: 1, ID: "evt_1", At: "2026-12-14T12:00:00Z", Tool: "claude-code", Session: "sess-1", Project: &project, Kind: "stop"}}
+	Version = "0.1.6"
+	t.Cleanup(func() { Version = "" })
 	Batch(context.Background(), server.Client(), credentials.Credentials{API: server.URL, Token: "t"}, events, 2)
 	want, err := os.ReadFile(filepath.Join("..", "..", "testdata", "contract", "batch", "flush.expected.json"))
 	if err != nil {
@@ -131,5 +133,18 @@ func TestBatchMatchesTheContract(t *testing.T) {
 	_ = json.Unmarshal(want, &b)
 	if !reflect.DeepEqual(a, b) {
 		t.Errorf("posted %s\nwant %s", got, want)
+	}
+}
+
+// MIM-51: the server's reply says the oldest mima it wants; flush reads it.
+func TestBatchReplyReadsTheMinimumVersion(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusAccepted)
+		_, _ = w.Write([]byte(`{"accepted":0,"agent":{"minVersion":"0.1.7"}}`))
+	}))
+	defer server.Close()
+	_, reply := BatchReply(context.Background(), server.Client(), credentials.Credentials{API: server.URL, Token: "t"}, nil, 0)
+	if reply.Agent == nil || reply.Agent.MinVersion != "0.1.7" {
+		t.Errorf("reply = %+v", reply)
 	}
 }

@@ -182,3 +182,26 @@ func TestStatusShowsTheFolders(t *testing.T) {
 		t.Errorf("no folder, everything sends:\n%s", out.String())
 	}
 }
+
+// MIM-51: status says the version, whether it updates itself and how the last attempt went.
+func TestVersionText(t *testing.T) {
+	now := time.Date(2026, 12, 14, 12, 0, 0, 0, time.UTC)
+	cases := []struct {
+		version string
+		auto    bool
+		st      state.State
+		want    string
+	}{
+		{"dev", false, state.State{}, "dev (development build: no automatic update)"},
+		{"0.1.6", false, state.State{}, "0.1.6 (automatic update off: MIMA_NO_AUTO_UPDATE). Run mima update."},
+		{"0.1.6", true, state.State{}, "0.1.6, updates itself once a day"},
+		{"0.1.6", true, state.State{Update: &state.Update{CheckedAt: now.Add(-2 * time.Hour)}}, "0.1.6, updates itself once a day. Checked 2 h ago"},
+		{"0.1.7", true, state.State{Update: &state.Update{CheckedAt: now.Add(-time.Hour), From: "0.1.6", To: "0.1.7", Updated: true}}, "0.1.7, updates itself once a day. Updated from 0.1.6 1 h ago"},
+		{"0.1.6", true, state.State{MinVersion: "0.1.7", Update: &state.Update{CheckedAt: now.Add(-5 * time.Minute), Error: "no latest release (404)"}}, "0.1.6, below the 0.1.7 your team needs, updates itself once a day. Last try 5 min ago failed: no latest release (404)"},
+	}
+	for _, c := range cases {
+		if got := versionText(c.version, c.auto, c.st, now); got != c.want {
+			t.Errorf("versionText(%q) =\n %q\nwant\n %q", c.version, got, c.want)
+		}
+	}
+}

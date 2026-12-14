@@ -24,5 +24,15 @@ archives:
 checksum:
   name_template: checksums.txt
 
+# checksums.txt.sig: the raw Ed25519 signature of checksums.txt (decision 0051). mima verifies it with the public key
+# in internal/update before it installs any update. The release workflow writes the private key from the
+# MIMA_SIGNING_KEY secret to the file named by MIMA_SIGNING_KEY_FILE.
+signs:
+  - id: checksums
+    artifacts: checksum
+    cmd: openssl
+    args: ["pkeyutl", "-sign", "-inkey", "{{ .Env.MIMA_SIGNING_KEY_FILE }}", "-rawin", "-in", "${artifact}", "-out", "${signature}"]
+    signature: "${artifact}.sig"
+
 changelog:
   use: github
