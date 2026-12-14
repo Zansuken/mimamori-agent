@@ -25,11 +25,7 @@ func lines(t *testing.T, path string) [][]byte {
 	if err != nil {
 		t.Fatal(err)
 	}
-	var out [][]byte
-	for _, l := range bytes.Split(bytes.TrimSpace(raw), []byte("\n")) {
-		out = append(out, l)
-	}
-	return out
+	return bytes.Split(bytes.TrimSpace(raw), []byte("\n"))
 }
 
 // The contract (ironclad rule 5): what mima builds from the transcript fixture is the batch packages/protocol accepts.

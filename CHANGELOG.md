@@ -2,7 +2,10 @@
 
 What each `mima` release changes in what leaves the machine, and how it behaves.
 
-## Unreleased
+## 0.1.3 (2026-12-14)
+
+- **Data scope (MIM-37, decision 0042).** `mima` reads the team's data scope from the server's reply to each event
+  batch, caches it, and shows it in `mima status`. It sends nothing outside the scope the team's owner set.
 
 - **Usage (MIM-40, decision 0042).** While the team's owner has Usage on, `mima flush` sends, for each Claude Code
   reply, the model id and four token counts (input, output, cache read, cache creation) to `POST /api/usage`, read
