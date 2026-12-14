@@ -32,7 +32,7 @@ const DefaultReleases = "https://github.com/Zansuken/mimamori-agent/releases"
 
 // PublicKey is the Ed25519 key, base64, whose private half signs each release's checksums.txt (decision 0051). A
 // release whose checksums.txt.sig does not verify with it is never installed.
-const PublicKey = "JCnqZYLnkGfnr2WYfNsI06WgJVhhCL/xoiiYh6qU+4c="
+const PublicKey = "fnThL9/zc6qttZUeeqW972j7FuxOdTSXgFt3dwjT7z4="
 
 const (
 	// CheckEvery: flush looks for a new release at most this often.
