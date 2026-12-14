@@ -50,6 +50,22 @@ func TestRepliesFromTheTranscriptFixtureMatchTheContract(t *testing.T) {
 	}
 }
 
+// MIM-42: the 1-hour cache writes are kept apart, never more than every cache write, and 0 when the line has no split.
+func TestParseKeepsTheOneHourCacheWrites(t *testing.T) {
+	line := `{"type":"assistant","message":{"id":"m1","model":"claude-opus-5-5","usage":{"input_tokens":1,"output_tokens":2,"cache_read_input_tokens":3,"cache_creation_input_tokens":400,"cache_creation":{"ephemeral_5m_input_tokens":100,"ephemeral_1h_input_tokens":300}}}}`
+	reply, ok := Parse([]byte(line))
+	if !ok || reply.CacheCreation != 400 || reply.CacheCreation1h != 300 {
+		t.Errorf("got %+v, %v", reply, ok)
+	}
+	over := `{"type":"assistant","message":{"id":"m2","model":"claude-opus-5-5","usage":{"input_tokens":1,"output_tokens":2,"cache_read_input_tokens":3,"cache_creation_input_tokens":10,"cache_creation":{"ephemeral_1h_input_tokens":99}}}}`
+	if reply, _ := Parse([]byte(over)); reply.CacheCreation1h != 10 {
+		t.Errorf("1-hour writes above the total: %+v", reply)
+	}
+	if reply, _ := Parse([]byte(replyLine("m3", 5))); reply.CacheCreation1h != 0 {
+		t.Errorf("no split: %+v", reply)
+	}
+}
+
 // Counts, never words: the JSON of a reply has exactly the contract's fields, and no transcript text reaches it.
 func TestAReplyCarriesOnlyTheModelAndTokenCounts(t *testing.T) {
 	replies := Replies(lines(t, filepath.Join(contract, "claude-code.transcript.jsonl")))
@@ -62,7 +78,7 @@ func TestAReplyCarriesOnlyTheModelAndTokenCounts(t *testing.T) {
 	}
 	var fields []map[string]any
 	_ = json.Unmarshal(raw, &fields)
-	want := []string{"at", "cacheCreation", "cacheRead", "id", "input", "model", "output"}
+	want := []string{"at", "cacheCreation", "cacheCreation1h", "cacheRead", "id", "input", "model", "output"}
 	for _, f := range fields {
 		var keys []string
 		for k := range f {

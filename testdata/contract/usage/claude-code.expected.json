@@ -10,7 +10,8 @@
 			"input": 4,
 			"output": 212,
 			"cacheRead": 18210,
-			"cacheCreation": 1520
+			"cacheCreation": 1520,
+			"cacheCreation1h": 1000
 		},
 		{
 			"id": "msg_01B",
@@ -19,7 +20,8 @@
 			"input": 900,
 			"output": 45,
 			"cacheRead": 0,
-			"cacheCreation": 0
+			"cacheCreation": 0,
+			"cacheCreation1h": 0
 		},
 		{
 			"id": "msg_01C",
@@ -28,7 +30,8 @@
 			"input": 2,
 			"output": 88,
 			"cacheRead": 19730,
-			"cacheCreation": 310
+			"cacheCreation": 310,
+			"cacheCreation1h": 0
 		}
 	]
 }

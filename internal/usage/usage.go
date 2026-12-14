@@ -41,6 +41,8 @@ type Reply struct {
 	Output        int64  `json:"output"`
 	CacheRead     int64  `json:"cacheRead"`
 	CacheCreation int64  `json:"cacheCreation"`
+	// CacheCreation1h is the part of CacheCreation written to the 1-hour cache, priced higher (MIM-42).
+	CacheCreation1h int64 `json:"cacheCreation1h"`
 }
 
 // Batch is the body of `POST /api/usage` (packages/protocol, UsageBatch).
@@ -63,6 +65,9 @@ type claudeLine struct {
 			Output        int64 `json:"output_tokens"`
 			CacheRead     int64 `json:"cache_read_input_tokens"`
 			CacheCreation int64 `json:"cache_creation_input_tokens"`
+			Split         *struct {
+				OneHour int64 `json:"ephemeral_1h_input_tokens"`
+			} `json:"cache_creation"`
 		} `json:"usage"`
 	} `json:"message"`
 }
@@ -82,8 +87,12 @@ func Parse(raw []byte) (Reply, bool) {
 	if u.Input < 0 || u.Output < 0 || u.CacheRead < 0 || u.CacheCreation < 0 {
 		return Reply{}, false
 	}
+	var oneHour int64
+	if u.Split != nil && u.Split.OneHour > 0 {
+		oneHour = min(u.Split.OneHour, u.CacheCreation)
+	}
 	return Reply{ID: m.ID, At: l.Timestamp, Model: m.Model, Input: u.Input, Output: u.Output, CacheRead: u.CacheRead,
-		CacheCreation: u.CacheCreation}, true
+		CacheCreation: u.CacheCreation, CacheCreation1h: oneHour}, true
 }
 
 // Replies reads a transcript's lines and keeps one Reply per message: Claude Code writes a line per content block of a
