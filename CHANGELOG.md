@@ -2,6 +2,13 @@
 
 What each `mima` release changes in what leaves the machine, and how it behaves.
 
+## Unreleased
+
+- **grok terminal usage (MIM-46, decision 0046).** While the team's owner has Usage on, `mima flush` also sends, for
+  each ended turn of a `grok` session and each model it used, the model id, the four token counts, the number of model
+  calls and grok's own price, read only from the session's `usage.json` (under `GROK_HOME` or `~/.grok`). Only turns
+  ended after `mima` learned that Usage is on, each once. Never the conversation (`updates.jsonl`).
+
 ## 0.1.3 (2026-12-14)
 
 - **Data scope (MIM-37, decision 0042).** `mima` reads the team's data scope from the server's reply to each event

@@ -43,6 +43,10 @@ type Reply struct {
 	CacheCreation int64  `json:"cacheCreation"`
 	// CacheCreation1h is the part of CacheCreation written to the 1-hour cache, priced higher (MIM-42).
 	CacheCreation1h int64 `json:"cacheCreation1h"`
+	// Replies is how many model calls the counts add up, when more than one: a grok turn (MIM-46). Absent means one.
+	Replies int64 `json:"replies,omitempty"`
+	// Cost is what the tool itself priced the calls at, in millionths of a USD (grok's costUsdTicks, MIM-46).
+	Cost *int64 `json:"cost,omitempty"`
 }
 
 // Batch is the body of `POST /api/usage` (packages/protocol, UsageBatch).
@@ -125,6 +129,8 @@ type Note struct {
 	Path      string           `json:"path"`
 	Offset    int64            `json:"offset"`
 	Subagents map[string]int64 `json:"subagents,omitempty"`
+	// Turns is the last grok turn sent (MIM-46): Path is then the session's usage.json, not a transcript.
+	Turns int `json:"turns,omitempty"`
 }
 
 // Dir is where the notes live, given the home folder.
@@ -150,14 +156,18 @@ func sizeOf(path string) int64 {
 	return info.Size()
 }
 
-// Track notes a Claude Code session's transcript, once, for flush to read. Called by the hook while the team's Usage is
+// Track notes a Claude Code session's transcript, or a grok session's usage.json (MIM-46), once, for flush to read. Called by the hook while the team's Usage is
 // on. It records each transcript's size (no read): usage counts from the moment the machine knew Usage was on.
 func Track(home string, raw []byte, tool, session string, project *string) {
-	if session == "" || tool != "claude-code" {
+	if session == "" || (tool != "claude-code" && tool != "grok") {
 		return
 	}
 	path := notePath(home, tool, session)
 	if _, err := os.Stat(path); err == nil {
+		return
+	}
+	if tool == "grok" {
+		trackGrok(home, path, session, project)
 		return
 	}
 	var in struct {
@@ -207,6 +217,9 @@ func Send(ctx context.Context, client *http.Client, home string, creds credentia
 			continue
 		}
 		replies, next := read(note)
+		if note.Tool == "grok" {
+			replies, next = readGrok(note)
+		}
 		for i := range replies {
 			if _, err := time.Parse(time.RFC3339Nano, replies[i].At); err != nil {
 				replies[i].At = now.UTC().Format(time.RFC3339Nano)
@@ -237,7 +250,9 @@ func Send(ctx context.Context, client *http.Client, home string, creds credentia
 // recent tells whether one of the note's transcripts changed within Kept.
 func recent(note Note, now time.Time) bool {
 	files := []string{note.Path}
-	files = append(files, subagentsOf(note.Path)...)
+	if note.Tool != "grok" {
+		files = append(files, subagentsOf(note.Path)...)
+	}
 	for _, file := range files {
 		if info, err := os.Stat(file); err == nil && now.Sub(info.ModTime()) <= Kept {
 			return true

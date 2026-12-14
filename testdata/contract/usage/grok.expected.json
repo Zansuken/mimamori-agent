@@ -1,0 +1,31 @@
+{
+  "tool": "grok",
+  "session": "019b0a3e-7c2d-7a41-9f3e-2b8d4c6e1a57",
+  "project": "acme-api",
+  "replies": [
+    {
+      "id": "019b0a3e-7c2d-7a41-9f3e-2b8d4c6e1a57:1:grok-4.7",
+      "at": "2026-12-08T12:35:22.911Z",
+      "model": "grok-4.7",
+      "input": 30910,
+      "output": 140,
+      "cacheRead": 30112,
+      "cacheCreation": 0,
+      "cacheCreation1h": 0,
+      "replies": 2,
+      "cost": 73120
+    },
+    {
+      "id": "019b0a3e-7c2d-7a41-9f3e-2b8d4c6e1a57:2:grok-4.7",
+      "at": "2026-12-08T12:36:02.118Z",
+      "model": "grok-4.7",
+      "input": 28176,
+      "output": 300,
+      "cacheRead": 153824,
+      "cacheCreation": 0,
+      "cacheCreation1h": 0,
+      "replies": 5,
+      "cost": 139660
+    }
+  ]
+}
