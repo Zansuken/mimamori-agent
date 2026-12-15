@@ -37,6 +37,9 @@ const PublicKey = "fnThL9/zc6qttZUeeqW972j7FuxOdTSXgFt3dwjT7z4="
 const (
 	// CheckEvery: flush looks for a new release at most this often.
 	CheckEvery = 24 * time.Hour
+	// CloudCheckEvery: in a Claude Code cloud session, whose environment snapshot keeps the mima it was built with,
+	// flush looks this often instead (MIM-59, decision 0060).
+	CloudCheckEvery = time.Hour
 	// RetryForced: below the server's minimum, flush tries again this long after a failed attempt.
 	RetryForced = 10 * time.Minute
 	// maxArchive bounds a download, in bytes.
@@ -53,6 +56,10 @@ type Options struct {
 	OS, Arch string
 	// Releases is the releases page; DefaultReleases when empty. Tests point it at a local server.
 	Releases string
+	// Mirror is Mimamori's copy of the releases page (`<api>/api/releases`, MIM-59, decision 0060), used when Releases
+	// cannot be reached, as in a Claude project thread whose network lets GitHub reach only its own repositories. What
+	// it serves must carry the same signature.
+	Mirror string
 	// PublicKey verifies checksums.txt.sig, base64; PublicKey when empty.
 	PublicKey string
 	Client    *http.Client
@@ -72,11 +79,11 @@ var ErrNotRelease = errors.New("not a release build")
 
 // Due tells flush whether to look for a release now. A version below min is due at once, but no more than every
 // RetryForced after a failure; otherwise once CheckEvery has passed since the last check.
-func Due(now, checkedAt time.Time, failed bool, current, min string) bool {
+func Due(now, checkedAt time.Time, failed bool, current, min string, every time.Duration) bool {
 	if Older(current, min) {
 		return !failed || now.Sub(checkedAt) >= RetryForced
 	}
-	return now.Sub(checkedAt) >= CheckEvery
+	return now.Sub(checkedAt) >= every
 }
 
 // Run updates the binary at opts.Exe to the latest release, if it is newer than opts.Current.
@@ -87,6 +94,10 @@ func Run(ctx context.Context, opts Options) (Result, error) {
 	}
 	base := strings.TrimRight(orDefault(opts.Releases, DefaultReleases), "/")
 	latest, err := latestVersion(ctx, opts.Client, base)
+	if err != nil && opts.Mirror != "" {
+		base = strings.TrimRight(opts.Mirror, "/")
+		latest, err = latestVersion(ctx, opts.Client, base)
+	}
 	if err != nil {
 		return Result{From: current.String()}, err
 	}

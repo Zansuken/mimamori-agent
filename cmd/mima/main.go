@@ -20,6 +20,7 @@ import (
 	"time"
 
 	"github.com/Zansuken/mimamori-agent/internal/browser"
+	"github.com/Zansuken/mimamori-agent/internal/credentials"
 	"github.com/Zansuken/mimamori-agent/internal/detach"
 	"github.com/Zansuken/mimamori-agent/internal/flush"
 	"github.com/Zansuken/mimamori-agent/internal/folders"
@@ -266,6 +267,10 @@ func runFlush() {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
 	defer stop()
 	opts := flush.Options{Home: home, Client: &http.Client{}, Clock: flush.RealClock{}, Current: version}
+	if os.Getenv("CLAUDE_CODE_REMOTE") != "" {
+		// A cloud session's environment snapshot keeps the mima it was built with (MIM-59, decision 0060).
+		opts.UpdateEvery = update.CloudCheckEvery
+	}
 	if autoUpdate() {
 		opts.Update = func(ctx context.Context) (update.Result, error) {
 			uo, err := updateOptions()
@@ -307,8 +312,21 @@ func updateOptions() (update.Options, error) {
 		Current: version, Exe: exe, OS: runtime.GOOS, Arch: runtime.GOARCH,
 		// MIMA_RELEASES points at another releases page, for a test: what it serves must still carry Mimamori's signature.
 		Releases: os.Getenv("MIMA_RELEASES"),
+		Mirror:   releasesMirror(),
 		Client:   &http.Client{Timeout: 60 * time.Second},
 	}, nil
+}
+
+// releasesMirror is Mimamori's copy of the releases page, at the API this machine is linked to, else production
+// (MIM-59, decision 0060). It is public: no token goes with it.
+func releasesMirror() string {
+	api := defaultAPI
+	if home, err := os.UserHomeDir(); err == nil {
+		if creds, err := credentials.Load(home); err == nil && creds.API != "" {
+			api = creds.API
+		}
+	}
+	return strings.TrimRight(api, "/") + "/api/releases"
 }
 
 // runUpdate is `mima update`: the self-update flush runs once a day, now, and said.

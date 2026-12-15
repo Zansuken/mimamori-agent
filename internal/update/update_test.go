@@ -279,9 +279,45 @@ func TestDue(t *testing.T) {
 		{"at the minimum", now.Add(-time.Minute), false, "0.1.7", "0.1.7", false},
 	}
 	for _, c := range cases {
-		if got := Due(now, c.checkedAt, c.failed, c.current, c.min); got != c.want {
+		if got := Due(now, c.checkedAt, c.failed, c.current, c.min, CheckEvery); got != c.want {
 			t.Errorf("%s: Due = %v, want %v", c.name, got, c.want)
 		}
+	}
+	// A Claude cloud session checks hourly (MIM-59): its environment's snapshot keeps the mima it was built with.
+	if !Due(now, now.Add(-CloudCheckEvery), false, "0.1.6", "", CloudCheckEvery) ||
+		Due(now, now.Add(-CloudCheckEvery/2), false, "0.1.6", "", CloudCheckEvery) {
+		t.Error("cloud cadence")
+	}
+}
+
+func TestRunGetsTheReleaseFromMimamoriWhenGitHubRefuses(t *testing.T) {
+	f := setup(t, "linux", "mima 0.2.0", nil)
+	refused := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusForbidden)
+	}))
+	t.Cleanup(refused.Close)
+	f.opts.Mirror = f.opts.Releases
+	f.opts.Releases = refused.URL + "/releases"
+	res, err := Run(context.Background(), f.opts)
+	if err != nil || !res.Updated || res.To != "0.2.0" {
+		t.Fatalf("res %+v, err %v", res, err)
+	}
+	if got := content(t, f.exe); got != "mima 0.2.0" {
+		t.Fatalf("exe = %q", got)
+	}
+}
+
+func TestRunStillChecksTheSignatureOfAMirroredRelease(t *testing.T) {
+	f := setup(t, "linux", "mima 0.2.0", nil)
+	other, _, _ := ed25519.GenerateKey(nil)
+	f.opts.PublicKey = base64.StdEncoding.EncodeToString(other)
+	f.opts.Mirror = f.opts.Releases
+	f.opts.Releases = "http://127.0.0.1:1/releases"
+	if _, err := Run(context.Background(), f.opts); err == nil {
+		t.Fatal("a release signed by another key was installed")
+	}
+	if got := content(t, f.exe); got != "mima 0.1.6" {
+		t.Fatalf("exe = %q", got)
 	}
 }
 

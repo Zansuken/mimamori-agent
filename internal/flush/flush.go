@@ -75,6 +75,9 @@ type Options struct {
 	// most once a day, at once below the server's minimum version. Nil for a development build or when the machine
 	// turned self-update off (MIMA_NO_AUTO_UPDATE).
 	Update func(ctx context.Context) (update.Result, error)
+	// UpdateEvery is how often Update is due; update.CheckEvery when zero, update.CloudCheckEvery in a Claude Code cloud
+	// session (MIM-59).
+	UpdateEvery time.Duration
 	// Refresh, when set, brings the plugins already installed up to date with this mima (install.Refresh, MIM-52).
 	// Flush calls it once per version, after the spool lock is released. Nil for a development build.
 	Refresh func(ctx context.Context) ([]string, error)
@@ -296,7 +299,11 @@ func selfUpdate(ctx context.Context, opts Options, lock *spool.Lock) {
 		checkedAt, failed = st.Update.CheckedAt, st.Update.Error != ""
 	}
 	now := opts.Clock.Now()
-	if !update.Due(now, checkedAt, failed, opts.Current, st.MinVersion) || lock.Refresh(now) != nil {
+	every := opts.UpdateEvery
+	if every == 0 {
+		every = update.CheckEvery
+	}
+	if !update.Due(now, checkedAt, failed, opts.Current, st.MinVersion, every) || lock.Refresh(now) != nil {
 		return
 	}
 	ctx, cancel := context.WithTimeout(ctx, UpdateTimeout)

@@ -2,6 +2,13 @@
 
 What each `mima` release changes in what leaves the machine, and how it behaves.
 
+## 0.1.12 (2026-12-15)
+
+- **Updates through Mimamori (MIM-59, decision 0060).** When GitHub's releases cannot be reached, as in a Claude project
+  thread, mima updates itself from Mimamori's copy at `<api>/api/releases`, with the same signature check. In a Claude
+  Code cloud session it looks for a release every hour, so a new thread runs the latest mima without re-saving the
+  environment's setup script.
+
 ## 0.1.11 (2026-12-15)
 
 - **Prompts a project thread gets through its coordinator (MIM-62, decision 0059).** When the person's words reach a

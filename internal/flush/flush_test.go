@@ -511,6 +511,37 @@ func TestFlushUpdatesMimaDailyAndAtOnceBelowTheServersMinimum(t *testing.T) {
 	}
 }
 
+func TestFlushInAClaudeCloudSessionChecksForAnUpdateHourly(t *testing.T) {
+	home := t.TempDir()
+	calls := 0
+	step := func(now time.Time, id string) {
+		t.Helper()
+		server := scopeAPI(t, `{"accepted":1}`)
+		_ = credentials.Save(home, credentials.Credentials{API: server.URL, Token: "mima_test", MachineID: "m1"})
+		queue(t, home, now, id)
+		err := Run(context.Background(), Options{
+			Home: home, Client: server.Client(), Clock: &fakeClock{now: now}, Current: "0.1.6",
+			UpdateEvery: update.CloudCheckEvery,
+			Update: func(context.Context) (update.Result, error) {
+				calls++
+				return update.Result{From: "0.1.6", To: "0.1.6"}, nil
+			},
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	step(t0, "evt_1")
+	step(t0.Add(30*time.Minute), "evt_2")
+	if calls != 1 {
+		t.Fatalf("half an hour later: %d checks, want 1", calls)
+	}
+	step(t0.Add(time.Hour), "evt_3")
+	if calls != 2 {
+		t.Fatalf("an hour later: %d checks, want 2", calls)
+	}
+}
+
 func TestFlushNotesAFailedUpdate(t *testing.T) {
 	home := t.TempDir()
 	server := scopeAPI(t, `{"accepted":1}`)
