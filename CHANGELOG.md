@@ -9,6 +9,15 @@ What each `mima` release changes in what leaves the machine, and how it behaves.
   those out. Gemini sessions report as tool `gemini`: Working, Waiting on a tool permission, Your turn, Ended. The hook
   prints `{}`. While the team's Usage is on, each reply's model and token counts are read from the session's own file
   (never its text); while the chat is shared, the prompt, tool names and final reply come from the hooks, as for Codex.
+- **Google Antigravity (MIM-67, decision 0062).** `mima install` adds a `mimamori` hook to Antigravity's global hooks
+  file (`~/.gemini/config/hooks.json`), used by its app, its CLI (`agy`) and its editor, beside the person's other
+  hooks, after a backup; `mima uninstall` takes only it out. Sessions report as tool `antigravity`: Working, Probably
+  waiting (a tool started and not ended: Antigravity has no wait hook), Your turn; they end on the idle timeout. The
+  prompt every Antigravity hook carries never reaches an event. The hook prints `{}`. While Usage is on, each model
+  step's model and token counts are read from the conversation's transcript (never its text); while the chat is
+  shared, the prompt as typed and tool names come from the hooks and the replies from the transcript.
+- Gemini CLI is no longer found by `~/.gemini` alone, which Antigravity also uses: by its command, its `settings.json`
+  or its sessions' folder.
 
 ## 0.1.12 (2026-12-15)
 

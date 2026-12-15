@@ -612,3 +612,54 @@ func TestTheGeminiHookNotesItsSessionFileForUsage(t *testing.T) {
 		t.Errorf("note %s", raw)
 	}
 }
+
+// MIM-67: Antigravity's hooks carry the person's prompt (lastUserInput) on every event; it never reaches an event, and
+// the hook prints {}.
+const agyBase = `"conversationId":"3b6f1d2e-9a4c-4f7e-8b1d-5c2e7a9f0d41","cwd":"/Users/ada/code/acme-api","transcriptPath":"/Users/ada/.gemini/antigravity-cli/brain/3b6f1d2e-9a4c-4f7e-8b1d-5c2e7a9f0d41/.system_generated/logs/transcript.jsonl","modelName":"gemini-4-hydrogen-high","lastUserInput":"SECRET prompt"`
+const agyPrompt = `{` + agyBase + `,"hookEventName":"PreInvocation","invocationNum":0,"initialNumSteps":1}`
+const agyTool = `{` + agyBase + `,"hookEventName":"PreToolUse","toolCall":{"id":"a1b2c3d4e5f6a7b8c9d0e1f2","name":"run_command","args":{"CommandLine":"SECRET"}}}`
+const agyStop = `{` + agyBase + `,"hookEventName":"Stop","fullyIdle":true,"continuationActive":false}`
+
+func TestTheAntigravityHookPrintsAnEmptyObjectAndQueuesNoPrompt(t *testing.T) {
+	home := linkedHome(t)
+	for _, in := range []string{agyPrompt, agyTool, agyStop, `not json`} {
+		if out := run(home, event.ViaAntigravity, in, &starter{}); out != "{}" {
+			t.Errorf("printed %q", out)
+		}
+	}
+	events := queued(t, home)
+	if len(events) != 3 || events[0].Tool != "antigravity" || events[0].Kind != "prompt-submit" ||
+		events[1].Kind != "tool-start" || events[2].Kind != "stop" {
+		t.Errorf("queued %+v", events)
+	}
+	if raw, _ := json.Marshal(events); strings.Contains(string(raw), "SECRET") {
+		t.Errorf("queued content: %s", raw)
+	}
+}
+
+// While shared, the prompt and tool names go to the session's log and the transcript is noted for its replies; while
+// Usage is on, the transcript is noted for usage.
+func TestTheAntigravityHookNotesItsChatAndUsage(t *testing.T) {
+	home := linkedHome(t)
+	if err := state.Save(home, state.State{Chat: true, Scope: &state.Scope{Activity: true, Usage: true, Chat: true}}); err != nil {
+		t.Fatal(err)
+	}
+	for _, in := range []string{agyPrompt, agyTool} {
+		run(home, event.ViaAntigravity, in, &starter{})
+	}
+	logs, _ := filepath.Glob(filepath.Join(chat.Dir(home), "*.antigravity.jsonl"))
+	if len(logs) != 1 {
+		t.Fatalf("logs %v", logs)
+	}
+	raw, _ := os.ReadFile(logs[0])
+	if !strings.Contains(string(raw), "SECRET prompt") || !strings.Contains(string(raw), "run_command") || strings.Contains(string(raw), "CommandLine") {
+		t.Errorf("log: %s", raw)
+	}
+	notes, _ := filepath.Glob(filepath.Join(usage.Dir(home), "*.json"))
+	if len(notes) != 1 {
+		t.Fatalf("usage notes %v", notes)
+	}
+	if raw, _ := os.ReadFile(notes[0]); !strings.Contains(string(raw), `"tool":"antigravity"`) {
+		t.Errorf("usage note %s", raw)
+	}
+}

@@ -1,12 +1,12 @@
 # mima
 
 The Mimamori agent: links a machine to [Mimamori](https://mimamori.dev) and runs as the hook of
-Claude Code, Cursor, Codex CLI and Gemini CLI, so a team sees which agents are working, done or waiting for someone.
+Claude Code, Cursor, Codex CLI, Gemini CLI and Google Antigravity, so a team sees which agents are working, done or waiting for someone.
 
 ## What it sends
 
 Metadata only, never content. Each event holds: an event id, the time, the tool (`claude-code`,
-`cursor`, `grok`, `codex` or `gemini`), the session id, the project's **name** (the git repository's name, read from its
+`cursor`, `grok`, `codex`, `gemini` or `antigravity`), the session id, the project's **name** (the git repository's name, read from its
 `origin` remote, else the folder's; never a path, a remote URL or its owner), the kind of event, and the
 name of the tool the agent uses (`Edit`, `Bash`…) without its input.
 
@@ -15,9 +15,10 @@ every fixture hides content in strings containing `SECRET`, and none may reach a
 (`internal/event/event_test.go`).
 
 **Shared chat, off by default.** When the team's owner allows agent chats and you turn on "Share my
-agents' chat" in the app, `mima` also sends your Claude Code, grok, Cursor, Codex and Gemini CLI sessions' prompts, the agent's text
+agents' chat" in the app, `mima` also sends your Claude Code, grok, Cursor, Codex, Gemini CLI and Antigravity sessions' prompts, the agent's text
 replies and the names of the tools it calls, read from the session's transcript. Codex's and Gemini CLI's come from
-their hooks instead (prompt, tool names, the turn's last reply), kept in a log of `mima`'s own in
+their hooks instead (prompt, tool names, the turn's last reply); Antigravity's prompt and tool names come from its
+hooks and its replies from its transcript. What hooks give is kept in a log of `mima`'s own in
 `~/.mimamori/chat` until sent, and gone with the session's note. Never a tool's
 input or output (commands, file content, diffs), never thinking, never a path. The server keeps the
 last 200 messages of each session for at most 24 hours, and deletes them when either switch is
@@ -42,7 +43,7 @@ tool's input or a path. Turning Usage off stops it at the next send and deletes 
 enforce what is sent (`internal/usage/usage_test.go`). The grok terminal sends its own per-turn counts and cost,
 the Grok Build editor its turn's counts from its stop hook, Codex each model request's counts from its
 PostModelRequest hook, and Gemini CLI each reply's model and counts from its session file
-(`~/.gemini/tmp/<project>/chats/*.jsonl`).
+(`~/.gemini/tmp/<project>/chats/*.jsonl`), and Antigravity each model step's model and counts from its transcript.
 
 ## Install
 
@@ -69,6 +70,8 @@ asking (`--yes` skips the question):
   your own, after a backup. Codex runs a hook only once you trust it: type `/hooks` in Codex once.
 - Gemini CLI: Mimamori's hooks in `~/.gemini/settings.json` (or `$GEMINI_CLI_HOME/.gemini`), beside
   your other settings and hooks, after a backup. Nothing to trust: start a new Gemini session.
+- Antigravity (app, `agy` CLI and editor): a `mimamori` hook in `~/.gemini/config/hooks.json`, beside
+  your other hooks, after a backup. Start a new conversation to load it.
 
 Every hook runs `~/.mimamori/bin/mima`; `mima install` copies itself there when it runs from
 elsewhere. Run it again after a new `mima` to refresh the binary and the plugins. `mima uninstall`
@@ -91,7 +94,7 @@ The hook never touches the network: it appends the event to `~/.mimamori/spool/e
 returns in a few milliseconds. If no sender runs, it starts `mima flush` in the background, which
 posts the events in batches, waits out network failures (up to 30 seconds between attempts), drops
 events older than 10 minutes, and exits once the spool is empty. A hook prints nothing for Claude
-Code and Codex and `{}` for Cursor and Gemini CLI, and always exits 0.
+Code and Codex and `{}` for Cursor, Gemini CLI and Antigravity, and always exits 0.
 
 ## Develop
 

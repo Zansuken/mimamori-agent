@@ -79,7 +79,7 @@ func usage() {
   mima scope      choose the folders whose agents send (add, remove, list)
   mima update     update mima to its latest release now (it also updates itself once a day)
   mima version    print the version
-  mima hook       run by the plugins on each event (--via claude|cursor|codex|gemini, JSON on stdin)
+  mima hook       run by the plugins on each event (--via claude|cursor|codex|gemini|antigravity, JSON on stdin)
   mima flush      started by the hook: sends the queued events, then exits`)
 }
 

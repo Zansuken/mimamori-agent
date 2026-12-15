@@ -156,11 +156,11 @@ func sizeOf(path string) int64 {
 	return info.Size()
 }
 
-// Track notes a Claude Code session's transcript, a Gemini CLI session's file (MIM-65), or a grok session's usage.json
+// Track notes a Claude Code session's transcript, a Gemini CLI session's file (MIM-65), an Antigravity transcript (MIM-67), or a grok session's usage.json
 // (MIM-46), once, for flush to read. Called by the hook while the team's Usage is
 // on. It records each transcript's size (no read): usage counts from the moment the machine knew Usage was on.
 func Track(home string, raw []byte, tool, session string, project *string) {
-	if session == "" || (tool != "claude-code" && tool != "grok" && tool != "gemini") {
+	if session == "" || (tool != "claude-code" && tool != "grok" && tool != "gemini" && tool != "antigravity") {
 		return
 	}
 	path := notePath(home, tool, session)
@@ -173,15 +173,20 @@ func Track(home string, raw []byte, tool, session string, project *string) {
 	}
 	var in struct {
 		TranscriptPath string `json:"transcript_path"`
+		// Antigravity's camelCase name for it (MIM-67).
+		AgyTranscriptPath string `json:"transcriptPath"`
 	}
 	_ = json.Unmarshal(raw, &in)
 	transcript := in.TranscriptPath
+	if tool == "antigravity" {
+		transcript = in.AgyTranscriptPath
+	}
 	if transcript == "" || !filepath.IsAbs(transcript) || filepath.Ext(transcript) != ".jsonl" {
 		return
 	}
 	note := Note{Tool: tool, Session: session, Project: project, Path: transcript, Offset: sizeOf(transcript)}
-	if tool == "gemini" {
-		// Gemini's subagents write elsewhere, under the session's folder: not read yet (decision 0061).
+	if tool == "gemini" || tool == "antigravity" {
+		// Gemini's and Antigravity's subagents write elsewhere: not read yet (decisions 0061, 0062).
 		_ = save(path, note)
 		return
 	}
@@ -242,6 +247,8 @@ func Send(ctx context.Context, client *http.Client, home string, creds credentia
 			replies, next = readGrok(note)
 		case "gemini":
 			replies, next = readGemini(note)
+		case "antigravity":
+			replies, next = readAntigravity(note)
 		default:
 			replies, next = read(note)
 		}

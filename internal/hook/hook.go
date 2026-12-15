@@ -1,8 +1,8 @@
-// Package hook is `mima hook --via <claude|cursor|codex|gemini>`, run by the plugins on every agent event.
+// Package hook is `mima hook --via <claude|cursor|codex|gemini|antigravity>`, run by the plugins on every agent event.
 //
 // Ironclad rule 2: the hook never slows or breaks an agent. It never touches the network: it maps the event (metadata
 // only), appends it to the spool, starts `mima flush` in the background if no sender runs, and returns. It prints
-// nothing for Claude Code and Codex, and {} for Cursor (the answer tested in MIM-16) and Gemini CLI, whatever happens,
+// nothing for Claude Code and Codex, and {} for Cursor (the answer tested in MIM-16), Gemini CLI and Antigravity, whatever happens,
 // and never panics out. Codex would read any plain text as context for the model (MIM-32); Gemini CLI reads stdout as
 // JSON, and stderr when stdout is empty (MIM-65).
 package hook
@@ -34,7 +34,7 @@ const MaxInput = 1 << 20
 
 // Options are what the hook runs with. Tests replace the clock, the ids and the sender's start.
 type Options struct {
-	Via         string // event.ViaClaude, event.ViaCursor, event.ViaCodex, event.ViaGemini, or "" for a hook written before --via
+	Via         string // event.ViaClaude, event.ViaCursor, event.ViaCodex, event.ViaGemini, event.ViaAntigravity, or "" for a hook written before --via
 	Stdin       io.Reader
 	Stdout      io.Writer
 	Home        string
@@ -53,7 +53,7 @@ type Options struct {
 func Run(opts Options) {
 	defer func() {
 		_ = recover()
-		if opts.Via == event.ViaCursor || opts.Via == event.ViaGemini {
+		if opts.Via == event.ViaCursor || opts.Via == event.ViaGemini || opts.Via == event.ViaAntigravity {
 			_, _ = io.WriteString(opts.Stdout, "{}")
 		}
 	}()
@@ -114,6 +114,9 @@ func queue(opts Options) {
 		case ev.Tool == "gemini":
 			// Gemini CLI's hooks give the same three (MIM-65, decision 0061).
 			chat.RecordHooks(opts.Home, raw, ev.Tool, ev.Session, opts.NewID, now)
+		case ev.Tool == "antigravity":
+			// Antigravity: prompt and tool names from its hooks, replies from its transcript (MIM-67, decision 0062).
+			chat.RecordAntigravity(opts.Home, raw, ev.Session, opts.NewID, now)
 		case ev.Tool == "claude-code" && opts.Remote:
 			// A Claude Code cloud session has no transcript on disk: the same three from its hooks (MIM-58).
 			chat.RecordHooks(opts.Home, raw, ev.Tool, ev.Session, opts.NewID, now)

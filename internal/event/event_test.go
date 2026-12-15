@@ -26,6 +26,9 @@ func viaFor(path string) string {
 	if filepath.Base(filepath.Dir(path)) == "gemini" || strings.HasPrefix(name, "gemini-") {
 		return ViaGemini
 	}
+	if filepath.Base(filepath.Dir(path)) == "antigravity" || strings.HasPrefix(name, "antigravity-") {
+		return ViaAntigravity
+	}
 	if filepath.Base(filepath.Dir(path)) == "cursor" || strings.HasPrefix(name, "cursor-") {
 		return ViaCursor
 	}

@@ -121,7 +121,7 @@ func TestUninstallRemovesAGeminiSettingsFileMimaWroteAlone(t *testing.T) {
 func TestGeminiFollowsGeminiCLIHome(t *testing.T) {
 	m := newMachine(t)
 	dir := filepath.Join(m.home, "elsewhere")
-	mkdir(t, filepath.Join(dir, ".gemini"))
+	mkdir(t, filepath.Join(dir, ".gemini", "tmp"))
 	opts := m.opts(true)
 	opts.Getenv = func(key string) string {
 		if key == "GEMINI_CLI_HOME" {

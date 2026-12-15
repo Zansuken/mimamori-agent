@@ -39,6 +39,9 @@ type Note struct {
 	Offset  int64  `json:"offset"`
 	// Hooks: Path is Mimamori's own log of what the hooks gave (RecordHooks), not the tool's transcript.
 	Hooks bool `json:"hooks,omitempty"`
+	// Replies is an Antigravity transcript, read for its replies beside the hooks' log (MIM-67), and how far it is sent.
+	Replies       string `json:"replies,omitempty"`
+	RepliesOffset int64  `json:"repliesOffset,omitempty"`
 }
 
 // ownLog: the note's file is Mimamori's own log, deleted with its note. Codex notes from 0.1.8 say so by their tool.
@@ -128,6 +131,9 @@ notes:
 		messages, next, err := read(format, source(note), note.Offset)
 		if err != nil {
 			continue
+		}
+		if note.Replies != "" {
+			messages, note.RepliesOffset = withAntigravityReplies(messages, note)
 		}
 		// A line without a usable time is dated by its reading, so the server does not refuse the whole batch.
 		for i := range messages {

@@ -32,11 +32,13 @@ func geminiDir(opts Options) string {
 	return filepath.Join(home, ".gemini")
 }
 
+// geminiFound: the gemini command, Gemini CLI's settings or its sessions' folder. Not ~/.gemini alone: Antigravity
+// keeps its own data there too (MIM-67).
 func geminiFound(opts Options) bool {
 	if _, err := opts.LookPath("gemini"); err == nil {
 		return true
 	}
-	return isDir(geminiDir(opts))
+	return exists(filepath.Join(geminiDir(opts), "settings.json")) || isDir(filepath.Join(geminiDir(opts), "tmp"))
 }
 
 // geminiFile is Gemini CLI's user settings, as hookFile edits it. Its handlers are named, for Gemini's /hooks panel.

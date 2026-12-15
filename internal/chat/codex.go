@@ -155,7 +155,8 @@ func RecordCodex(home string, raw []byte, session string, newID func() string, n
 }
 
 // RecordHooks adds what a hook gives the chat to the session's log, and notes the log once. Called by the hook while
-// the chat is shared, for Codex, Gemini CLI and a Claude Code cloud session; a local file append, never the network.
+// the chat is shared, for Codex, Gemini CLI and a Claude Code cloud session (Antigravity: RecordAntigravity); a local
+// file append, never the network.
 func RecordHooks(home string, raw []byte, tool, session string, newID func() string, now time.Time) {
 	if session == "" {
 		return
@@ -164,6 +165,11 @@ func RecordHooks(home string, raw []byte, tool, session string, newID func() str
 	if !ok {
 		return
 	}
+	appendHookMessage(home, tool, session, m)
+}
+
+// appendHookMessage adds one message to the session's log, and notes the log once.
+func appendHookMessage(home, tool, session string, m Message) {
 	line, err := json.Marshal(m)
 	if err != nil {
 		return

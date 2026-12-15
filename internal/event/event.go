@@ -23,6 +23,8 @@ const (
 	ViaCursor = "cursor"
 	ViaCodex  = "codex"
 	ViaGemini = "gemini"
+	// ViaAntigravity is Google Antigravity's global hooks (MIM-67, decision 0062): the app, agy and the editor.
+	ViaAntigravity = "antigravity"
 )
 
 // Event is the shape sent to the server. Field order and names match packages/protocol.
@@ -49,6 +51,13 @@ type input struct {
 	WorkspaceRoots []string `json:"workspace_roots"`
 	ToolName       string   `json:"tool_name"`
 	CursorVersion  *string  `json:"cursor_version"`
+	// Antigravity's camelCase fields (MIM-67). Its lastUserInput, the person's prompt, is never read here.
+	AgyConversationID string `json:"conversationId"`
+	AgyInvocationNum  *int   `json:"invocationNum"`
+	AgyContinuation   bool   `json:"continuationActive"`
+	AgyToolCall       struct {
+		Name string `json:"name"`
+	} `json:"toolCall"`
 }
 
 // kinds maps Claude Code and Cursor hook names to event kinds. Any other hook is ignored.
@@ -101,7 +110,7 @@ func GrokToolName(name string) string {
 	return name
 }
 
-// Map builds the event for a hook input, given the plugin the hook comes from (ViaClaude, ViaCursor, ViaCodex, ViaGemini, or "" for a hook
+// Map builds the event for a hook input, given the plugin the hook comes from (ViaClaude, ViaCursor, ViaCodex, ViaGemini, ViaAntigravity, or "" for a hook
 // written before --via existed). ok is false when Mimamori does not follow the hook, when Cursor runs a Claude Code
 // hook (its own plugin already sends that event), and for the Stop grok sends after SessionEnd. A Claude Code hook run
 // by the grok terminal, told apart by grok's own `hookEventName` field, gives tool `grok` (decision 0021).
@@ -112,6 +121,9 @@ func Map(raw []byte, via string, now time.Time, newID func() string) (ev Event, 
 	}
 	if via == ViaClaude && in.CursorVersion != nil {
 		return Event{}, false, nil
+	}
+	if via == ViaAntigravity {
+		return mapAntigravity(in, now, newID)
 	}
 	kind, known := kinds[in.HookEventName]
 	if !known {
@@ -152,10 +164,51 @@ func Map(raw []byte, via string, now time.Time, newID func() string) (ev Event, 
 		if tool == "grok" {
 			name = GrokToolName(name)
 		}
-		if len(name) > maxToolNameLength {
-			name = name[:maxToolNameLength]
-		}
-		ev.ToolName = &name
+		ev.ToolName = toolName(name)
+	}
+	return ev, true, nil
+}
+
+func toolName(name string) *string {
+	if len(name) > maxToolNameLength {
+		name = name[:maxToolNameLength]
+	}
+	return &name
+}
+
+// antigravityKinds maps Antigravity's six hooks (MIM-67, decision 0062). PreInvocation is a turn's start only when its
+// invocationNum is 0; PostInvocation, and a Stop the agent continues past, are ignored. Antigravity has no wait and no
+// session-end hook.
+var antigravityKinds = map[string]string{
+	"SessionStart":  "session-start",
+	"PreInvocation": "prompt-submit",
+	"PreToolUse":    "tool-start",
+	"PostToolUse":   "tool-end",
+	"Stop":          "stop",
+}
+
+func mapAntigravity(in input, now time.Time, newID func() string) (Event, bool, error) {
+	kind, known := antigravityKinds[in.GrokEventName]
+	if !known || in.AgyConversationID == "" {
+		return Event{}, false, nil
+	}
+	if kind == "prompt-submit" && (in.AgyInvocationNum == nil || *in.AgyInvocationNum != 0) {
+		return Event{}, false, nil
+	}
+	if kind == "stop" && in.AgyContinuation {
+		return Event{}, false, nil
+	}
+	ev := Event{
+		V:       ProtocolVersion,
+		ID:      newID(),
+		At:      now.UTC().Format(time.RFC3339Nano),
+		Tool:    "antigravity",
+		Session: in.AgyConversationID,
+		Project: projectName(in),
+		Kind:    kind,
+	}
+	if (kind == "tool-start" || kind == "tool-end") && in.AgyToolCall.Name != "" {
+		ev.ToolName = toolName(in.AgyToolCall.Name)
 	}
 	return ev, true, nil
 }
