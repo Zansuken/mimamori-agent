@@ -494,3 +494,65 @@ func TestTheCodexHookRecordsTheChatOnlyWhileItIsShared(t *testing.T) {
 		t.Errorf("log mode %v", info.Mode().Perm())
 	}
 }
+
+// A Claude Code cloud session keeps no transcript on disk (MIM-58): while the chat is shared, its hooks give the chat.
+func TestAClaudeCloudHookRecordsTheChatFromItsHooks(t *testing.T) {
+	home := linkedHome(t)
+	if err := state.Save(home, state.State{Chat: true}); err != nil {
+		t.Fatal(err)
+	}
+	inputs := []string{
+		`{"session_id":"c1","hook_event_name":"UserPromptSubmit","cwd":"/home/user/app","transcript_path":"/root/.claude/projects/x/c1.jsonl","prompt":"Ship it"}`,
+		`{"session_id":"c1","hook_event_name":"PreToolUse","cwd":"/home/user/app","tool_name":"Bash","tool_use_id":"toolu_1","tool_input":{"command":"SECRET"}}`,
+		`{"session_id":"c1","hook_event_name":"Stop","cwd":"/home/user/app","last_assistant_message":"Done."}`,
+	}
+	for _, in := range inputs {
+		var out bytes.Buffer
+		Run(Options{
+			Via: event.ViaClaude, Stdin: strings.NewReader(in), Stdout: &out, Home: home,
+			Now: func() time.Time { return t0 }, NewID: func() string { return "evt_test" }, StartSender: (&starter{}).start,
+			Remote: true,
+		})
+		if out.Len() != 0 {
+			t.Fatalf("printed %q", out.String())
+		}
+	}
+	logs, _ := filepath.Glob(filepath.Join(chat.Dir(home), "*.claude-code.jsonl"))
+	notes, _ := filepath.Glob(filepath.Join(chat.Dir(home), "*.json"))
+	if len(logs) != 1 || len(notes) != 1 {
+		t.Fatalf("logs %v, notes %v", logs, notes)
+	}
+	raw, _ := os.ReadFile(logs[0])
+	if strings.Contains(string(raw), "SECRET") {
+		t.Errorf("a tool's input reached the log: %s", raw)
+	}
+	for _, w := range []string{`"role":"prompt","text":"Ship it"`, `"role":"tool","text":"Bash"`, `"role":"reply","text":"Done."`} {
+		if !strings.Contains(string(raw), w) {
+			t.Errorf("log %s lacks %s", raw, w)
+		}
+	}
+	note, _ := os.ReadFile(notes[0])
+	if !strings.Contains(string(note), `"tool":"claude-code"`) || !strings.Contains(string(note), `"hooks":true`) {
+		t.Errorf("note %s", note)
+	}
+}
+
+// On a computer, the transcript is noted as before.
+func TestALocalClaudeHookStillNotesTheTranscript(t *testing.T) {
+	home := linkedHome(t)
+	if err := state.Save(home, state.State{Chat: true}); err != nil {
+		t.Fatal(err)
+	}
+	run(home, event.ViaClaude, `{"session_id":"l1","hook_event_name":"UserPromptSubmit","cwd":"/tmp","transcript_path":"/Users/x/.claude/projects/p/l1.jsonl","prompt":"Hi"}`, &starter{})
+	if logs, _ := filepath.Glob(filepath.Join(chat.Dir(home), "*.jsonl")); len(logs) != 0 {
+		t.Fatalf("a log was written: %v", logs)
+	}
+	notes, _ := filepath.Glob(filepath.Join(chat.Dir(home), "*.json"))
+	if len(notes) != 1 {
+		t.Fatalf("notes %v", notes)
+	}
+	note, _ := os.ReadFile(notes[0])
+	if !strings.Contains(string(note), "/Users/x/.claude/projects/p/l1.jsonl") || strings.Contains(string(note), "hooks") {
+		t.Errorf("note %s", note)
+	}
+}

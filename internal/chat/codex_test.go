@@ -42,3 +42,29 @@ func TestCodexChatIsReadBackFromItsOwnLog(t *testing.T) {
 		t.Error("the log stayed after Untrack")
 	}
 }
+
+// A Claude Code cloud session's log (MIM-58) is read like Codex's and posted as claude-code; it goes with its note.
+func TestAClaudeCloudLogIsSentAsClaudeCodeAndGoesWithItsNote(t *testing.T) {
+	home := t.TempDir()
+	now := time.Date(2026, 12, 15, 0, 0, 0, 0, time.UTC)
+	n := 0
+	id := func() string { n++; return "id" + string(rune('0'+n)) }
+	RecordHooks(home, []byte(`{"hook_event_name":"UserPromptSubmit","prompt":"Go"}`), "claude-code", "c1", id, now)
+	RecordHooks(home, []byte(`{"hook_event_name":"Stop","last_assistant_message":"Done"}`), "claude-code", "c1", id, now)
+	note, err := load(notePath(home, "claude-code", "c1"))
+	if err != nil || !note.Hooks || note.Tool != "claude-code" || note.Path != hooksLog(home, "claude-code", "c1") {
+		t.Fatalf("note %+v %v", note, err)
+	}
+	format := note.Tool
+	if ownLog(note) {
+		format = "codex"
+	}
+	messages, _, err := read(format, note.Path, 0)
+	if err != nil || len(messages) != 2 || messages[0].Text != "Go" || messages[1].Role != RoleReply {
+		t.Fatalf("messages %+v %v", messages, err)
+	}
+	Untrack(home, "claude-code", "c1")
+	if _, err := os.Stat(note.Path); err == nil {
+		t.Error("the log stayed after Untrack")
+	}
+}

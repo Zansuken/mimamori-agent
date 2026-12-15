@@ -14,7 +14,9 @@ import (
 // decision 0054): UserPromptSubmit carries the prompt, PreToolUse the tool's name, Stop the turn's last reply. The hook
 // writes those three, cut as they would leave the machine, to a log of its own beside the notes, and notes that log as
 // the session's transcript: flush then reads it like any other. Nothing else of the hook's input is written.
-type codexInput struct {
+//
+// A Claude Code cloud session keeps no transcript on disk (MIM-58, decision 0056): its chat is taken the same way.
+type hookInput struct {
 	HookEventName        string `json:"hook_event_name"`
 	TurnID               string `json:"turn_id"`
 	Prompt               string `json:"prompt"`
@@ -26,16 +28,19 @@ type codexInput struct {
 // maxID is the longest message id the server takes (packages/protocol, ChatMessage).
 const maxID = 80
 
-// codexLog is the session's log, in the notes' folder, so that Forget takes it away with them.
-func codexLog(home, session string) string {
-	sum := sha256.Sum256([]byte("codex\x00" + session))
-	return filepath.Join(Dir(home), hex.EncodeToString(sum[:12])+".codex.jsonl")
+// hooksLog is a session's log, in the notes' folder, so that Forget takes it away with them.
+func hooksLog(home, tool, session string) string {
+	sum := sha256.Sum256([]byte(tool + "\x00" + session))
+	return filepath.Join(Dir(home), hex.EncodeToString(sum[:12])+"."+tool+".jsonl")
 }
 
-// codexMessage is what one Codex hook gives the chat, or false. Ids are stable per turn, so a hook run twice gives
+// codexLog is a Codex session's log.
+func codexLog(home, session string) string { return hooksLog(home, "codex", session) }
+
+// hookMessage is what one hook gives the chat, or false. Ids are stable per turn, so a hook run twice gives
 // the server a duplicate it drops.
-func codexMessage(raw []byte, newID func() string, now time.Time) (Message, bool) {
-	var in codexInput
+func hookMessage(raw []byte, newID func() string, now time.Time) (Message, bool) {
+	var in hookInput
 	if json.Unmarshal(raw, &in) != nil {
 		return Message{}, false
 	}
@@ -69,13 +74,18 @@ func codexMessage(raw []byte, newID func() string, now time.Time) (Message, bool
 	return m, true
 }
 
-// RecordCodex adds what a Codex hook gives the chat to the session's log, and notes the log once. Called by the hook
-// while the chat is shared; a local file append, never the network.
+// RecordCodex adds what a Codex hook gives the chat to the session's log, and notes the log once.
 func RecordCodex(home string, raw []byte, session string, newID func() string, now time.Time) {
+	RecordHooks(home, raw, "codex", session, newID, now)
+}
+
+// RecordHooks adds what a hook gives the chat to the session's log, and notes the log once. Called by the hook while
+// the chat is shared, for Codex and for a Claude Code cloud session; a local file append, never the network.
+func RecordHooks(home string, raw []byte, tool, session string, newID func() string, now time.Time) {
 	if session == "" {
 		return
 	}
-	m, ok := codexMessage(raw, newID, now)
+	m, ok := hookMessage(raw, newID, now)
 	if !ok {
 		return
 	}
@@ -83,7 +93,7 @@ func RecordCodex(home string, raw []byte, session string, newID func() string, n
 	if err != nil {
 		return
 	}
-	log := codexLog(home, session)
+	log := hooksLog(home, tool, session)
 	if err := os.MkdirAll(filepath.Dir(log), 0o700); err != nil {
 		return
 	}
@@ -96,14 +106,14 @@ func RecordCodex(home string, raw []byte, session string, newID func() string, n
 	if err != nil {
 		return
 	}
-	note := notePath(home, "codex", session)
+	note := notePath(home, tool, session)
 	if _, err := os.Stat(note); err == nil {
 		return
 	}
-	_ = save(note, Note{Tool: "codex", Session: session, Path: log})
+	_ = save(note, Note{Tool: tool, Session: session, Path: log, Hooks: true})
 }
 
-// parseCodexLines reads the log RecordCodex writes: its lines already are messages.
+// parseCodexLines reads the log RecordHooks writes: its lines already are messages.
 func parseCodexLines(lines []line) []Message {
 	var found []Message
 	for _, l := range lines {

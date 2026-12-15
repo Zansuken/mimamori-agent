@@ -245,6 +245,8 @@ func runHook(args []string) {
 		NewID:  newID,
 		// A Claude Code cloud session names itself here (spec MIM-10).
 		RemoteSession: os.Getenv("CLAUDE_CODE_REMOTE_SESSION_ID"),
+		// A Claude Code cloud session, whose chat comes from its hooks (MIM-58).
+		Remote: os.Getenv("CLAUDE_CODE_REMOTE") != "",
 		StartSender: func() error {
 			exe, err := os.Executable()
 			if err != nil {

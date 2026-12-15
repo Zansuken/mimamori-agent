@@ -37,7 +37,12 @@ type Note struct {
 	Session string `json:"session"`
 	Path    string `json:"path"`
 	Offset  int64  `json:"offset"`
+	// Hooks: Path is Mimamori's own log of what the hooks gave (RecordHooks), not the tool's transcript.
+	Hooks bool `json:"hooks,omitempty"`
 }
+
+// ownLog: the note's file is Mimamori's own log, deleted with its note. Codex notes from 0.1.8 say so by their tool.
+func ownLog(note Note) bool { return note.Hooks || note.Tool == "codex" }
 
 // Dir is where the notes live, given the home folder.
 func Dir(home string) string { return filepath.Join(credentials.Dir(home), "chat") }
@@ -75,10 +80,11 @@ func Track(home string, raw []byte, tool, session string) {
 // Untrack deletes one session's note: its agent works outside the machine's folders (MIM-38), so nothing more of it
 // is read.
 func Untrack(home, tool, session string) {
-	_ = os.Remove(notePath(home, tool, session))
-	if tool == "codex" {
-		_ = os.Remove(codexLog(home, session))
+	path := notePath(home, tool, session)
+	if note, err := load(path); err == nil && ownLog(note) {
+		_ = os.Remove(note.Path)
 	}
+	_ = os.Remove(path)
 }
 
 // Forget deletes every note: the chat is no longer shared.
@@ -109,13 +115,17 @@ notes:
 		info, err := os.Stat(source(note))
 		if err != nil || now.Sub(info.ModTime()) > Kept {
 			_ = os.Remove(path)
-			if note.Tool == "codex" {
-				// The log is Mimamori's own copy (MIM-32): it goes with its note.
-				_ = os.Remove(codexLog(home, note.Session))
+			if ownLog(note) {
+				// The log is Mimamori's own copy (MIM-32, MIM-58): it goes with its note.
+				_ = os.Remove(note.Path)
 			}
 			continue
 		}
-		messages, next, err := read(note.Tool, source(note), note.Offset)
+		format := note.Tool
+		if ownLog(note) {
+			format = "codex"
+		}
+		messages, next, err := read(format, source(note), note.Offset)
 		if err != nil {
 			continue
 		}

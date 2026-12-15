@@ -2,6 +2,14 @@
 
 What each `mima` release changes in what leaves the machine, and how it behaves.
 
+## 0.1.9 (2026-12-15)
+
+- **Chat from Claude Code cloud sessions (MIM-58, decision 0056).** A Claude Code session where `CLAUDE_CODE_REMOTE` is
+  set (claude.ai cloud sessions, Claude project threads) keeps no transcript on disk. While the chat is shared, its
+  prompts, tool names and each turn's last reply now come from its hooks, like Codex's, kept in
+  `~/.mimamori/chat/<id>.claude-code.jsonl` (mode 0600) until sent; that log goes with its note. Nothing else of the
+  hooks' input is written. On a computer, the transcript is read as before.
+
 ## 0.1.8 (2026-12-14)
 
 - **Codex CLI (MIM-32, decision 0054).** `mima install` adds Mimamori's hooks to `$CODEX_HOME/hooks.json`

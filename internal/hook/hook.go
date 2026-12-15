@@ -43,6 +43,9 @@ type Options struct {
 	// RemoteSession is CLAUDE_CODE_REMOTE_SESSION_ID in a Claude Code cloud session (spec MIM-10): the session is known by
 	// it, so the live view can link to it. Empty on a computer.
 	RemoteSession string
+	// Remote: CLAUDE_CODE_REMOTE is set, a Claude Code cloud session. It keeps no transcript on disk, so its chat comes
+	// from its hooks (MIM-58, decision 0056).
+	Remote bool
 }
 
 // Run handles one hook call. It never returns an error: the agent must not notice Mimamori.
@@ -103,10 +106,14 @@ func queue(opts Options) {
 	}
 	// The chat is shared (decision 0027): note where the transcript is, for flush. Nothing is read or sent here.
 	if st.Chat {
-		if ev.Tool == "codex" {
+		switch {
+		case ev.Tool == "codex":
 			// Codex's transcript is no stable interface: its hooks give the prompt, tool names and reply (MIM-32).
 			chat.RecordCodex(opts.Home, raw, ev.Session, opts.NewID, now)
-		} else {
+		case ev.Tool == "claude-code" && opts.Remote:
+			// A Claude Code cloud session has no transcript on disk: the same three from its hooks (MIM-58).
+			chat.RecordHooks(opts.Home, raw, ev.Tool, ev.Session, opts.NewID, now)
+		default:
 			chat.Track(opts.Home, raw, ev.Tool, ev.Session)
 		}
 	}
