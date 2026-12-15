@@ -8,7 +8,9 @@ Claude Code, Cursor, Codex CLI and Gemini CLI, so a team sees which agents are w
 Metadata only, never content. Each event holds: an event id, the time, the tool (`claude-code`,
 `cursor`, `grok`, `codex` or `gemini`), the session id, the project's **name** (the git repository's name, read from its
 `origin` remote, else the folder's; never a path, a remote URL or its owner), the kind of event, and the
-name of the tool the agent uses (`Edit`, `Bash`…) without its input.
+name of the tool the agent uses (`Edit`, `Bash`…) without its input. Inside a subagent it also holds the tool's own
+id for that run and the subagent's type: a built-in name (`Explore`, `Plan`…) or `custom`, never the name of one you
+wrote. A stop says how many background tasks still run, a count only.
 
 Never sent: prompts, agent replies, file content, shell commands, file paths. The tests enforce it:
 every fixture hides content in strings containing `SECRET`, and none may reach an event
@@ -19,7 +21,8 @@ agents' chat" in the app, `mima` also sends your Claude Code, grok, Cursor, Code
 replies and the names of the tools it calls, read from the session's transcript. Codex's and Gemini CLI's come from
 their hooks instead (prompt, tool names, the turn's last reply), kept in a log of `mima`'s own in
 `~/.mimamori/chat` until sent, and gone with the session's note. Never a tool's
-input or output (commands, file content, diffs), never thinking, never a path. The server keeps the
+input or output (commands, file content, diffs), never thinking, never a path. Inside a subagent, only the names of the
+tools it calls, marked with its run and type (a built-in name, or `custom` for one you wrote). The server keeps the
 last 200 messages of each session for at most 24 hours, and deletes them when either switch is
 turned off. The tests enforce what is kept (`internal/chat/*_test.go`).
 

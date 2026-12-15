@@ -15,9 +15,11 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"strings"
 	"time"
 
 	"github.com/Zansuken/mimamori-agent/internal/credentials"
+	"github.com/Zansuken/mimamori-agent/internal/event"
 	"github.com/Zansuken/mimamori-agent/internal/send"
 )
 
@@ -39,6 +41,72 @@ type Note struct {
 	Offset  int64  `json:"offset"`
 	// Hooks: Path is Mimamori's own log of what the hooks gave (RecordHooks), not the tool's transcript.
 	Hooks bool `json:"hooks,omitempty"`
+	// Subagents: a Claude Code session's subagent runs the hook saw start, by id, with their type and how far flush
+	// has sent their transcript (MIM-66).
+	Subagents map[string]*SubagentRead `json:"subagents,omitempty"`
+}
+
+// SubagentRead is one subagent run of a noted session: its type, and the offset in its transcript.
+type SubagentRead struct {
+	Type   string `json:"type"`
+	Offset int64  `json:"offset"`
+}
+
+// maxSubagents bounds the runs one note keeps.
+const maxSubagents = 100
+
+// TrackSubagent notes a Claude Code subagent run, at its start, so flush reads the names of its tools (MIM-66). It
+// needs the session's note, which Track wrote at an earlier hook.
+func TrackSubagent(home, tool, session string, sub event.Subagent) {
+	if tool != "claude-code" {
+		return
+	}
+	path := notePath(home, tool, session)
+	note, err := load(path)
+	if err != nil || note.Hooks {
+		return
+	}
+	if note.Subagents == nil {
+		note.Subagents = map[string]*SubagentRead{}
+	}
+	if _, seen := note.Subagents[sub.Run]; seen || len(note.Subagents) >= maxSubagents {
+		return
+	}
+	note.Subagents[sub.Run] = &SubagentRead{Type: sub.Type}
+	_ = save(path, note)
+}
+
+// subagentTranscript is where Claude Code writes a run's transcript, beside the session's: `agent-<id>.jsonl`, or
+// `<id>.jsonl` when the id already starts with `agent-`.
+func subagentTranscript(transcript, run string) string {
+	name := run
+	if !strings.HasPrefix(name, "agent-") {
+		name = "agent-" + name
+	}
+	if strings.ContainsAny(run, `/\`) || strings.Contains(run, "..") {
+		return ""
+	}
+	return filepath.Join(strings.TrimSuffix(transcript, ".jsonl"), "subagents", name+".jsonl")
+}
+
+// readSubagents returns the new tool calls of the note's subagent runs, updating their offsets in the note.
+func readSubagents(note *Note) []Message {
+	var found []Message
+	for run, sub := range note.Subagents {
+		path := subagentTranscript(note.Path, run)
+		if path == "" {
+			continue
+		}
+		lines, next, err := readLines(path, sub.Offset)
+		if err != nil {
+			continue
+		}
+		for _, l := range lines {
+			found = append(found, ParseSubagent(l.Raw, event.Subagent{Run: run, Type: sub.Type})...)
+		}
+		sub.Offset = next
+	}
+	return found
 }
 
 // ownLog: the note's file is Mimamori's own log, deleted with its note. Codex notes from 0.1.8 say so by their tool.
@@ -128,6 +196,9 @@ notes:
 		messages, next, err := read(format, source(note), note.Offset)
 		if err != nil {
 			continue
+		}
+		if !ownLog(note) && len(note.Subagents) > 0 {
+			messages = append(messages, readSubagents(&note)...)
 		}
 		// A line without a usable time is dated by its reading, so the server does not refuse the whole batch.
 		for i := range messages {

@@ -2,6 +2,19 @@
 
 What each `mima` release changes in what leaves the machine, and how it behaves.
 
+## 0.1.14 (2026-12-15)
+
+- **Subagents (MIM-66, decision 0062).** Events fired inside a subagent carry `subagent`: the tool's own run id and the
+  subagent's type, a built-in name (Explore, Plan, general-purpose, worker, explorer…) or `custom`, never the name a
+  member gave their own subagent. A new `subagent-start` event marks a run starting. Hooks added: `SubagentStart` and
+  `StopFailure` for Claude Code, `SubagentStart` for Codex, `subagentStart` for Cursor. While the team's Usage is on, a
+  reply made inside a subagent says so (`subagent: true`); while the chat is shared, a subagent's tool names are sent
+  marked with its run, never its prompt, reply or tool input.
+- **Background work on a stop (MIM-66).** A Claude Code stop says how many background tasks still run (`background`,
+  a count only), so the row stays Working until they report back.
+- **Real waits (MIM-66).** Claude Code's sign-in link prompts (`elicitation_url_dialog`) and API errors such as a usage
+  limit (`StopFailure`) are reported as Waiting.
+
 ## 0.1.13 (2026-12-15)
 
 - **Gemini CLI (MIM-65, decision 0061).** `mima install` adds Mimamori's hooks to Gemini CLI's user settings

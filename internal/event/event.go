@@ -7,6 +7,7 @@ package event
 import (
 	"encoding/json"
 	"os"
+	"strings"
 	"time"
 
 	"github.com/Zansuken/mimamori-agent/internal/repo"
@@ -35,6 +36,39 @@ type Event struct {
 	Project  *string `json:"project"`
 	Kind     string  `json:"kind"`
 	ToolName *string `json:"toolName"`
+	// Subagent: the event fired inside a subagent, or one starts or stops (MIM-66, decision 0062).
+	Subagent *Subagent `json:"subagent,omitempty"`
+	// Background: on a stop, how many background tasks still run (Claude Code's background_tasks), a count only.
+	Background *int `json:"background,omitempty"`
+}
+
+// Subagent is a subagent's run, as the tool's opaque id, and its type: a built-in name, or CustomSubagent.
+type Subagent struct {
+	Run  string `json:"run"`
+	Type string `json:"type"`
+}
+
+// CustomSubagent is what a subagent the member wrote is sent as: its name stays on the machine (decision 0062).
+const CustomSubagent = "custom"
+
+const maxSubagentRun = 80
+
+// builtinSubagents are the tools' own subagent names, lower-cased: Claude Code, Codex, Cursor and Gemini CLI's. Any
+// other name was written by the member (or a plugin) and is sent as CustomSubagent.
+var builtinSubagents = map[string]bool{
+	"explore": true, "plan": true, "general-purpose": true, "claude": true, "statusline-setup": true,
+	"claude-code-guide": true, "web-fetch": true, "fork": true,
+	"default": true, "worker": true, "explorer": true,
+	"bash": true, "browser": true,
+	"codebase_investigator": true, "cli_help": true, "generalist": true, "browser_agent": true,
+}
+
+// SubagentType keeps a built-in subagent name as the tool wrote it, and turns any other into CustomSubagent.
+func SubagentType(name string) string {
+	if builtinSubagents[strings.ToLower(strings.TrimSpace(name))] {
+		return strings.TrimSpace(name)
+	}
+	return CustomSubagent
 }
 
 // input lists the only hook fields Map reads. Claude Code uses snake_case ids; Cursor adds its own. The grok terminal
@@ -49,6 +83,12 @@ type input struct {
 	WorkspaceRoots []string `json:"workspace_roots"`
 	ToolName       string   `json:"tool_name"`
 	CursorVersion  *string  `json:"cursor_version"`
+	// A subagent's id and type: Claude Code and Codex use agent_*, Cursor subagent_* (MIM-66).
+	AgentID         string            `json:"agent_id"`
+	AgentType       string            `json:"agent_type"`
+	SubagentID      string            `json:"subagent_id"`
+	SubagentType    string            `json:"subagent_type"`
+	BackgroundTasks []json.RawMessage `json:"background_tasks"`
 }
 
 // kinds maps Claude Code and Cursor hook names to event kinds. Any other hook is ignored.
@@ -69,13 +109,17 @@ var kinds = map[string]string{
 	"PermissionRequest":  "waiting",
 	"Stop":               "stop",
 	"stop":               "stop",
+	"SubagentStart":      "subagent-start",
+	"subagentStart":      "subagent-start",
 	"SubagentStop":       "subagent-stop",
 	"subagentStop":       "subagent-stop",
-	"PreCompact":         "compact",
-	"preCompact":         "compact",
+	// Claude Code's turn ended on an API error (usage limit, sign-in, billing): it waits for the person (MIM-66).
+	"StopFailure": "waiting",
+	"PreCompact":  "compact",
+	"preCompact":  "compact",
 	// Codex CLI fires Interrupt when the person stops a turn (Esc): the agent then waits for them, as after Stop.
 	"Interrupt": "stop",
-	// Gemini CLI's own names (MIM-65, decision 0061). Its SessionStart, SessionEnd and Notification (ToolPermission)
+	// Gemini CLI's own names (MIM-65, decision 0062). Its SessionStart, SessionEnd and Notification (ToolPermission)
 	// share Claude Code's names and meanings.
 	"BeforeAgent": "prompt-submit",
 	"BeforeTool":  "tool-start",
@@ -147,6 +191,16 @@ func Map(raw []byte, via string, now time.Time, newID func() string) (ev Event, 
 		Project: projectName(in),
 		Kind:    kind,
 	}
+	if sub := subagentOf(in); sub != nil {
+		ev.Subagent = sub
+	} else if kind == "subagent-start" {
+		// A start the tool does not name can be followed by nothing: it is not sent.
+		return Event{}, false, nil
+	}
+	if kind == "stop" && in.BackgroundTasks != nil {
+		n := len(in.BackgroundTasks)
+		ev.Background = &n
+	}
 	if (kind == "tool-start" || kind == "tool-end") && in.ToolName != "" {
 		name := in.ToolName
 		if tool == "grok" {
@@ -158,6 +212,23 @@ func Map(raw []byte, via string, now time.Time, newID func() string) (ev Event, 
 		ev.ToolName = &name
 	}
 	return ev, true, nil
+}
+
+// subagentOf is the subagent the hook fired in, or nil: a run id from agent_id or subagent_id (Cursor), cut to the
+// contract's bound, and its type through SubagentType. agent_type alone (a session started with --agent) is no subagent.
+func subagentOf(in input) *Subagent {
+	run, kind := in.AgentID, in.AgentType
+	if run == "" {
+		run, kind = in.SubagentID, in.SubagentType
+	}
+	run = strings.TrimSpace(run)
+	if run == "" {
+		return nil
+	}
+	if len(run) > maxSubagentRun {
+		run = run[:maxSubagentRun]
+	}
+	return &Subagent{Run: run, Type: SubagentType(kind)}
 }
 
 // CodexUsage reads a Codex PostModelRequest hook (MIM-32): not an event, it only carries a model request's usage. It

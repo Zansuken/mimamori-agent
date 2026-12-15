@@ -119,6 +119,10 @@ func queue(opts Options) {
 			chat.RecordHooks(opts.Home, raw, ev.Tool, ev.Session, opts.NewID, now)
 		default:
 			chat.Track(opts.Home, raw, ev.Tool, ev.Session)
+			// A Claude Code subagent starts (MIM-66): flush reads the names of its tools from its own transcript.
+			if ev.Kind == "subagent-start" && ev.Subagent != nil {
+				chat.TrackSubagent(opts.Home, ev.Tool, ev.Session, *ev.Subagent)
+			}
 		}
 	}
 	// The team's Usage is on (decision 0042): note the transcript and its size, for flush. Nothing is read or sent here.

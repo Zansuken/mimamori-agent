@@ -47,6 +47,8 @@ type Reply struct {
 	Replies int64 `json:"replies,omitempty"`
 	// Cost is what the tool itself priced the calls at, in millionths of a USD (grok's costUsdTicks, MIM-46).
 	Cost *int64 `json:"cost,omitempty"`
+	// Subagent: the reply was made inside a subagent (MIM-66, decision 0062), for the share on Stats.
+	Subagent bool `json:"subagent,omitempty"`
 }
 
 // Batch is the body of `POST /api/usage` (packages/protocol, UsageBatch).
@@ -181,7 +183,7 @@ func Track(home string, raw []byte, tool, session string, project *string) {
 	}
 	note := Note{Tool: tool, Session: session, Project: project, Path: transcript, Offset: sizeOf(transcript)}
 	if tool == "gemini" {
-		// Gemini's subagents write elsewhere, under the session's folder: not read yet (decision 0061).
+		// Gemini's subagents write elsewhere, under the session's folder: not read yet (decision 0062).
 		_ = save(path, note)
 		return
 	}
@@ -293,19 +295,25 @@ func read(note Note) ([]Reply, Note) {
 		lines = append(lines, raws...)
 		note.Offset = next
 	}
+	replies := Replies(lines)
+	var inside [][]byte
 	for _, sub := range subagentsOf(note.Path) {
 		name := filepath.Base(sub)
 		raws, next, err := chat.ReadLines(sub, note.Subagents[name])
 		if err != nil {
 			continue
 		}
-		lines = append(lines, raws...)
+		inside = append(inside, raws...)
 		if note.Subagents == nil {
 			note.Subagents = map[string]int64{}
 		}
 		note.Subagents[name] = next
 	}
-	return Replies(lines), note
+	for _, reply := range Replies(inside) {
+		reply.Subagent = true
+		replies = append(replies, reply)
+	}
+	return replies, note
 }
 
 type answer int

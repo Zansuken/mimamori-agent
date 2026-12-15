@@ -2,6 +2,8 @@ package chat
 
 import (
 	"encoding/json"
+
+	"github.com/Zansuken/mimamori-agent/internal/event"
 	"regexp"
 	"strconv"
 	"strings"
@@ -30,6 +32,8 @@ type Message struct {
 	// own note when relayed.
 	Via  string `json:"via,omitempty"`
 	Note string `json:"note,omitempty"`
+	// Subagent: a tool call made inside a subagent (MIM-66, decision 0062). The panel folds its run into one line.
+	Subagent *event.Subagent `json:"subagent,omitempty"`
 }
 
 // claudeLine lists the only fields of a Claude Code transcript line that Parse reads.
@@ -107,6 +111,33 @@ func Parse(raw []byte) []Message {
 				add(RoleTool, cut(b.Name, maxToolName))
 			}
 		}
+	}
+	return found
+}
+
+// ParseSubagent reads one line of a Claude Code subagent's transcript (`<session>/subagents/agent-<id>.jsonl`) and
+// keeps only the names of the tools it called, marked with its run (MIM-66). Its prompt and replies stay on the machine.
+func ParseSubagent(raw []byte, sub event.Subagent) []Message {
+	var l claudeLine
+	if json.Unmarshal(raw, &l) != nil || l.UUID == "" || l.Type != "assistant" {
+		return nil
+	}
+	var blocks []block
+	if json.Unmarshal(l.Message.Content, &blocks) != nil {
+		return nil
+	}
+	var found []Message
+	for _, b := range blocks {
+		name := strings.TrimSpace(b.Name)
+		if b.Type != "tool_use" || name == "" {
+			continue
+		}
+		id := l.UUID
+		if len(found) > 0 {
+			id += ":" + strconv.Itoa(len(found))
+		}
+		run := sub
+		found = append(found, Message{ID: id, At: l.Timestamp, Role: RoleTool, Text: cut(name, maxToolName), Subagent: &run})
 	}
 	return found
 }

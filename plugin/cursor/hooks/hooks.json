@@ -36,6 +36,11 @@
         "command": "__MIMA__ hook --via cursor"
       }
     ],
+    "subagentStart": [
+      {
+        "command": "__MIMA__ hook --via cursor"
+      }
+    ],
     "subagentStop": [
       {
         "command": "__MIMA__ hook --via cursor"

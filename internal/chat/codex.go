@@ -10,6 +10,8 @@ import (
 	"regexp"
 	"strings"
 	"time"
+
+	"github.com/Zansuken/mimamori-agent/internal/event"
 )
 
 // Codex CLI says its transcript's format is not a stable interface, so its chat comes from its hooks instead (MIM-32,
@@ -26,6 +28,8 @@ type hookInput struct {
 	Prompt               string `json:"prompt"`
 	ToolName             string `json:"tool_name"`
 	ToolUseID            string `json:"tool_use_id"`
+	AgentID              string `json:"agent_id"`
+	AgentType            string `json:"agent_type"`
 	LastAssistantMessage string `json:"last_assistant_message"`
 	PromptResponse       string `json:"prompt_response"`
 	// ToolInput is read for one tool only, threadSay: the text a Claude project thread says to its person (MIM-60,
@@ -117,6 +121,10 @@ func hookMessage(raw []byte, newID func() string, now time.Time) (Message, bool)
 		turn = newID()
 	}
 	m := Message{At: now.UTC().Format(time.RFC3339Nano)}
+	if strings.TrimSpace(in.AgentID) != "" && in.HookEventName != "PreToolUse" {
+		// A subagent's prompt or reply never leaves the machine (MIM-66): only its tool names do.
+		return Message{}, false
+	}
 	switch in.HookEventName {
 	case "UserPromptSubmit", "BeforeAgent":
 		p := promptOf(in.Prompt)
@@ -131,6 +139,10 @@ func hookMessage(raw []byte, newID func() string, now time.Time) (Message, bool)
 			break
 		}
 		m.ID, m.Role, m.Text = turn+":tool:"+id, RoleTool, cut(in.ToolName, maxToolName)
+		// Inside a subagent (MIM-66): its run and type, a built-in name or custom, never the member's own name.
+		if run := strings.TrimSpace(in.AgentID); run != "" {
+			m.Subagent = &event.Subagent{Run: cut(run, 80), Type: event.SubagentType(in.AgentType)}
+		}
 	case "Stop":
 		m.ID, m.Role, m.Text = turn+":reply", RoleReply, in.LastAssistantMessage
 	case "AfterAgent":

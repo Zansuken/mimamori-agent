@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"testing"
+	"time"
 )
 
 // The contract (ironclad rule 5): what mima builds from Codex's PostModelRequest fixture is the batch packages/protocol
@@ -58,5 +59,14 @@ func TestCodexReplyNeedsARequestsCounts(t *testing.T) {
 	r, ok := CodexReply([]byte(`{"hook_event_name":"PostModelRequest","model":"m","request_id":"req","attempt_number":2,"response_id":null,`+counts+`}`), stopAt)
 	if !ok || r.ID != "req:2" || r.Input != 6 || r.CacheRead != 4 {
 		t.Errorf("reply %+v ok=%v", r, ok)
+	}
+}
+
+// MIM-66: a request a Codex subagent made says so, for the share on Stats.
+func TestCodexReplyMarksASubagentsRequest(t *testing.T) {
+	raw := []byte(`{"hook_event_name":"PostModelRequest","model":"gpt-5.3-codex","request_id":"r1","attempt_number":1,"agent_id":"a1","agent_type":"worker","token_usage":{"input_tokens":10,"cached_input_tokens":0,"output_tokens":5}}`)
+	reply, ok := CodexReply(raw, time.Now())
+	if !ok || !reply.Subagent {
+		t.Fatalf("want a subagent reply, got %+v ok=%v", reply, ok)
 	}
 }

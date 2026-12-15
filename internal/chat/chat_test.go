@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/Zansuken/mimamori-agent/internal/credentials"
+	"github.com/Zansuken/mimamori-agent/internal/event"
 )
 
 var t0 = time.Now()
@@ -195,5 +196,54 @@ func TestALineWithoutATimeIsDatedWhenRead(t *testing.T) {
 	Send(context.Background(), s.http.Client(), home, creds(s), t0)
 	if len(s.got) != 1 || s.got[0].Messages[0].At != t0.UTC().Format(time.RFC3339Nano) {
 		t.Errorf("got %+v", s.got)
+	}
+}
+
+func toolUse(id string, names ...string) string {
+	var blocks []string
+	for _, n := range names {
+		blocks = append(blocks, fmt.Sprintf(`{"type":"tool_use","name":%q,"input":{"command":"cat SECRET.txt"}}`, n))
+	}
+	return fmt.Sprintf(`{"type":"assistant","uuid":%q,"timestamp":"2026-12-08T10:00:01.000Z","message":{"content":[{"type":"text","text":"SECRET reply"},%s]}}`, id, strings.Join(blocks, ",")) + "\n"
+}
+
+func TestASubagentRunSendsOnlyItsToolNamesMarkedWithTheRun(t *testing.T) {
+	s := newServer(t)
+	home, transcript := setup(t, prompt("u1", "one"))
+	TrackSubagent(home, "claude-code", "sess-1", event.Subagent{Run: "a1b2", Type: "Explore"})
+	TrackSubagent(home, "claude-code", "sess-1", event.Subagent{Run: "../x", Type: "Explore"})
+	dir := filepath.Join(strings.TrimSuffix(transcript, ".jsonl"), "subagents")
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	sub := filepath.Join(dir, "agent-a1b2.jsonl")
+	if err := os.WriteFile(sub, []byte(prompt("s0", "SECRET task")+toolUse("s1", "Grep", "Read")), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	Send(context.Background(), s.http.Client(), home, creds(s), t0)
+	appendTo(t, sub, toolUse("s2", "Glob"))
+	Send(context.Background(), s.http.Client(), home, creds(s), t0)
+	if len(s.got) != 2 {
+		t.Fatalf("requests: %d", len(s.got))
+	}
+	if fmt.Sprint(ids(s.got[0])) != "[u1 s1 s1:1]" || fmt.Sprint(ids(s.got[1])) != "[s2]" {
+		t.Errorf("sent %v then %v", ids(s.got[0]), ids(s.got[1]))
+	}
+	for _, m := range s.got[0].Messages[1:] {
+		if m.Role != RoleTool || m.Subagent == nil || m.Subagent.Run != "a1b2" || m.Subagent.Type != "Explore" {
+			t.Errorf("subagent message %+v", m)
+		}
+	}
+	raw, _ := json.Marshal(s.got)
+	if strings.Contains(string(raw), "SECRET") {
+		t.Error("a subagent's prompt, reply or tool input left the machine")
+	}
+}
+
+func TestTrackSubagentKeepsToClaudeCode(t *testing.T) {
+	home := t.TempDir()
+	TrackSubagent(home, "codex", "sess-1", event.Subagent{Run: "r", Type: "worker"})
+	if paths, _ := filepath.Glob(filepath.Join(Dir(home), "*.json")); len(paths) != 0 {
+		t.Errorf("notes %v", paths)
 	}
 }
