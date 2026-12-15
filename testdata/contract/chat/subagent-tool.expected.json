@@ -1,0 +1,13 @@
+{
+	"tool": "claude-code",
+	"session": "c1",
+	"messages": [
+		{
+			"id": "t1:tool:call_1",
+			"at": "2026-12-15T00:00:00Z",
+			"role": "tool",
+			"text": "Grep",
+			"subagent": { "run": "a1b2", "type": "Explore" }
+		}
+	]
+}

@@ -2,14 +2,19 @@
 
 What each `mima` release changes in what leaves the machine, and how it behaves.
 
-## 0.1.13 (2026-12-15)
+## 0.1.14 (2026-12-15)
 
-- **Gemini CLI (MIM-65, decision 0061).** `mima install` adds Mimamori's hooks to Gemini CLI's user settings
-  (`~/.gemini/settings.json`), beside the person's own settings and hooks, after a backup; `mima uninstall` takes only
-  those out. Gemini sessions report as tool `gemini`: Working, Waiting on a tool permission, Your turn, Ended. The hook
-  prints `{}`. While the team's Usage is on, each reply's model and token counts are read from the session's own file
-  (never its text); while the chat is shared, the prompt, tool names and final reply come from the hooks, as for Codex.
-- **Google Antigravity (MIM-67, decision 0062).** `mima install` adds a `mimamori` hook to Antigravity's global hooks
+- **Subagents (MIM-66, decision 0062).** Events fired inside a subagent carry `subagent`: the tool's own run id and the
+  subagent's type, a built-in name (Explore, Plan, general-purpose, worker, explorer…) or `custom`, never the name a
+  member gave their own subagent. A new `subagent-start` event marks a run starting. Hooks added: `SubagentStart` and
+  `StopFailure` for Claude Code, `SubagentStart` for Codex, `subagentStart` for Cursor. While the team's Usage is on, a
+  reply made inside a subagent says so (`subagent: true`); while the chat is shared, a subagent's tool names are sent
+  marked with its run, never its prompt, reply or tool input.
+- **Background work on a stop (MIM-66).** A Claude Code stop says how many background tasks still run (`background`,
+  a count only), so the row stays Working until they report back.
+- **Real waits (MIM-66).** Claude Code's sign-in link prompts (`elicitation_url_dialog`) and API errors such as a usage
+  limit (`StopFailure`) are reported as Waiting.
+- **Google Antigravity (MIM-67, decision 0063).** `mima install` adds a `mimamori` hook to Antigravity's global hooks
   file (`~/.gemini/config/hooks.json`), used by its app, its CLI (`agy`) and its editor, beside the person's other
   hooks, after a backup; `mima uninstall` takes only it out. Sessions report as tool `antigravity`: Working, Probably
   waiting (a tool started and not ended: Antigravity has no wait hook), Your turn; they end on the idle timeout. The
@@ -18,6 +23,14 @@ What each `mima` release changes in what leaves the machine, and how it behaves.
   shared, the prompt as typed and tool names come from the hooks and the replies from the transcript.
 - Gemini CLI is no longer found by `~/.gemini` alone, which Antigravity also uses: by its command, its `settings.json`
   or its sessions' folder.
+
+## 0.1.13 (2026-12-15)
+
+- **Gemini CLI (MIM-65, decision 0061).** `mima install` adds Mimamori's hooks to Gemini CLI's user settings
+  (`~/.gemini/settings.json`), beside the person's own settings and hooks, after a backup; `mima uninstall` takes only
+  those out. Gemini sessions report as tool `gemini`: Working, Waiting on a tool permission, Your turn, Ended. The hook
+  prints `{}`. While the team's Usage is on, each reply's model and token counts are read from the session's own file
+  (never its text); while the chat is shared, the prompt, tool names and final reply come from the hooks, as for Codex.
 
 ## 0.1.12 (2026-12-15)
 

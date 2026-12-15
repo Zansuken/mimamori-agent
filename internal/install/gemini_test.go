@@ -9,7 +9,9 @@ import (
 	"testing"
 )
 
-func geminiSettingsFile(m *testMachine) string { return filepath.Join(m.home, ".gemini", "settings.json") }
+func geminiSettingsFile(m *testMachine) string {
+	return filepath.Join(m.home, ".gemini", "settings.json")
+}
 
 func readGeminiSettings(t *testing.T, m *testMachine) (map[string]json.RawMessage, map[string][]map[string]any) {
 	t.Helper()

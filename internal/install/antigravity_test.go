@@ -9,7 +9,9 @@ import (
 	"testing"
 )
 
-func agyHooksFile(m *testMachine) string { return filepath.Join(m.home, ".gemini", "config", "hooks.json") }
+func agyHooksFile(m *testMachine) string {
+	return filepath.Join(m.home, ".gemini", "config", "hooks.json")
+}
 
 func readAgyHooks(t *testing.T, m *testMachine) map[string]map[string][]map[string]any {
 	t.Helper()

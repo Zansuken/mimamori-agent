@@ -12,7 +12,7 @@ import (
 	"time"
 )
 
-// Antigravity (MIM-67, decision 0062, his choice): its transcript wraps the prompt in Antigravity's own context, but
+// Antigravity (MIM-67, decision 0063, his choice): its transcript wraps the prompt in Antigravity's own context, but
 // every hook carries the prompt as typed (`lastUserInput`). So the prompt, taken at the start of a turn
 // (PreInvocation with invocationNum 0), and each tool's name (PreToolUse) go to the session's own log, like Codex's;
 // the replies are read by flush from the transcript's PLANNER_RESPONSE text, noted beside the log.

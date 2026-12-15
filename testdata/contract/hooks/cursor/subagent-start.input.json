@@ -1,0 +1,1 @@
+{"conversation_id":"conv-9","generation_id":"gen-2","session_id":"conv-9","parent_conversation_id":"conv-9","hook_event_name":"subagentStart","cursor_version":"3.12.0","workspace_roots":["/Users/ada/code/acme-web"],"subagent_id":"sub-7","subagent_type":"explore","tool_call_id":"tc-1","task":"SECRET task"}

@@ -195,3 +195,17 @@ func TestMapNamesTheProjectAfterItsRepoOnly(t *testing.T) {
 		t.Errorf("more than the repo's name left: %s", out)
 	}
 }
+
+// Decision 0062: a built-in subagent keeps its name, any other is sent as custom, whatever its case.
+func TestSubagentTypeKeepsOnlyBuiltInNames(t *testing.T) {
+	cases := map[string]string{
+		"Explore": "Explore", "general-purpose": "general-purpose", "explorer": "explorer",
+		"codebase_investigator": "codebase_investigator", "acme-security-reviewer": CustomSubagent,
+		"my-plugin:reviewer": CustomSubagent, "": CustomSubagent,
+	}
+	for name, want := range cases {
+		if got := SubagentType(name); got != want {
+			t.Errorf("SubagentType(%q) = %q, want %q", name, got, want)
+		}
+	}
+}

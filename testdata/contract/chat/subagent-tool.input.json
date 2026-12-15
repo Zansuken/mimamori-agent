@@ -1,0 +1,10 @@
+{
+	"hook_event_name": "PreToolUse",
+	"session_id": "c1",
+	"turn_id": "t1",
+	"tool_name": "Grep",
+	"tool_use_id": "call_1",
+	"tool_input": { "pattern": "SECRET" },
+	"agent_id": "a1b2",
+	"agent_type": "Explore"
+}

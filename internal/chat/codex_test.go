@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -176,6 +177,57 @@ func TestAThreadRelayMatchesTheChatContract(t *testing.T) {
 		t.Fatal(err)
 	}
 	if len(messages) != 1 || messages[0] != want.Messages[0] {
+		t.Errorf("got %+v, want %+v", messages, want.Messages)
+	}
+}
+
+// Inside a subagent (MIM-66), a tool call is marked with the run, and a prompt or reply is never kept.
+func TestASubagentsHookKeepsOnlyItsToolNames(t *testing.T) {
+	home := t.TempDir()
+	now := time.Date(2026, 12, 15, 12, 0, 0, 0, time.UTC)
+	id := func() string { return "x" }
+	for _, raw := range []string{
+		`{"hook_event_name":"PreToolUse","turn_id":"t1","tool_name":"Grep","tool_use_id":"c1","agent_id":"r1","agent_type":"my-SECRET-agent"}`,
+		`{"hook_event_name":"UserPromptSubmit","turn_id":"t1","prompt":"SECRET","agent_id":"r1"}`,
+		`{"hook_event_name":"Stop","turn_id":"t1","last_assistant_message":"SECRET","agent_id":"r1"}`,
+	} {
+		RecordCodex(home, []byte(raw), "s1", id, now)
+	}
+	messages, _, err := read("codex", codexLog(home, "s1"), 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(messages) != 1 || messages[0].Subagent == nil || messages[0].Subagent.Run != "r1" ||
+		messages[0].Subagent.Type != "custom" {
+		t.Fatalf("messages %+v", messages)
+	}
+	raw, _ := json.Marshal(messages)
+	if strings.Contains(string(raw), "SECRET") {
+		t.Error("a subagent's words or custom name were kept")
+	}
+}
+
+// The subagent chat contract (CLAUDE.md rule 5): packages/protocol parses the same expected batch.
+func TestASubagentToolMatchesTheChatContract(t *testing.T) {
+	dir := filepath.Join("..", "..", "testdata", "contract", "chat")
+	input, err := os.ReadFile(filepath.Join(dir, "subagent-tool.input.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	home := t.TempDir()
+	RecordHooks(home, input, "claude-code", "c1", func() string { return "x" }, time.Date(2026, 12, 15, 0, 0, 0, 0, time.UTC))
+	messages, _, err := read("codex", hooksLog(home, "claude-code", "c1"), 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var want struct {
+		Messages []Message `json:"messages"`
+	}
+	raw, _ := os.ReadFile(filepath.Join(dir, "subagent-tool.expected.json"))
+	if err := json.Unmarshal(raw, &want); err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(messages, want.Messages) {
 		t.Errorf("got %+v, want %+v", messages, want.Messages)
 	}
 }

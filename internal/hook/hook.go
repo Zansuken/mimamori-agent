@@ -115,13 +115,17 @@ func queue(opts Options) {
 			// Gemini CLI's hooks give the same three (MIM-65, decision 0061).
 			chat.RecordHooks(opts.Home, raw, ev.Tool, ev.Session, opts.NewID, now)
 		case ev.Tool == "antigravity":
-			// Antigravity: prompt and tool names from its hooks, replies from its transcript (MIM-67, decision 0062).
+			// Antigravity: prompt and tool names from its hooks, replies from its transcript (MIM-67, decision 0063).
 			chat.RecordAntigravity(opts.Home, raw, ev.Session, opts.NewID, now)
 		case ev.Tool == "claude-code" && opts.Remote:
 			// A Claude Code cloud session has no transcript on disk: the same three from its hooks (MIM-58).
 			chat.RecordHooks(opts.Home, raw, ev.Tool, ev.Session, opts.NewID, now)
 		default:
 			chat.Track(opts.Home, raw, ev.Tool, ev.Session)
+			// A Claude Code subagent starts (MIM-66): flush reads the names of its tools from its own transcript.
+			if ev.Kind == "subagent-start" && ev.Subagent != nil {
+				chat.TrackSubagent(opts.Home, ev.Tool, ev.Session, *ev.Subagent)
+			}
 		}
 	}
 	// The team's Usage is on (decision 0042): note the transcript and its size, for flush. Nothing is read or sent here.

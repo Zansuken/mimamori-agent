@@ -22,6 +22,7 @@ var codexHooks = []codexHook{
 	{event: "PostToolUse", matcher: "*"},
 	{event: "PostModelRequest"},
 	{event: "PreCompact"},
+	{event: "SubagentStart"},
 	{event: "SubagentStop"},
 	{event: "Stop"},
 	{event: "Interrupt", timeout: 3},

@@ -17,6 +17,7 @@ type codexRequest struct {
 	RequestID     string  `json:"request_id"`
 	Attempt       int64   `json:"attempt_number"`
 	ResponseID    *string `json:"response_id"`
+	AgentID       string  `json:"agent_id"`
 	TokenUsage    *struct {
 		Input      int64 `json:"input_tokens"`
 		Cached     int64 `json:"cached_input_tokens"`
@@ -49,5 +50,5 @@ func CodexReply(raw []byte, now time.Time) (Reply, bool) {
 	}
 	cached := min(u.Cached, u.Input)
 	return Reply{ID: id, At: now.UTC().Format(time.RFC3339Nano), Model: in.Model, Input: u.Input - cached,
-		Output: u.Output, CacheRead: cached, CacheCreation: u.CacheWrite}, true
+		Output: u.Output, CacheRead: cached, CacheCreation: u.CacheWrite, Subagent: in.AgentID != ""}, true
 }

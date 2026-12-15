@@ -1,1 +1,1 @@
-{"v":1,"id":"evt_test","at":"2026-12-06T00:00:00Z","tool":"codex","session":"019b1d2e-7c4a-7f10-9a1b-3c5d7e9f0a12","project":"acme-api","kind":"subagent-stop","toolName":null}
+{"v":1,"id":"evt_test","at":"2026-12-06T00:00:00Z","tool":"codex","session":"019b1d2e-7c4a-7f10-9a1b-3c5d7e9f0a12","project":"acme-api","kind":"subagent-stop","toolName":null,"subagent":{"run":"a1","type":"worker"}}

@@ -181,7 +181,7 @@ func TestPluginFilesCallTheInstalledBinaryOnEveryHook(t *testing.T) {
 	}
 	mustUnmarshal(t, claude["plugins/mimamori/hooks/hooks.json"], &hooks)
 	want := []string{"SessionStart", "SessionEnd", "UserPromptSubmit", "PreToolUse", "PostToolUse",
-		"PostToolUseFailure", "Notification", "PermissionRequest", "Stop", "SubagentStop", "PreCompact"}
+		"PostToolUseFailure", "Notification", "PermissionRequest", "Stop", "StopFailure", "SubagentStart", "SubagentStop", "PreCompact"}
 	if got := sortedKeys(hooks.Hooks); !reflect.DeepEqual(got, sorted(want)) {
 		t.Errorf("Claude Code hooks = %v, want %v", got, sorted(want))
 	}
@@ -191,7 +191,7 @@ func TestPluginFilesCallTheInstalledBinaryOnEveryHook(t *testing.T) {
 			t.Errorf("%s: %+v", name, entries)
 		}
 	}
-	if m := hooks.Hooks["Notification"][0].Matcher; m != "permission_prompt|elicitation_dialog" {
+	if m := hooks.Hooks["Notification"][0].Matcher; m != "permission_prompt|elicitation_dialog|elicitation_url_dialog" {
 		t.Errorf("Notification matcher = %q", m)
 	}
 
@@ -205,7 +205,7 @@ func TestPluginFilesCallTheInstalledBinaryOnEveryHook(t *testing.T) {
 	}
 	mustUnmarshal(t, cursor["hooks/hooks.json"], &cursorHooks)
 	wantCursor := []string{"sessionStart", "sessionEnd", "beforeSubmitPrompt", "preToolUse", "postToolUse",
-		"postToolUseFailure", "stop", "subagentStop", "preCompact"}
+		"postToolUseFailure", "stop", "subagentStart", "subagentStop", "preCompact"}
 	if cursorHooks.Version != 1 || !reflect.DeepEqual(sortedKeys(cursorHooks.Hooks), sorted(wantCursor)) {
 		t.Errorf("Cursor hooks: version %d, %v", cursorHooks.Version, sortedKeys(cursorHooks.Hooks))
 	}

@@ -20,7 +20,7 @@ const antigravityEntry = "mimamori"
 // antigravityTimeout is each handler's timeout, in seconds (Antigravity's default is 30): the hook takes milliseconds.
 const antigravityTimeout = 5
 
-// antigravityEvents are the events Mimamori's hook follows (antigravity.google/docs/hooks, decision 0062), in this
+// antigravityEvents are the events Mimamori's hook follows (antigravity.google/docs/hooks, decision 0063), in this
 // order. PostInvocation is left out: it maps to nothing. The tool events wrap their handler in a matcher, a regular
 // expression on the tool's name.
 var antigravityEvents = []struct {

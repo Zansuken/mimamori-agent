@@ -7,7 +7,7 @@ import (
 	"github.com/Zansuken/mimamori-agent/internal/chat"
 )
 
-// Antigravity (MIM-67, decision 0062): its hooks carry no token counts, so usage is read from the conversation's
+// Antigravity (MIM-67, decision 0063): its hooks carry no token counts, so usage is read from the conversation's
 // transcript, the hooks' `transcriptPath`. Each model step is a PLANNER_RESPONSE line with its `model` and counts; the
 // input already leaves out what was read from the cache. A line has no id of its own: a reply is known by its
 // conversation and step. Nothing else of a line is kept.

@@ -1,0 +1,1 @@
+{"session_id":"sess-123","transcript_path":"/Users/ada/.claude/projects/SECRET-transcript.jsonl","cwd":"/Users/ada/code/acme-api","hook_event_name":"PreToolUse","agent_id":"agent-2","agent_type":"acme-SECRET-reviewer","tool_name":"Read","tool_input":{"file_path":"/Users/ada/SECRET.ts"}}
