@@ -4,8 +4,10 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"html"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"time"
 )
@@ -23,6 +25,33 @@ type hookInput struct {
 	ToolName             string `json:"tool_name"`
 	ToolUseID            string `json:"tool_use_id"`
 	LastAssistantMessage string `json:"last_assistant_message"`
+	// ToolInput is read for one tool only, threadSay: the text a Claude project thread says to its person (MIM-60,
+	// decision 0057). No other tool's input is read.
+	ToolInput struct {
+		Text string `json:"text"`
+	} `json:"tool_input"`
+}
+
+// threadSay is the tool a Claude project thread answers its person with: its text is the thread's reply (MIM-60).
+const threadSay = "mcp__hearthbot__post_message"
+
+// wakeMessage finds a person's message in the event that starts a project thread's turn (MIM-60): a <message> element
+// with trigger="true" and from="human". The rest of the event (system notes, ids, attributes) never leaves.
+var wakeMessage = regexp.MustCompile(`(?s)<message\b([^>]*)>(.*?)</message>`)
+
+// promptOf is a turn's prompt: the person's message in a project thread's wake, nothing for another wake, else the
+// prompt as typed.
+func promptOf(prompt string) string {
+	if !strings.Contains(prompt, "<wake") {
+		return prompt
+	}
+	for _, m := range wakeMessage.FindAllStringSubmatch(prompt, -1) {
+		attrs := m[1]
+		if strings.Contains(attrs, `trigger="true"`) && strings.Contains(attrs, `from="human"`) {
+			return html.UnescapeString(m[2])
+		}
+	}
+	return ""
 }
 
 // maxID is the longest message id the server takes (packages/protocol, ChatMessage).
@@ -51,11 +80,15 @@ func hookMessage(raw []byte, newID func() string, now time.Time) (Message, bool)
 	m := Message{At: now.UTC().Format(time.RFC3339Nano)}
 	switch in.HookEventName {
 	case "UserPromptSubmit":
-		m.ID, m.Role, m.Text = turn+":prompt", RolePrompt, in.Prompt
+		m.ID, m.Role, m.Text = turn+":prompt", RolePrompt, promptOf(in.Prompt)
 	case "PreToolUse":
 		id := in.ToolUseID
 		if id == "" {
 			id = newID()
+		}
+		if in.ToolName == threadSay {
+			m.ID, m.Role, m.Text = turn+":say:"+id, RoleReply, in.ToolInput.Text
+			break
 		}
 		m.ID, m.Role, m.Text = turn+":tool:"+id, RoleTool, cut(in.ToolName, maxToolName)
 	case "Stop":

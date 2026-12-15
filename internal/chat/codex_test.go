@@ -1,6 +1,7 @@
 package chat
 
 import (
+	"encoding/json"
 	"os"
 	"strings"
 	"testing"
@@ -66,5 +67,43 @@ func TestAClaudeCloudLogIsSentAsClaudeCodeAndGoesWithItsNote(t *testing.T) {
 	Untrack(home, "claude-code", "c1")
 	if _, err := os.Stat(note.Path); err == nil {
 		t.Error("the log stayed after Untrack")
+	}
+}
+
+// A Claude project thread (MIM-60): its person's message comes from the wake, its reply from the text it posts; the
+// wake's other content and other tools' inputs never reach the log.
+func TestAProjectThreadsMessagesAreItsPromptAndReply(t *testing.T) {
+	home := t.TempDir()
+	now := time.Date(2026, 12, 15, 0, 0, 0, 0, time.UTC)
+	n := 0
+	id := func() string { n++; return "id" + string(rune('0'+n)) }
+	wake, _ := json.Marshal(map[string]string{
+		"hook_event_name": "UserPromptSubmit",
+		"prompt": `<wake reason="mention"><project id="chan_SECRET"><thread ts="cmsg_1">` +
+			`<message trigger="true" from="human" trust="principal" author="S" id="cmsg_2">why isn&#39;t it there?</message>` +
+			`</thread></project><system-note>SECRET note</system-note></wake>`,
+	})
+	relay, _ := json.Marshal(map[string]string{"hook_event_name": "UserPromptSubmit", "prompt": `<wake reason="spawn"><system-note>SECRET</system-note></wake>`})
+	for _, raw := range []string{
+		string(wake),
+		string(relay),
+		`{"hook_event_name":"PreToolUse","tool_name":"Bash","tool_use_id":"t1","tool_input":{"command":"SECRET","text":"SECRET"}}`,
+		`{"hook_event_name":"PreToolUse","tool_name":"mcp__hearthbot__post_message","tool_use_id":"t2","tool_input":{"text":"Found it.","attached_outputs":["SECRET"]}}`,
+		`{"hook_event_name":"Stop","last_assistant_message":""}`,
+	} {
+		RecordHooks(home, []byte(raw), "claude-code", "c1", id, now)
+	}
+	raw, _ := os.ReadFile(hooksLog(home, "claude-code", "c1"))
+	if strings.Contains(string(raw), "SECRET") {
+		t.Fatalf("hidden content reached the log: %s", raw)
+	}
+	messages, _, err := read("codex", hooksLog(home, "claude-code", "c1"), 0)
+	if err != nil || len(messages) != 3 {
+		t.Fatalf("messages %+v %v", messages, err)
+	}
+	if messages[0].Role != RolePrompt || messages[0].Text != "why isn't it there?" ||
+		messages[1].Role != RoleTool || messages[1].Text != "Bash" ||
+		messages[2].Role != RoleReply || messages[2].Text != "Found it." {
+		t.Errorf("messages %+v", messages)
 	}
 }

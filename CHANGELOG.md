@@ -2,6 +2,13 @@
 
 What each `mima` release changes in what leaves the machine, and how it behaves.
 
+## 0.1.10 (2026-12-15)
+
+- **Project threads' prompts and replies (MIM-60, decision 0057).** In a Claude project thread, while the chat is shared,
+  the prompt is the person's message found in the event that starts the turn (its `<message trigger="true"
+  from="human">`, nothing else of that event), and each text the thread sends its person with
+  `mcp__hearthbot__post_message` is a reply. That tool's `text` is the only tool input mima reads.
+
 ## 0.1.9 (2026-12-15)
 
 - **Chat from Claude Code cloud sessions (MIM-58, decision 0056).** A Claude Code session where `CLAUDE_CODE_REMOTE` is
