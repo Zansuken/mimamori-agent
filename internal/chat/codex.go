@@ -39,10 +39,14 @@ const threadSay = "mcp__hearthbot__post_message"
 // with trigger="true" and from="human". The rest of the event (system notes, ids, attributes) never leaves.
 var wakeMessage = regexp.MustCompile(`(?s)<message\b([^>]*)>(.*?)</message>`)
 
-// promptOf is a turn's prompt: the person's message in a project thread's wake, nothing for another wake, else the
-// prompt as typed.
+// relayCited finds the person's own words in a message the project's coordinator relays to a thread (MIM-62): a
+// <cited> element with author="user". Other cited messages, notes, ids and attributes never leave.
+var relayCited = regexp.MustCompile(`(?s)<cited\b([^>]*)>(.*?)</cited>`)
+
+// promptOf is a turn's prompt: in a project thread, the person's message in a wake, else the person's words the
+// coordinator relays, else nothing; outside one, the prompt as typed.
 func promptOf(prompt string) string {
-	if !strings.Contains(prompt, "<wake") {
+	if !strings.Contains(prompt, "<wake") && !strings.Contains(prompt, "<coordinator-relay") {
 		return prompt
 	}
 	for _, m := range wakeMessage.FindAllStringSubmatch(prompt, -1) {
@@ -51,7 +55,13 @@ func promptOf(prompt string) string {
 			return html.UnescapeString(m[2])
 		}
 	}
-	return ""
+	var words []string
+	for _, m := range relayCited.FindAllStringSubmatch(prompt, -1) {
+		if strings.Contains(" "+m[1], ` author="user"`) {
+			words = append(words, strings.TrimSpace(html.UnescapeString(m[2])))
+		}
+	}
+	return strings.Join(words, "\n\n")
 }
 
 // maxID is the longest message id the server takes (packages/protocol, ChatMessage).

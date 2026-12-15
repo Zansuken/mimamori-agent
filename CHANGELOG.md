@@ -2,6 +2,12 @@
 
 What each `mima` release changes in what leaves the machine, and how it behaves.
 
+## 0.1.11 (2026-12-15)
+
+- **Prompts a project thread gets through its coordinator (MIM-62, decision 0057).** When the person's words reach a
+  Claude project thread relayed by the project's coordinator, the prompt is only those words (each `<cited
+  author="user">`), never the relay's notes, ids or other cited messages. A relay without them gives no prompt.
+
 ## 0.1.10 (2026-12-15)
 
 - **Project threads' prompts and replies (MIM-60, decision 0057).** In a Claude project thread, while the chat is shared,

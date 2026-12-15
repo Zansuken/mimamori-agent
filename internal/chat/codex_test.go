@@ -107,3 +107,27 @@ func TestAProjectThreadsMessagesAreItsPromptAndReply(t *testing.T) {
 		t.Errorf("messages %+v", messages)
 	}
 }
+
+func TestAThreadsRelayedTurnKeepsOnlyThePersonsWords(t *testing.T) {
+	for _, c := range []struct{ name, prompt, want string }{
+		{"relay", `A message from this project's coordinator session.` +
+			`<coordinator-relay><relay from="coordinator" session="SECRET">` +
+			`<cited id="cmsg_SECRET" author="thread" session="SECRET">SECRET other thread</cited>` +
+			`<cited id="cmsg_1" author="user" name="S" at="t">Ok, how could we handle &lt;wake&gt; messages?</cited>` +
+			`<note>SECRET coordinator words</note></relay></coordinator-relay>`,
+			"Ok, how could we handle <wake> messages?"},
+		{"two people", `<coordinator-relay><relay><cited author="user">First.</cited>` +
+			`<cited author="coordinator">SECRET</cited><cited author="user">Second.</cited></relay></coordinator-relay>`,
+			"First.\n\nSecond."},
+		{"spawn", `<wake reason="spawn"><message trigger="true" from="system">SECRET</message>` +
+			`<coordinator-relay><relay><cited author="user">Fix the button.</cited><note>SECRET</note></relay>` +
+			`</coordinator-relay></wake>`, "Fix the button."},
+		{"relay without the person", `<coordinator-relay><relay><note>SECRET</note></relay></coordinator-relay>`, ""},
+		{"typed", "fix <b>this</b>", "fix <b>this</b>"},
+	} {
+		got := promptOf(c.prompt)
+		if got != c.want || strings.Contains(got, "SECRET") {
+			t.Errorf("%s: %q, want %q", c.name, got, c.want)
+		}
+	}
+}
