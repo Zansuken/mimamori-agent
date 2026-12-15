@@ -2,6 +2,15 @@
 
 What each `mima` release changes in what leaves the machine, and how it behaves.
 
+## 0.1.15 (2026-12-15)
+
+- **Updates within minutes (MIM-68, decision 0064).** Mimamori's answer to each batch names the latest release
+  (`agent.latestVersion`); a `mima` behind it updates on that send instead of waiting for its daily check, then tries
+  no more than every 10 minutes while still behind. Without it (an older server, or GitHub out of reach) the daily
+  check stays. Below the team's minimum, a check that finds the release not yet published waits 10 minutes too instead
+  of asking again on every send. Nothing new leaves the machine. `mima status` says when this `mima` is behind the
+  latest release.
+
 ## 0.1.14 (2026-12-15)
 
 - **Subagents (MIM-66, decision 0062).** Events fired inside a subagent carry `subagent`: the tool's own run id and the

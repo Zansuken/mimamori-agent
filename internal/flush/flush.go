@@ -222,6 +222,7 @@ func (s *sender) record(now time.Time, result send.Result, events int, reply sen
 	}
 	if reply.Agent != nil {
 		st.MinVersion = reply.Agent.MinVersion
+		st.LatestVersion = reply.Agent.LatestVersion
 	}
 	if reply.Scope != nil {
 		st.Scope = reply.Scope
@@ -303,7 +304,7 @@ func selfUpdate(ctx context.Context, opts Options, lock *spool.Lock) {
 	if every == 0 {
 		every = update.CheckEvery
 	}
-	if !update.Due(now, checkedAt, failed, opts.Current, st.MinVersion, every) || lock.Refresh(now) != nil {
+	if !update.Due(now, checkedAt, failed, opts.Current, st.MinVersion, st.LatestVersion, every) || lock.Refresh(now) != nil {
 		return
 	}
 	ctx, cancel := context.WithTimeout(ctx, UpdateTimeout)
@@ -311,8 +312,13 @@ func selfUpdate(ctx context.Context, opts Options, lock *spool.Lock) {
 	res, err := opts.Update(ctx)
 	st = state.Load(opts.Home)
 	st.Update = &state.Update{CheckedAt: now.UTC(), From: res.From, To: res.To, Updated: res.Updated}
-	if err != nil {
+	switch {
+	case err != nil:
 		st.Update.Error = err.Error()
+	case !res.Updated && update.Older(opts.Current, st.MinVersion):
+		// The server raised its minimum before that release was published (MIM-68): wait update.RetryForced, as after
+		// a failure, rather than ask GitHub on every flush.
+		st.Update.Error = st.MinVersion + " is not published yet"
 	}
 	_ = state.Save(opts.Home, st)
 }

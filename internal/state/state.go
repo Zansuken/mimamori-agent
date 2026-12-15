@@ -29,6 +29,9 @@ type State struct {
 	Scope *Scope `json:"scope,omitempty"`
 	// MinVersion is the oldest mima the server wants, as it last said (MIM-51). Below it, flush updates mima at once.
 	MinVersion string `json:"minVersion,omitempty"`
+	// LatestVersion is the latest mima release, as the server last said (MIM-68). Below it, flush updates mima at once,
+	// then retries no more than every 10 minutes. Empty when the server did not know it.
+	LatestVersion string `json:"latestVersion,omitempty"`
 	// Update is the last self-update attempt (MIM-51). Nil until the first one.
 	Update *Update `json:"update,omitempty"`
 	// Plugins is the last time mima brought its installed plugins up to date with itself (MIM-52). Nil until then.

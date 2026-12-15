@@ -1,7 +1,8 @@
 // Package update is mima's self-update (MIM-51, decision 0051): it finds the latest release of the public repository,
 // checks the release's signed checksums, and swaps the binary in place, keeping the previous one as mima.bak and
-// putting it back when the new one does not start. `mima flush` runs it at most once a day, at once when the server
-// says this version is below its minimum; `mima update` runs it on demand. `mima hook` never does (CLAUDE.md, rule 2).
+// putting it back when the new one does not start. `mima flush` runs it at most once a day, and at once when the server
+// says this version is below its minimum or below the latest release (MIM-68, decision 0064); `mima update` runs it on
+// demand. `mima hook` never does (CLAUDE.md, rule 2).
 package update
 
 import (
@@ -78,10 +79,15 @@ type Result struct {
 var ErrNotRelease = errors.New("not a release build")
 
 // Due tells flush whether to look for a release now. A version below min is due at once, but no more than every
-// RetryForced after a failure; otherwise once CheckEvery has passed since the last check.
-func Due(now, checkedAt time.Time, failed bool, current, min string, every time.Duration) bool {
+// RetryForced after a failure. A version below latest, the release the server announced (MIM-68, decision 0064), is due
+// once RetryForced has passed since the last check, failed or not: GitHub's own redirect can lag the announcement, and
+// an attempt that found nothing newer must not repeat on every flush. Otherwise once every has passed.
+func Due(now, checkedAt time.Time, failed bool, current, min, latest string, every time.Duration) bool {
 	if Older(current, min) {
 		return !failed || now.Sub(checkedAt) >= RetryForced
+	}
+	if Older(current, latest) {
+		return now.Sub(checkedAt) >= RetryForced
 	}
 	return now.Sub(checkedAt) >= every
 }

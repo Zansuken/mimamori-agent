@@ -77,7 +77,7 @@ func usage() {
   mima uninstall  remove Mimamori's plugin from them (--yes: don't ask)
   mima status     show the link, the plugins and the last send
   mima scope      choose the folders whose agents send (add, remove, list)
-  mima update     update mima to its latest release now (it also updates itself once a day)
+  mima update     update mima to its latest release now (it also updates itself when one comes out)
   mima version    print the version
   mima hook       run by the plugins on each event (--via claude|cursor|codex|gemini|antigravity, JSON on stdin)
   mima flush      started by the hook: sends the queued events, then exits`)
@@ -329,7 +329,7 @@ func releasesMirror() string {
 	return strings.TrimRight(api, "/") + "/api/releases"
 }
 
-// runUpdate is `mima update`: the self-update flush runs once a day, now, and said.
+// runUpdate is `mima update`: the self-update flush runs on its own, now, and said.
 func runUpdate() int {
 	opts, err := updateOptions()
 	if err != nil {

@@ -83,13 +83,15 @@ plugin, what the team lets this machine send, the last send and the events waiti
 
 ## Updates
 
-`mima` updates itself (decision 0051). Once a day, the background sender looks for a new release of
-this repository, checks the release's `checksums.txt` against its Ed25519 signature and the archive
+`mima` updates itself (decision 0051). Each answer from Mimamori names the latest release (decision
+0064); when this version is behind it, the background sender fetches it at once, retrying no more
+than every 10 minutes, and so does a version below the team's minimum. Without that answer it looks
+once a day. It checks the release's `checksums.txt` against its Ed25519 signature and the archive
 against its checksum, then swaps the binary. The previous one stays as `mima.bak` and comes back if
-the new one does not start. When Mimamori says this version is below the team's minimum, the update
-happens at once. `mima update` updates now; `MIMA_NO_AUTO_UPDATE=1` turns the automatic update off.
-A development build never updates itself. The first send of a new version also brings the plugins
-already installed up to date with it, without asking; it never adds one to a tool that has none.
+the new one does not start. `mima update` updates now; `MIMA_NO_AUTO_UPDATE=1` turns the automatic
+update off. A development build never updates itself. The first send of a new version also brings
+the plugins already installed up to date with it, without asking; it never adds one to a tool that
+has none.
 
 ## How events travel
 

@@ -52,9 +52,11 @@ type Reply struct {
 	Agent *Agent `json:"agent"`
 }
 
-// Agent is the server's word on mima's versions: a mima below MinVersion updates itself at once.
+// Agent is the server's word on mima's versions: a mima below MinVersion or LatestVersion updates itself at once.
 type Agent struct {
 	MinVersion string `json:"minVersion"`
+	// LatestVersion is the latest published release (MIM-68). Empty when the server could not read it.
+	LatestVersion string `json:"latestVersion"`
 }
 
 // Batch posts events in one request (packages/protocol, EventBatch), with the count of the machine's declared folders.

@@ -194,10 +194,13 @@ func TestVersionText(t *testing.T) {
 	}{
 		{"dev", false, state.State{}, "dev (development build: no automatic update)"},
 		{"0.1.6", false, state.State{}, "0.1.6 (automatic update off: MIMA_NO_AUTO_UPDATE). Run mima update."},
-		{"0.1.6", true, state.State{}, "0.1.6, updates itself once a day"},
-		{"0.1.6", true, state.State{Update: &state.Update{CheckedAt: now.Add(-2 * time.Hour)}}, "0.1.6, updates itself once a day. Checked 2 h ago"},
-		{"0.1.7", true, state.State{Update: &state.Update{CheckedAt: now.Add(-time.Hour), From: "0.1.6", To: "0.1.7", Updated: true}}, "0.1.7, updates itself once a day. Updated from 0.1.6 1 h ago"},
-		{"0.1.6", true, state.State{MinVersion: "0.1.7", Update: &state.Update{CheckedAt: now.Add(-5 * time.Minute), Error: "no latest release (404)"}}, "0.1.6, below the 0.1.7 your team needs, updates itself once a day. Last try 5 min ago failed: no latest release (404)"},
+		{"0.1.6", true, state.State{}, "0.1.6, updates itself when a release comes out"},
+		{"0.1.6", true, state.State{Update: &state.Update{CheckedAt: now.Add(-2 * time.Hour)}}, "0.1.6, updates itself when a release comes out. Checked 2 h ago"},
+		{"0.1.7", true, state.State{Update: &state.Update{CheckedAt: now.Add(-time.Hour), From: "0.1.6", To: "0.1.7", Updated: true}}, "0.1.7, updates itself when a release comes out. Updated from 0.1.6 1 h ago"},
+		{"0.1.6", true, state.State{MinVersion: "0.1.7", Update: &state.Update{CheckedAt: now.Add(-5 * time.Minute), Error: "no latest release (404)"}}, "0.1.6, below the 0.1.7 your team needs, updates itself when a release comes out. Last try 5 min ago failed: no latest release (404)"},
+		// MIM-68: behind the latest release the server announced, and the team's minimum wins when both apply.
+		{"0.1.8", true, state.State{MinVersion: "0.1.6", LatestVersion: "0.1.12"}, "0.1.8, behind the latest 0.1.12, updates itself when a release comes out"},
+		{"0.1.6", true, state.State{MinVersion: "0.1.7", LatestVersion: "0.1.12"}, "0.1.6, below the 0.1.7 your team needs, updates itself when a release comes out"},
 	}
 	for _, c := range cases {
 		if got := versionText(c.version, c.auto, c.st, now); got != c.want {

@@ -511,6 +511,91 @@ func TestFlushUpdatesMimaDailyAndAtOnceBelowTheServersMinimum(t *testing.T) {
 	}
 }
 
+// MIM-68: the server announces the latest release; flush updates at once below it, and then no more than every
+// update.RetryForced while still behind (GitHub may lag the announcement).
+func TestFlushUpdatesMimaAtOnceBelowTheLatestRelease(t *testing.T) {
+	home := t.TempDir()
+	calls := 0
+	step := func(body string, now time.Time, id string) {
+		t.Helper()
+		server := scopeAPI(t, body)
+		_ = credentials.Save(home, credentials.Credentials{API: server.URL, Token: "mima_test", MachineID: "m1"})
+		queue(t, home, now, id)
+		err := Run(context.Background(), Options{
+			Home: home, Client: server.Client(), Clock: &fakeClock{now: now}, Current: "0.1.8",
+			Update: func(context.Context) (update.Result, error) {
+				calls++
+				return update.Result{From: "0.1.8", To: "0.1.8"}, nil
+			},
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	step(`{"accepted":1,"agent":{"minVersion":"0.1.6","latestVersion":"0.1.8"}}`, t0, "evt_1")
+	if calls != 1 {
+		t.Fatalf("first flush: %d checks, want 1", calls)
+	}
+	step(`{"accepted":1,"agent":{"minVersion":"0.1.6","latestVersion":"0.1.12"}}`, t0.Add(time.Hour), "evt_2")
+	if calls != 2 {
+		t.Fatalf("a release came out: %d checks, want 2", calls)
+	}
+	if st := state.Load(home); st.LatestVersion != "0.1.12" {
+		t.Errorf("latest = %q", st.LatestVersion)
+	}
+	step(`{"accepted":1,"agent":{"minVersion":"0.1.6","latestVersion":"0.1.12"}}`, t0.Add(time.Hour+time.Minute), "evt_3")
+	if calls != 2 {
+		t.Fatalf("still behind a minute later: %d checks, want 2", calls)
+	}
+	step(`{"accepted":1,"agent":{"minVersion":"0.1.6","latestVersion":"0.1.12"}}`, t0.Add(time.Hour+update.RetryForced), "evt_4")
+	if calls != 3 {
+		t.Fatalf("still behind after the retry delay: %d checks, want 3", calls)
+	}
+	// The server could not reach GitHub: it says no latest, and flush falls back to its daily check.
+	step(`{"accepted":1,"agent":{"minVersion":"0.1.6"}}`, t0.Add(2*time.Hour), "evt_5")
+	if calls != 3 {
+		t.Fatalf("no latest announced: %d checks, want 3", calls)
+	}
+	if st := state.Load(home); st.LatestVersion != "" {
+		t.Errorf("latest kept after the server stopped saying it: %q", st.LatestVersion)
+	}
+}
+
+// MIM-68: below the server's minimum, a check that finds no newer release yet (the server raised its minimum before the
+// release was published) counts as failed, so it waits update.RetryForced instead of running on every flush.
+func TestFlushWaitsWhenTheMinimumIsNotPublishedYet(t *testing.T) {
+	home := t.TempDir()
+	calls := 0
+	step := func(now time.Time, id string) {
+		t.Helper()
+		server := scopeAPI(t, `{"accepted":1,"agent":{"minVersion":"0.1.15","latestVersion":"0.1.14"}}`)
+		_ = credentials.Save(home, credentials.Credentials{API: server.URL, Token: "mima_test", MachineID: "m1"})
+		queue(t, home, now, id)
+		err := Run(context.Background(), Options{
+			Home: home, Client: server.Client(), Clock: &fakeClock{now: now}, Current: "0.1.14",
+			Update: func(context.Context) (update.Result, error) {
+				calls++
+				return update.Result{From: "0.1.14", To: "0.1.14"}, nil
+			},
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	step(t0, "evt_1")
+	if st := state.Load(home); st.Update == nil || st.Update.Error != "0.1.15 is not published yet" {
+		t.Fatalf("update = %+v", st.Update)
+	}
+	step(t0.Add(time.Minute), "evt_2")
+	if calls != 1 {
+		t.Fatalf("a minute later: %d checks, want 1", calls)
+	}
+	step(t0.Add(update.RetryForced), "evt_3")
+	if calls != 2 {
+		t.Fatalf("after the retry delay: %d checks, want 2", calls)
+	}
+}
+
 func TestFlushInAClaudeCloudSessionChecksForAnUpdateHourly(t *testing.T) {
 	home := t.TempDir()
 	calls := 0

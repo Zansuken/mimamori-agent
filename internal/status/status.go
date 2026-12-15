@@ -118,11 +118,14 @@ func foldersText(st state.State, declared int, cloud bool) string {
 	}
 }
 
-// versionText is the running version, whether it updates itself and how the last check went (MIM-51).
+// versionText is the running version, how it compares with the server's minimum and latest release (MIM-51, MIM-68),
+// whether it updates itself and how the last check went.
 func versionText(version string, auto bool, st state.State, now time.Time) string {
 	text := version
 	if st.MinVersion != "" && update.Older(version, st.MinVersion) {
 		text += fmt.Sprintf(", below the %s your team needs", st.MinVersion)
+	} else if st.LatestVersion != "" && update.Older(version, st.LatestVersion) {
+		text += fmt.Sprintf(", behind the latest %s", st.LatestVersion)
 	}
 	if !auto {
 		if _, release := update.ParseVersion(version); !release {
@@ -133,13 +136,13 @@ func versionText(version string, auto bool, st state.State, now time.Time) strin
 	u := st.Update
 	switch {
 	case u == nil:
-		return text + ", updates itself once a day"
+		return text + ", updates itself when a release comes out"
 	case u.Error != "":
-		return text + fmt.Sprintf(", updates itself once a day. Last try %s failed: %s", ago(now.Sub(u.CheckedAt), u.CheckedAt), u.Error)
+		return text + fmt.Sprintf(", updates itself when a release comes out. Last try %s failed: %s", ago(now.Sub(u.CheckedAt), u.CheckedAt), u.Error)
 	case u.Updated:
-		return text + fmt.Sprintf(", updates itself once a day. Updated from %s %s", u.From, ago(now.Sub(u.CheckedAt), u.CheckedAt))
+		return text + fmt.Sprintf(", updates itself when a release comes out. Updated from %s %s", u.From, ago(now.Sub(u.CheckedAt), u.CheckedAt))
 	default:
-		return text + fmt.Sprintf(", updates itself once a day. Checked %s", ago(now.Sub(u.CheckedAt), u.CheckedAt))
+		return text + fmt.Sprintf(", updates itself when a release comes out. Checked %s", ago(now.Sub(u.CheckedAt), u.CheckedAt))
 	}
 }
 

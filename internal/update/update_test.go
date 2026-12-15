@@ -268,24 +268,31 @@ func TestDue(t *testing.T) {
 		failed    bool
 		current   string
 		min       string
+		latest    string
 		want      bool
 	}{
-		{"never checked", time.Time{}, false, "0.1.6", "", true},
-		{"checked an hour ago", now.Add(-time.Hour), false, "0.1.6", "", false},
-		{"checked a day ago", now.Add(-CheckEvery), false, "0.1.6", "", true},
-		{"below the minimum", now.Add(-time.Minute), false, "0.1.6", "0.1.7", true},
-		{"below the minimum, just failed", now.Add(-time.Minute), true, "0.1.6", "0.1.7", false},
-		{"below the minimum, failed a while ago", now.Add(-RetryForced), true, "0.1.6", "0.1.7", true},
-		{"at the minimum", now.Add(-time.Minute), false, "0.1.7", "0.1.7", false},
+		{"never checked", time.Time{}, false, "0.1.6", "", "", true},
+		{"checked an hour ago", now.Add(-time.Hour), false, "0.1.6", "", "", false},
+		{"checked a day ago", now.Add(-CheckEvery), false, "0.1.6", "", "", true},
+		{"below the minimum", now.Add(-time.Minute), false, "0.1.6", "0.1.7", "", true},
+		{"below the minimum, just failed", now.Add(-time.Minute), true, "0.1.6", "0.1.7", "", false},
+		{"below the minimum, failed a while ago", now.Add(-RetryForced), true, "0.1.6", "0.1.7", "", true},
+		{"at the minimum", now.Add(-time.Minute), false, "0.1.7", "0.1.7", "", false},
+		// MIM-68: below the latest release the server announced, due at once, then no more than every RetryForced.
+		{"below the latest", now.Add(-time.Hour), false, "0.1.6", "0.1.6", "0.1.8", true},
+		{"below the latest, checked just now", now.Add(-time.Minute), false, "0.1.6", "", "0.1.8", false},
+		{"below the latest, failed a while ago", now.Add(-RetryForced), true, "0.1.6", "", "0.1.8", true},
+		{"at the latest", now.Add(-time.Hour), false, "0.1.8", "", "0.1.8", false},
+		{"development build below the latest", now.Add(-time.Hour), false, "dev", "", "0.1.8", false},
 	}
 	for _, c := range cases {
-		if got := Due(now, c.checkedAt, c.failed, c.current, c.min, CheckEvery); got != c.want {
+		if got := Due(now, c.checkedAt, c.failed, c.current, c.min, c.latest, CheckEvery); got != c.want {
 			t.Errorf("%s: Due = %v, want %v", c.name, got, c.want)
 		}
 	}
 	// A Claude cloud session checks hourly (MIM-59): its environment's snapshot keeps the mima it was built with.
-	if !Due(now, now.Add(-CloudCheckEvery), false, "0.1.6", "", CloudCheckEvery) ||
-		Due(now, now.Add(-CloudCheckEvery/2), false, "0.1.6", "", CloudCheckEvery) {
+	if !Due(now, now.Add(-CloudCheckEvery), false, "0.1.6", "", "", CloudCheckEvery) ||
+		Due(now, now.Add(-CloudCheckEvery/2), false, "0.1.6", "", "", CloudCheckEvery) {
 		t.Error("cloud cadence")
 	}
 }
