@@ -1,0 +1,27 @@
+{
+  "tool": "gemini",
+  "session": "8f3c2a1e-5b7d-4e9f-a0c1-2d3e4f5a6b7c",
+  "project": "acme-api",
+  "replies": [
+    {
+      "id": "m-gem-1",
+      "at": "2026-12-15T10:00:05.000Z",
+      "model": "gemini-3.8-flash",
+      "input": 4050,
+      "output": 500,
+      "cacheRead": 8000,
+      "cacheCreation": 0,
+      "cacheCreation1h": 0
+    },
+    {
+      "id": "m-gem-2",
+      "at": "2026-12-15T10:00:09.000Z",
+      "model": "gemini-3.1-pro-preview",
+      "input": 13000,
+      "output": 40,
+      "cacheRead": 0,
+      "cacheCreation": 0,
+      "cacheCreation1h": 0
+    }
+  ]
+}

@@ -22,6 +22,7 @@ const (
 	ViaClaude = "claude"
 	ViaCursor = "cursor"
 	ViaCodex  = "codex"
+	ViaGemini = "gemini"
 )
 
 // Event is the shape sent to the server. Field order and names match packages/protocol.
@@ -74,6 +75,13 @@ var kinds = map[string]string{
 	"preCompact":         "compact",
 	// Codex CLI fires Interrupt when the person stops a turn (Esc): the agent then waits for them, as after Stop.
 	"Interrupt": "stop",
+	// Gemini CLI's own names (MIM-65, decision 0061). Its SessionStart, SessionEnd and Notification (ToolPermission)
+	// share Claude Code's names and meanings.
+	"BeforeAgent": "prompt-submit",
+	"BeforeTool":  "tool-start",
+	"AfterTool":   "tool-end",
+	"AfterAgent":  "stop",
+	"PreCompress": "compact",
 }
 
 // grokToolNames gives the grok terminal's tools the names of their Claude Code equivalents (MIM-18 saw these four).
@@ -93,7 +101,7 @@ func GrokToolName(name string) string {
 	return name
 }
 
-// Map builds the event for a hook input, given the plugin the hook comes from (ViaClaude, ViaCursor, ViaCodex, or "" for a hook
+// Map builds the event for a hook input, given the plugin the hook comes from (ViaClaude, ViaCursor, ViaCodex, ViaGemini, or "" for a hook
 // written before --via existed). ok is false when Mimamori does not follow the hook, when Cursor runs a Claude Code
 // hook (its own plugin already sends that event), and for the Stop grok sends after SessionEnd. A Claude Code hook run
 // by the grok terminal, told apart by grok's own `hookEventName` field, gives tool `grok` (decision 0021).
@@ -119,6 +127,8 @@ func Map(raw []byte, via string, now time.Time, newID func() string) (ev Event, 
 	tool := "claude-code"
 	if via == ViaCodex {
 		tool = "codex"
+	} else if via == ViaGemini {
+		tool = "gemini"
 	} else if via == ViaCursor || (via == "" && in.CursorVersion != nil) {
 		tool = "cursor"
 	} else if in.GrokEventName != "" {

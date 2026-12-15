@@ -18,6 +18,8 @@ import (
 // the session's transcript: flush then reads it like any other. Nothing else of the hook's input is written.
 //
 // A Claude Code cloud session keeps no transcript on disk (MIM-58, decision 0056): its chat is taken the same way.
+// Gemini CLI's chat too (MIM-65, decision 0061): BeforeAgent carries the prompt, BeforeTool the tool's name, AfterAgent
+// the turn's final reply.
 type hookInput struct {
 	HookEventName        string `json:"hook_event_name"`
 	TurnID               string `json:"turn_id"`
@@ -25,6 +27,7 @@ type hookInput struct {
 	ToolName             string `json:"tool_name"`
 	ToolUseID            string `json:"tool_use_id"`
 	LastAssistantMessage string `json:"last_assistant_message"`
+	PromptResponse       string `json:"prompt_response"`
 	// ToolInput is read for one tool only, threadSay: the text a Claude project thread says to its person (MIM-60,
 	// decision 0057). No other tool's input is read.
 	ToolInput struct {
@@ -115,10 +118,10 @@ func hookMessage(raw []byte, newID func() string, now time.Time) (Message, bool)
 	}
 	m := Message{At: now.UTC().Format(time.RFC3339Nano)}
 	switch in.HookEventName {
-	case "UserPromptSubmit":
+	case "UserPromptSubmit", "BeforeAgent":
 		p := promptOf(in.Prompt)
 		m.ID, m.Role, m.Text, m.Via, m.Note = turn+":prompt", RolePrompt, p.text, p.via, p.note
-	case "PreToolUse":
+	case "PreToolUse", "BeforeTool":
 		id := in.ToolUseID
 		if id == "" {
 			id = newID()
@@ -130,6 +133,8 @@ func hookMessage(raw []byte, newID func() string, now time.Time) (Message, bool)
 		m.ID, m.Role, m.Text = turn+":tool:"+id, RoleTool, cut(in.ToolName, maxToolName)
 	case "Stop":
 		m.ID, m.Role, m.Text = turn+":reply", RoleReply, in.LastAssistantMessage
+	case "AfterAgent":
+		m.ID, m.Role, m.Text = turn+":reply", RoleReply, in.PromptResponse
 	default:
 		return Message{}, false
 	}
@@ -150,7 +155,7 @@ func RecordCodex(home string, raw []byte, session string, newID func() string, n
 }
 
 // RecordHooks adds what a hook gives the chat to the session's log, and notes the log once. Called by the hook while
-// the chat is shared, for Codex and for a Claude Code cloud session; a local file append, never the network.
+// the chat is shared, for Codex, Gemini CLI and a Claude Code cloud session; a local file append, never the network.
 func RecordHooks(home string, raw []byte, tool, session string, newID func() string, now time.Time) {
 	if session == "" {
 		return

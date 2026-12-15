@@ -1,0 +1,8 @@
+{"sessionId":"8f3c2a1e-5b7d-4e9f-a0c1-2d3e4f5a6b7c","projectHash":"SECRET","startTime":"2026-12-15T10:00:00.000Z","lastUpdated":"2026-12-15T10:00:00.000Z","kind":"main"}
+{"id":"m-user-1","timestamp":"2026-12-15T10:00:01.000Z","type":"user","content":[{"text":"SECRET prompt"}]}
+{"id":"m-gem-1","timestamp":"2026-12-15T10:00:05.000Z","type":"gemini","content":[{"text":"SECRET reply"}],"thoughts":[{"subject":"SECRET","description":"SECRET"}],"tokens":null,"model":"gemini-3.8-flash"}
+{"id":"m-gem-1","timestamp":"2026-12-15T10:00:05.000Z","type":"gemini","content":[{"text":"SECRET reply"}],"thoughts":[],"tokens":{"input":12000,"output":300,"cached":8000,"thoughts":200,"tool":50,"total":12550},"model":"gemini-3.8-flash"}
+{"$set":{"lastUpdated":"2026-12-15T10:00:05.000Z"}}
+{"id":"m-info-1","timestamp":"2026-12-15T10:00:06.000Z","type":"info","content":"SECRET"}
+{"id":"m-gem-2","timestamp":"2026-12-15T10:00:09.000Z","type":"gemini","content":[{"text":"SECRET"}],"toolCalls":[{"id":"c1","name":"run_shell_command","args":{"command":"SECRET"}}],"tokens":{"input":13000,"output":40,"cached":0,"thoughts":0,"tool":0,"total":13040},"model":"gemini-3.1-pro-preview"}
+{"id":"m-gem-3","timestamp":"2026-12-15T10:00:10.000Z","type":"gemini","content":[{"text":"SECRET"}],"tokens":{"input":0,"output":0,"cached":0,"thoughts":0,"tool":0,"total":0},"model":"gemini-3.8-flash"}

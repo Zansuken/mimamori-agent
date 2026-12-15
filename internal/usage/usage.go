@@ -156,10 +156,11 @@ func sizeOf(path string) int64 {
 	return info.Size()
 }
 
-// Track notes a Claude Code session's transcript, or a grok session's usage.json (MIM-46), once, for flush to read. Called by the hook while the team's Usage is
+// Track notes a Claude Code session's transcript, a Gemini CLI session's file (MIM-65), or a grok session's usage.json
+// (MIM-46), once, for flush to read. Called by the hook while the team's Usage is
 // on. It records each transcript's size (no read): usage counts from the moment the machine knew Usage was on.
 func Track(home string, raw []byte, tool, session string, project *string) {
-	if session == "" || (tool != "claude-code" && tool != "grok") {
+	if session == "" || (tool != "claude-code" && tool != "grok" && tool != "gemini") {
 		return
 	}
 	path := notePath(home, tool, session)
@@ -179,6 +180,11 @@ func Track(home string, raw []byte, tool, session string, project *string) {
 		return
 	}
 	note := Note{Tool: tool, Session: session, Project: project, Path: transcript, Offset: sizeOf(transcript)}
+	if tool == "gemini" {
+		// Gemini's subagents write elsewhere, under the session's folder: not read yet (decision 0061).
+		_ = save(path, note)
+		return
+	}
 	for _, sub := range subagentsOf(transcript) {
 		if note.Subagents == nil {
 			note.Subagents = map[string]int64{}
@@ -229,9 +235,15 @@ func Send(ctx context.Context, client *http.Client, home string, creds credentia
 			_ = os.Remove(path)
 			continue
 		}
-		replies, next := read(note)
-		if note.Tool == "grok" {
+		var replies []Reply
+		var next Note
+		switch note.Tool {
+		case "grok":
 			replies, next = readGrok(note)
+		case "gemini":
+			replies, next = readGemini(note)
+		default:
+			replies, next = read(note)
 		}
 		for i := range replies {
 			if _, err := time.Parse(time.RFC3339Nano, replies[i].At); err != nil {
@@ -263,7 +275,7 @@ func Send(ctx context.Context, client *http.Client, home string, creds credentia
 // recent tells whether one of the note's transcripts changed within Kept.
 func recent(note Note, now time.Time) bool {
 	files := []string{note.Path}
-	if note.Tool != "grok" {
+	if note.Tool == "claude-code" {
 		files = append(files, subagentsOf(note.Path)...)
 	}
 	for _, file := range files {

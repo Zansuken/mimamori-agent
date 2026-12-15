@@ -79,7 +79,7 @@ func usage() {
   mima scope      choose the folders whose agents send (add, remove, list)
   mima update     update mima to its latest release now (it also updates itself once a day)
   mima version    print the version
-  mima hook       run by the plugins on each event (--via claude|cursor|codex, JSON on stdin)
+  mima hook       run by the plugins on each event (--via claude|cursor|codex|gemini, JSON on stdin)
   mima flush      started by the hook: sends the queued events, then exits`)
 }
 
@@ -225,7 +225,7 @@ func envOr(key, fallback string) string {
 }
 
 // runHook never fails the agent: it never touches the network, prints nothing on stdout for Claude Code and Codex and
-// {} for Cursor, and always exits 0 (internal/hook).
+// {} for Cursor and Gemini CLI, and always exits 0 (internal/hook).
 func runHook(args []string) {
 	via := ""
 	for i, arg := range args {

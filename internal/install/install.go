@@ -3,7 +3,8 @@
 //
 // Claude Code gets a local marketplace in ~/.mimamori/plugin, registered with the claude command, or with the two
 // settings entries when the command is missing. Cursor gets its plugin in ~/.cursor/plugins/local/mimamori. Codex gets
-// its hooks in $CODEX_HOME/hooks.json, beside the person's own (MIM-32). Every hook
+// its hooks in $CODEX_HOME/hooks.json, beside the person's own (MIM-32), and Gemini CLI in ~/.gemini/settings.json
+// (MIM-65). Every hook
 // runs ~/.mimamori/bin/mima by its absolute path; mima copies itself there when it runs from elsewhere. Nothing is
 // written before the person says yes, and nothing outside Mimamori's own entries and folders is touched.
 package install
@@ -94,6 +95,7 @@ type machine struct {
 	claudeFound bool
 	cursorFound bool
 	codexFound  bool
+	geminiFound bool
 	marketplace string
 	cursorDir   string
 	editorCLI   string // the Grok Build editor's command, or ""
@@ -116,6 +118,7 @@ func look(opts Options) machine {
 	m.claudeFound = m.claudeCLI != "" || isDir(m.claudeDir)
 	m.cursorFound = isDir(filepath.Join(opts.Home, ".cursor"))
 	m.codexFound = codexFound(opts)
+	m.geminiFound = geminiFound(opts)
 	if m.cursorFound {
 		m.editorCLI = editorCLI(opts)
 	}
@@ -142,8 +145,11 @@ func Install(ctx context.Context, opts Options) error {
 	if !m.codexFound {
 		say(opts.Out, "Codex: not found on this machine.\n")
 	}
-	if !m.claudeFound && !m.cursorFound && !m.codexFound {
-		say(opts.Out, "Nothing to install: mima works with Claude Code, Cursor and Codex.\n")
+	if !m.geminiFound {
+		say(opts.Out, "Gemini CLI: not found on this machine.\n")
+	}
+	if !m.claudeFound && !m.cursorFound && !m.codexFound && !m.geminiFound {
+		say(opts.Out, "Nothing to install: mima works with Claude Code, Cursor, Codex and Gemini CLI.\n")
 		return nil
 	}
 	var steps []step
@@ -185,6 +191,15 @@ func Install(ctx context.Context, opts Options) error {
 		codexAdded = len(codexSteps) > 0
 		steps = append(steps, codexSteps...)
 	}
+	var geminiAdded bool
+	if m.geminiFound {
+		geminiSteps, err := m.installGemini()
+		if err != nil {
+			return err
+		}
+		geminiAdded = len(geminiSteps) > 0
+		steps = append(steps, geminiSteps...)
+	}
 	if len(steps) == 0 {
 		say(opts.Out, "Nothing to add: mima and its plugins are up to date.\n")
 		return nil
@@ -208,6 +223,9 @@ func Install(ctx context.Context, opts Options) error {
 	if codexAdded {
 		// Codex runs a hook only once the person has trusted it, and asks again whenever it changes.
 		say(opts.Out, "Codex: run /hooks in Codex once and trust Mimamori's hooks, then start a new session.\n")
+	}
+	if geminiAdded {
+		say(opts.Out, "Gemini CLI: start a new session to load the hooks.\n")
 	}
 	if _, err := credentials.Load(opts.Home); err != nil {
 		say(opts.Out, "This machine is not linked yet: run mima login.\n")
@@ -308,6 +326,11 @@ func Uninstall(ctx context.Context, opts Options) error {
 		return err
 	}
 	steps = append(steps, codexSteps...)
+	geminiSteps, err := m.uninstallGemini()
+	if err != nil {
+		return err
+	}
+	steps = append(steps, geminiSteps...)
 	for _, dir := range []string{m.marketplace, m.cursorDir} {
 		if exists(dir) {
 			steps = append(steps, step{"Remove " + m.tilde(dir), func(context.Context) error { return os.RemoveAll(dir) }})
@@ -365,6 +388,12 @@ func Refresh(ctx context.Context, opts Options) ([]string, error) {
 				return nil, err
 			}
 			toolSteps = codexSteps
+		case Gemini:
+			geminiSteps, err := m.installGemini()
+			if err != nil {
+				return nil, err
+			}
+			toolSteps = geminiSteps
 		}
 		if len(toolSteps) > 0 {
 			steps = append(steps, toolSteps...)
@@ -422,7 +451,17 @@ func Check(opts Options) []Tool {
 			}
 		}
 	}
-	return append(tools, codex)
+	gemini := Tool{Name: Gemini, State: NotFound}
+	if m.geminiFound {
+		gemini.State = Missing
+		if state, _, err := m.geminiState(); err == nil {
+			gemini.State = state
+			if state == Installed && !binaryOK {
+				gemini.State = OutOfDate
+			}
+		}
+	}
+	return append(tools, codex, gemini)
 }
 
 func (m machine) claude(args ...string) step {

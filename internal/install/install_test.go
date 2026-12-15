@@ -93,6 +93,8 @@ func newMachine(t *testing.T, tools ...string) *testMachine {
 			mkdir(t, filepath.Join(home, ".cursor"))
 		case "codex":
 			mkdir(t, filepath.Join(home, ".codex"))
+		case "gemini":
+			mkdir(t, filepath.Join(home, ".gemini"))
 		case "editor":
 			mkdir(t, filepath.Join(home, ".cursor"))
 			m.editor = &fakeEditor{t: t, cli: filepath.Join(home, "Apps", "Grok Build.app", "bin", "cursor"), home: home}
@@ -362,7 +364,7 @@ func TestInstallRefusesABrokenSettingsFile(t *testing.T) {
 }
 
 func TestInstallRefreshesWhatIsOutOfDate(t *testing.T) {
-	m := newMachine(t, "claude", "editor", "codex")
+	m := newMachine(t, "claude", "editor", "codex", "gemini")
 	m.install(t, true)
 	installed, _ := filepath.Glob(filepath.Join(m.home, ".cursor", "extensions", ExtensionID+"-*"))
 	if len(installed) != 1 || os.Rename(installed[0], filepath.Join(filepath.Dir(installed[0]), ExtensionID+"-1.0.1")) != nil {
@@ -409,7 +411,8 @@ func TestInstallFromTheInstalledBinaryCopiesNothing(t *testing.T) {
 func TestCheckReadsEachTool(t *testing.T) {
 	m := newMachine(t, "cursor")
 	got := Check(m.opts(false))
-	if len(got) != 4 || got[0].State != NotFound || got[1].State != Missing || got[2].State != NotFound || got[3].State != NotFound {
+	if len(got) != 5 || got[0].State != NotFound || got[1].State != Missing || got[2].State != NotFound || got[3].State != NotFound ||
+		got[4].State != NotFound {
 		t.Errorf("before: %+v", got)
 	}
 	m.install(t, true)
@@ -552,7 +555,7 @@ func sorted(s []string) []string {
 
 // MIM-52: after a self-update, the plugins already installed follow the new mima, without a question.
 func TestRefreshUpdatesTheInstalledPluginsWithoutAsking(t *testing.T) {
-	m := newMachine(t, "claude", "editor", "codex")
+	m := newMachine(t, "claude", "editor", "codex", "gemini")
 	m.install(t, true)
 	installed, _ := filepath.Glob(filepath.Join(m.home, ".cursor", "extensions", ExtensionID+"-*"))
 	if len(installed) != 1 || os.Rename(installed[0], filepath.Join(filepath.Dir(installed[0]), ExtensionID+"-1.0.1")) != nil {
@@ -562,6 +565,8 @@ func TestRefreshUpdatesTheInstalledPluginsWithoutAsking(t *testing.T) {
 	writeFile(t, filepath.Join(m.home, ".cursor", "plugins", "local", "mimamori", "hooks", "hooks.json"), "{}")
 	// An older mima followed fewer Codex events.
 	writeFile(t, filepath.Join(m.home, ".codex", "hooks.json"), `{"hooks":{"Stop":[{"hooks":[{"type":"command","command":"/old/mima hook --via codex"}]}]}}`)
+	// And fewer Gemini CLI events.
+	writeFile(t, filepath.Join(m.home, ".gemini", "settings.json"), `{"theme":"Dracula","hooks":{"AfterAgent":[{"hooks":[{"type":"command","command":"/old/mima hook --via gemini"}]}]}}`)
 	if err := os.WriteFile(m.exe, []byte("mima binary v2"), 0o755); err != nil {
 		t.Fatal(err)
 	}
@@ -570,7 +575,7 @@ func TestRefreshUpdatesTheInstalledPluginsWithoutAsking(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !reflect.DeepEqual(refreshed, []string{ClaudeCode, Cursor, EditorExtension, Codex}) {
+	if !reflect.DeepEqual(refreshed, []string{ClaudeCode, Cursor, EditorExtension, Codex, Gemini}) {
 		t.Errorf("refreshed = %v", refreshed)
 	}
 	if len(m.asked) != 0 {

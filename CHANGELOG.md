@@ -2,6 +2,14 @@
 
 What each `mima` release changes in what leaves the machine, and how it behaves.
 
+## 0.1.13 (2026-12-15)
+
+- **Gemini CLI (MIM-65, decision 0061).** `mima install` adds Mimamori's hooks to Gemini CLI's user settings
+  (`~/.gemini/settings.json`), beside the person's own settings and hooks, after a backup; `mima uninstall` takes only
+  those out. Gemini sessions report as tool `gemini`: Working, Waiting on a tool permission, Your turn, Ended. The hook
+  prints `{}`. While the team's Usage is on, each reply's model and token counts are read from the session's own file
+  (never its text); while the chat is shared, the prompt, tool names and final reply come from the hooks, as for Codex.
+
 ## 0.1.12 (2026-12-15)
 
 - **Updates through Mimamori (MIM-59, decision 0060).** When GitHub's releases cannot be reached, as in a Claude project

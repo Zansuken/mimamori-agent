@@ -1,0 +1,1 @@
+{"session_id":"8f3c2a1e-5b7d-4e9f-a0c1-2d3e4f5a6b7c","transcript_path":"/Users/ada/.gemini/tmp/SECRET/chats/session-2026-12-15T10-00-8f3c2a1e.jsonl","cwd":"/Users/ada/code/acme-api","timestamp":"2026-12-15T10:00:00.000Z","hook_event_name":"Notification","notification_type":"ToolPermission","message":"SECRET wants to run","details":{"command":"SECRET"}}

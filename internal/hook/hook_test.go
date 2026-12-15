@@ -556,3 +556,59 @@ func TestALocalClaudeHookStillNotesTheTranscript(t *testing.T) {
 		t.Errorf("note %s", note)
 	}
 }
+
+// MIM-65: Gemini CLI reads a hook's stdout as JSON, and its stderr when stdout is empty: its hook prints {}.
+const geminiPrompt = `{"session_id":"g-sess","transcript_path":"/Users/ada/.gemini/tmp/h/chats/session-1.jsonl","cwd":"/Users/ada/code/acme-api","hook_event_name":"BeforeAgent","timestamp":"2026-12-15T10:00:00Z","prompt":"Fix the login bug"}`
+const geminiTool = `{"session_id":"g-sess","transcript_path":"/Users/ada/.gemini/tmp/h/chats/session-1.jsonl","cwd":"/Users/ada/code/acme-api","hook_event_name":"BeforeTool","timestamp":"2026-12-15T10:00:01Z","tool_name":"run_shell_command","tool_input":{"command":"echo SECRET"}}`
+const geminiStop = `{"session_id":"g-sess","transcript_path":"/Users/ada/.gemini/tmp/h/chats/session-1.jsonl","cwd":"/Users/ada/code/acme-api","hook_event_name":"AfterAgent","timestamp":"2026-12-15T10:00:02Z","prompt":"Fix the login bug","prompt_response":"Fixed: the token was compared before trimming.","stop_hook_active":false}`
+
+func TestTheGeminiHookPrintsAnEmptyObject(t *testing.T) {
+	home := linkedHome(t)
+	for _, in := range []string{geminiPrompt, geminiTool, geminiStop, `not json`} {
+		if out := run(home, event.ViaGemini, in, &starter{}); out != "{}" {
+			t.Errorf("printed %q", out)
+		}
+	}
+	events := queued(t, home)
+	if len(events) != 3 || events[0].Tool != "gemini" || events[0].Kind != "prompt-submit" || events[2].Kind != "stop" {
+		t.Errorf("queued %+v", events)
+	}
+}
+
+// The chat comes from Gemini CLI's hooks (decision 0061): prompt, tool names, final reply. A tool's input never.
+func TestTheGeminiHookRecordsTheChatFromItsHooks(t *testing.T) {
+	home := linkedHome(t)
+	if err := state.Save(home, state.State{Chat: true}); err != nil {
+		t.Fatal(err)
+	}
+	for _, in := range []string{geminiPrompt, geminiTool, geminiStop} {
+		run(home, event.ViaGemini, in, &starter{})
+	}
+	logs, _ := filepath.Glob(filepath.Join(chat.Dir(home), "*.gemini.jsonl"))
+	if len(logs) != 1 {
+		t.Fatalf("logs %v", logs)
+	}
+	raw, _ := os.ReadFile(logs[0])
+	text := string(raw)
+	if strings.Contains(text, "SECRET") || !strings.Contains(text, "Fix the login bug") ||
+		!strings.Contains(text, "run_shell_command") || !strings.Contains(text, "compared before trimming") {
+		t.Errorf("log: %s", raw)
+	}
+}
+
+// Gemini's usage comes from its session file, noted while Usage is on (decision 0061); nothing is held from a hook.
+func TestTheGeminiHookNotesItsSessionFileForUsage(t *testing.T) {
+	home := linkedHome(t)
+	if err := state.Save(home, state.State{Scope: &state.Scope{Activity: true, Usage: true}}); err != nil {
+		t.Fatal(err)
+	}
+	run(home, event.ViaGemini, geminiPrompt, &starter{})
+	notes, _ := filepath.Glob(filepath.Join(usage.Dir(home), "*.json"))
+	if len(notes) != 1 {
+		t.Fatalf("notes %v", notes)
+	}
+	raw, _ := os.ReadFile(notes[0])
+	if !strings.Contains(string(raw), `"tool":"gemini"`) || !strings.Contains(string(raw), "session-1.jsonl") {
+		t.Errorf("note %s", raw)
+	}
+}
