@@ -40,28 +40,54 @@ const threadSay = "mcp__hearthbot__post_message"
 var wakeMessage = regexp.MustCompile(`(?s)<message\b([^>]*)>(.*?)</message>`)
 
 // relayCited finds the person's own words in a message the project's coordinator relays to a thread (MIM-62): a
-// <cited> element with author="user". Other cited messages, notes, ids and attributes never leave.
+// <cited> element with author="user". Other cited messages, ids and attributes never leave.
 var relayCited = regexp.MustCompile(`(?s)<cited\b([^>]*)>(.*?)</cited>`)
 
+// relayNote finds the coordinator's own note in a relay (decision 0059).
+var relayNote = regexp.MustCompile(`(?s)<note\b[^>]*>(.*?)</note>`)
+
+// How a project thread's prompt arrived (decision 0059, packages/protocol ChatVia).
+const (
+	viaThread      = "thread"
+	viaCoordinator = "coordinator"
+	viaSpawn       = "spawn"
+)
+
+// threadPrompt is a turn's prompt as the person wrote it, with how a project thread got it and the coordinator's note.
+type threadPrompt struct{ text, via, note string }
+
 // promptOf is a turn's prompt: in a project thread, the person's message in a wake, else the person's words the
-// coordinator relays, else nothing; outside one, the prompt as typed.
-func promptOf(prompt string) string {
-	if !strings.Contains(prompt, "<wake") && !strings.Contains(prompt, "<coordinator-relay") {
-		return prompt
+// coordinator relays (with its note), else nothing; outside one, the prompt as typed.
+func promptOf(prompt string) threadPrompt {
+	wake := strings.Contains(prompt, "<wake")
+	if !wake && !strings.Contains(prompt, "<coordinator-relay") {
+		return threadPrompt{text: prompt}
 	}
 	for _, m := range wakeMessage.FindAllStringSubmatch(prompt, -1) {
 		attrs := m[1]
 		if strings.Contains(attrs, `trigger="true"`) && strings.Contains(attrs, `from="human"`) {
-			return html.UnescapeString(m[2])
+			return threadPrompt{text: html.UnescapeString(m[2]), via: viaThread}
 		}
 	}
-	var words []string
+	var words, notes []string
 	for _, m := range relayCited.FindAllStringSubmatch(prompt, -1) {
 		if strings.Contains(" "+m[1], ` author="user"`) {
 			words = append(words, strings.TrimSpace(html.UnescapeString(m[2])))
 		}
 	}
-	return strings.Join(words, "\n\n")
+	if len(words) == 0 {
+		return threadPrompt{}
+	}
+	for _, m := range relayNote.FindAllStringSubmatch(prompt, -1) {
+		if note := strings.TrimSpace(html.UnescapeString(m[1])); note != "" {
+			notes = append(notes, note)
+		}
+	}
+	via := viaCoordinator
+	if strings.Contains(prompt, `reason="spawn"`) {
+		via = viaSpawn
+	}
+	return threadPrompt{text: strings.Join(words, "\n\n"), via: via, note: cut(strings.Join(notes, "\n\n"), MaxText)}
 }
 
 // maxID is the longest message id the server takes (packages/protocol, ChatMessage).
@@ -90,7 +116,8 @@ func hookMessage(raw []byte, newID func() string, now time.Time) (Message, bool)
 	m := Message{At: now.UTC().Format(time.RFC3339Nano)}
 	switch in.HookEventName {
 	case "UserPromptSubmit":
-		m.ID, m.Role, m.Text = turn+":prompt", RolePrompt, promptOf(in.Prompt)
+		p := promptOf(in.Prompt)
+		m.ID, m.Role, m.Text, m.Via, m.Note = turn+":prompt", RolePrompt, p.text, p.via, p.note
 	case "PreToolUse":
 		id := in.ToolUseID
 		if id == "" {

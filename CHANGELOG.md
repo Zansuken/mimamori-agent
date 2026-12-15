@@ -4,9 +4,12 @@ What each `mima` release changes in what leaves the machine, and how it behaves.
 
 ## 0.1.11 (2026-12-15)
 
-- **Prompts a project thread gets through its coordinator (MIM-62, decision 0057).** When the person's words reach a
+- **Prompts a project thread gets through its coordinator (MIM-62, decision 0059).** When the person's words reach a
   Claude project thread relayed by the project's coordinator, the prompt is only those words (each `<cited
-  author="user">`), never the relay's notes, ids or other cited messages. A relay without them gives no prompt.
+  author="user">`), never the relay's ids or other cited messages. A relay without them gives no prompt.
+- **How a project thread's prompt arrived (MIM-62, decision 0059).** That prompt also says how it arrived (`via`:
+  `thread`, `coordinator` or `spawn`) and, when relayed, carries the coordinator's own note to the thread (`note`), so
+  the app can fold that context under the person's words.
 
 ## 0.1.10 (2026-12-15)
 

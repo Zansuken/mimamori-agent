@@ -1,0 +1,14 @@
+{
+	"tool": "claude-code",
+	"session": "c1",
+	"messages": [
+		{
+			"id": "t1:prompt",
+			"at": "2026-12-15T00:00:00Z",
+			"role": "prompt",
+			"text": "Ship it.",
+			"via": "coordinator",
+			"note": "After the fix."
+		}
+	]
+}

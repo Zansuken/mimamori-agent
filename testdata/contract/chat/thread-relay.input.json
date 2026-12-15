@@ -1,0 +1,1 @@
+{"hook_event_name":"UserPromptSubmit","turn_id":"t1","prompt":"<coordinator-relay><relay from=\"coordinator\" session=\"session_x\"><cited id=\"cmsg_2\" author=\"thread\">Another thread's words</cited><cited id=\"cmsg_1\" author=\"user\" name=\"S\">Ship it.</cited><note>After the fix.</note></relay></coordinator-relay>"}

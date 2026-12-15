@@ -26,6 +26,10 @@ type Message struct {
 	At   string `json:"at"`
 	Role string `json:"role"`
 	Text string `json:"text"`
+	// Via and Note go on a Claude project thread's prompt only (decision 0059): how it arrived, and the coordinator's
+	// own note when relayed.
+	Via  string `json:"via,omitempty"`
+	Note string `json:"note,omitempty"`
 }
 
 // claudeLine lists the only fields of a Claude Code transcript line that Parse reads.

@@ -3,6 +3,7 @@ package chat
 import (
 	"encoding/json"
 	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -108,26 +109,73 @@ func TestAProjectThreadsMessagesAreItsPromptAndReply(t *testing.T) {
 	}
 }
 
-func TestAThreadsRelayedTurnKeepsOnlyThePersonsWords(t *testing.T) {
-	for _, c := range []struct{ name, prompt, want string }{
+func TestAThreadsRelayedTurnKeepsOnlyThePersonsWordsAndTheCoordinatorsNote(t *testing.T) {
+	for _, c := range []struct {
+		name, prompt string
+		want         threadPrompt
+	}{
 		{"relay", `A message from this project's coordinator session.` +
 			`<coordinator-relay><relay from="coordinator" session="SECRET">` +
 			`<cited id="cmsg_SECRET" author="thread" session="SECRET">SECRET other thread</cited>` +
 			`<cited id="cmsg_1" author="user" name="S" at="t">Ok, how could we handle &lt;wake&gt; messages?</cited>` +
-			`<note>SECRET coordinator words</note></relay></coordinator-relay>`,
-			"Ok, how could we handle <wake> messages?"},
+			`<note>Coordinate with the other thread &amp; ask first.</note></relay></coordinator-relay>`,
+			threadPrompt{"Ok, how could we handle <wake> messages?", "coordinator", "Coordinate with the other thread & ask first."}},
 		{"two people", `<coordinator-relay><relay><cited author="user">First.</cited>` +
 			`<cited author="coordinator">SECRET</cited><cited author="user">Second.</cited></relay></coordinator-relay>`,
-			"First.\n\nSecond."},
+			threadPrompt{"First.\n\nSecond.", "coordinator", ""}},
 		{"spawn", `<wake reason="spawn"><message trigger="true" from="system">SECRET</message>` +
-			`<coordinator-relay><relay><cited author="user">Fix the button.</cited><note>SECRET</note></relay>` +
-			`</coordinator-relay></wake>`, "Fix the button."},
-		{"relay without the person", `<coordinator-relay><relay><note>SECRET</note></relay></coordinator-relay>`, ""},
-		{"typed", "fix <b>this</b>", "fix <b>this</b>"},
+			`<coordinator-relay><relay><cited author="user">Fix the button.</cited><note>Start with Safari.</note></relay>` +
+			`</coordinator-relay></wake>`, threadPrompt{"Fix the button.", "spawn", "Start with Safari."}},
+		{"mention", `<wake reason="mention"><project id="chan_SECRET"><thread ts="SECRET">` +
+			`<message trigger="true" from="human" id="SECRET">how would you fix that?</message></thread></project>` +
+			`<system-note>SECRET</system-note></wake>`, threadPrompt{"how would you fix that?", "thread", ""}},
+		{"relay without the person", `<coordinator-relay><relay><note>SECRET</note></relay></coordinator-relay>`, threadPrompt{}},
+		{"typed", "fix <b>this</b>", threadPrompt{"fix <b>this</b>", "", ""}},
 	} {
 		got := promptOf(c.prompt)
-		if got != c.want || strings.Contains(got, "SECRET") {
-			t.Errorf("%s: %q, want %q", c.name, got, c.want)
+		if got != c.want {
+			t.Errorf("%s: %+v, want %+v", c.name, got, c.want)
 		}
+	}
+}
+
+func TestARelayedPromptIsLoggedWithHowItArrived(t *testing.T) {
+	home := t.TempDir()
+	raw, _ := json.Marshal(map[string]string{
+		"hook_event_name": "UserPromptSubmit", "turn_id": "t1",
+		"prompt": `<coordinator-relay><relay><cited author="user">Ship it.</cited><note>After the fix.</note></relay></coordinator-relay>`,
+	})
+	RecordHooks(home, raw, "claude-code", "c1", func() string { return "x" }, time.Date(2026, 12, 15, 0, 0, 0, 0, time.UTC))
+	messages, _, err := read("codex", hooksLog(home, "claude-code", "c1"), 0)
+	if err != nil || len(messages) != 1 {
+		t.Fatalf("messages %+v %v", messages, err)
+	}
+	if m := messages[0]; m.Role != RolePrompt || m.Text != "Ship it." || m.Via != "coordinator" || m.Note != "After the fix." {
+		t.Errorf("message %+v", m)
+	}
+}
+
+// The chat contract (CLAUDE.md rule 5): packages/protocol parses the same expected batch.
+func TestAThreadRelayMatchesTheChatContract(t *testing.T) {
+	dir := filepath.Join("..", "..", "testdata", "contract", "chat")
+	input, err := os.ReadFile(filepath.Join(dir, "thread-relay.input.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	home := t.TempDir()
+	RecordHooks(home, input, "claude-code", "c1", func() string { return "x" }, time.Date(2026, 12, 15, 0, 0, 0, 0, time.UTC))
+	messages, _, err := read("codex", hooksLog(home, "claude-code", "c1"), 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var want struct {
+		Messages []Message `json:"messages"`
+	}
+	raw, _ := os.ReadFile(filepath.Join(dir, "thread-relay.expected.json"))
+	if err := json.Unmarshal(raw, &want); err != nil {
+		t.Fatal(err)
+	}
+	if len(messages) != 1 || messages[0] != want.Messages[0] {
+		t.Errorf("got %+v, want %+v", messages, want.Messages)
 	}
 }
