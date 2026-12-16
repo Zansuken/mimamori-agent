@@ -9,8 +9,8 @@ import (
 	"github.com/coder/websocket"
 )
 
-// readLimit caps one message from the server; the channel carries small JSON only.
-const readLimit = 64 << 10
+// readLimit caps one message from the server: its largest is the machine's links, at most 500 (MIM-80).
+const readLimit = 1 << 20
 
 // Dial opens the channel with github.com/coder/websocket (decision 0070). The runner token goes in the Authorization
 // header of the upgrade, and nowhere else.

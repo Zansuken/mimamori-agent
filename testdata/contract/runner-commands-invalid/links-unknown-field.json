@@ -1,0 +1,1 @@
+{ "type": "links", "links": [{ "project": "p1", "path": "~/a", "remote": "github.com/acme/a" }] }

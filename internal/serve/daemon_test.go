@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/Zansuken/mimamori-agent/internal/credentials"
+	"github.com/Zansuken/mimamori-agent/internal/gitfolders"
 	"github.com/coder/websocket"
 )
 
@@ -90,6 +91,8 @@ type harness struct {
 	cancel context.CancelFunc
 	// stopAfter cancels the run after that many sleeps.
 	stopAfter int
+	// scan stands for the Git folders scan; nil scans the test's empty home.
+	scan func() gitfolders.Report
 }
 
 func newHarness(t *testing.T, runner string) *harness {
@@ -131,6 +134,7 @@ func (h *harness) run() error {
 		Jitter:    func(d time.Duration) time.Duration { return d },
 		PingEvery: 20 * time.Millisecond,
 		PongWait:  20 * time.Millisecond,
+		Scan:      h.scan,
 	})
 }
 

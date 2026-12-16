@@ -6,7 +6,6 @@
 package repo
 
 import (
-	"bufio"
 	"os"
 	"path/filepath"
 	"strings"
@@ -81,56 +80,12 @@ func findGitDir(dir string) (string, bool) {
 
 // originURL is `remote.origin.url` from the repository's config, following a worktree's `commondir`.
 func originURL(gitDir string) string {
-	if raw, err := os.ReadFile(filepath.Join(gitDir, "commondir")); err == nil {
-		common := strings.TrimSpace(string(raw))
-		if common != "" {
-			if !filepath.IsAbs(common) {
-				common = filepath.Join(gitDir, common)
-			}
-			if url := readOrigin(filepath.Join(common, "config")); url != "" {
-				return url
-			}
+	if common := commonDir(gitDir); common != "" {
+		if url := readRemotes(filepath.Join(common, "config"))["origin"]; url != "" {
+			return url
 		}
 	}
-	return readOrigin(filepath.Join(gitDir, "config"))
-}
-
-func readOrigin(path string) string {
-	f, err := os.Open(path)
-	if err != nil {
-		return ""
-	}
-	defer func() { _ = f.Close() }()
-	scanner := bufio.NewScanner(&limited{f: f, left: maxConfig})
-	inOrigin := false
-	for scanner.Scan() {
-		line := strings.TrimSpace(scanner.Text())
-		if line == "" || line[0] == '#' || line[0] == ';' {
-			continue
-		}
-		if line[0] == '[' {
-			inOrigin = isOriginSection(line)
-			continue
-		}
-		if !inOrigin {
-			continue
-		}
-		key, value, ok := strings.Cut(line, "=")
-		if ok && strings.EqualFold(strings.TrimSpace(key), "url") {
-			return strings.Trim(strings.TrimSpace(value), `"`)
-		}
-	}
-	return ""
-}
-
-// isOriginSection matches `[remote "origin"]`; section names are case-insensitive, subsection names are not.
-func isOriginSection(line string) bool {
-	end := strings.IndexByte(line, ']')
-	if end < 0 {
-		return false
-	}
-	name, sub, ok := strings.Cut(strings.TrimSpace(line[1:end]), " ")
-	return ok && strings.EqualFold(name, "remote") && strings.TrimSpace(sub) == `"origin"`
+	return readRemotes(filepath.Join(gitDir, "config"))["origin"]
 }
 
 // lastSegment is the last part of a path or URL, whatever its separators: `/`, `\` or the `:` of `host:owner/repo`.

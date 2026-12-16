@@ -1,0 +1,10 @@
+{
+  "type": "git-folders",
+  "report": {
+    "v": 1,
+    "folders": [
+      { "path": "~/code/api", "remote": "github.com/Acme/api" },
+      { "path": "~/notes", "remote": null }
+    ]
+  }
+}

@@ -11,6 +11,8 @@ import (
 	"time"
 
 	"github.com/Zansuken/mimamori-agent/internal/credentials"
+	"github.com/Zansuken/mimamori-agent/internal/folders"
+	"github.com/Zansuken/mimamori-agent/internal/gitfolders"
 )
 
 // The reconnect delays: from a second, doubling, to five minutes; a connection that lasted StableAfter starts over.
@@ -39,7 +41,8 @@ type CloseError struct{ Code int }
 
 func (e CloseError) Error() string { return fmt.Sprintf("closed by the server (%d)", e.Code) }
 
-// Options are the daemon's inputs. Dial, Sleep, Now and Jitter are seams for the tests; zero values mean the real ones.
+// Options are the daemon's inputs. Dial, Sleep, Now, Jitter and Scan are seams for the tests; zero values mean the
+// real ones.
 type Options struct {
 	Home    string
 	Version string
@@ -51,6 +54,8 @@ type Options struct {
 	Jitter    func(d time.Duration) time.Duration
 	PingEvery time.Duration
 	PongWait  time.Duration
+	// Scan lists the machine's Git folders (decision 0071): its declared folders, else its home folder.
+	Scan func() gitfolders.Report
 	// Log says what happened, never with a token. Nil: nothing.
 	Log func(format string, args ...any)
 }
@@ -138,6 +143,10 @@ func withDefaults(opts Options) Options {
 	if opts.Log == nil {
 		opts.Log = func(string, ...any) {}
 	}
+	if opts.Scan == nil {
+		home := opts.Home
+		opts.Scan = func() gitfolders.Report { return gitfolders.Scan(home, folders.Load(home)) }
+	}
 	return opts
 }
 
@@ -214,6 +223,26 @@ func session(ctx context.Context, opts Options, api, token string) error {
 		}
 	}()
 
+	// The Git folders are scanned off the loop, so a slow disk never delays a ping; a scan asked for while one runs
+	// starts again once it ends, so the report sent last is never older than the request.
+	scans := make(chan gitfolders.Report, 1)
+	scanning, again := false, false
+	startScan := func() {
+		if scanning {
+			again = true
+			return
+		}
+		scanning = true
+		go func() {
+			report := opts.Scan()
+			select {
+			case scans <- report:
+			case <-ctx.Done():
+			}
+		}()
+	}
+	startScan()
+
 	ticker := time.NewTicker(opts.PingEvery)
 	defer ticker.Stop()
 	var pongDue <-chan time.Time
@@ -231,8 +260,34 @@ func session(ctx context.Context, opts Options, api, token string) error {
 			}
 			if r.text == pong {
 				pongDue = nil
+				continue
 			}
-			// Nothing else travels on the channel yet (MIM-79 adds the commands).
+			command, err := ParseCommand(r.text)
+			switch {
+			case errors.Is(err, ErrUnknownCommand):
+				// A newer server's message: not for this mima.
+			case err != nil:
+				opts.Log("a message from the server was refused: %v", err)
+			case command.Type == "scan":
+				startScan()
+			case command.Type == "links":
+				if err := SaveLinks(opts.Home, command.Links); err != nil {
+					opts.Log("could not keep the links: %v", err)
+				} else {
+					opts.Log("links: %d", len(command.Links))
+				}
+			}
+		case report := <-scans:
+			scanning = false
+			message, _ := json.Marshal(NewGitFolders(report))
+			if err := conn.Write(ctx, string(message)); err != nil {
+				return err
+			}
+			opts.Log("git folders reported: %d", len(report.Folders))
+			if again {
+				again = false
+				startScan()
+			}
 		case <-ticker.C:
 			// `mima serve disable` or a new `enable` changed the token: this connection is not the machine's anymore.
 			if creds, err := credentials.Load(opts.Home); err != nil || creds.RunnerToken != token {

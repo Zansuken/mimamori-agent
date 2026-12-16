@@ -134,7 +134,7 @@ func HomePath(dir, home string) (string, bool) {
 		return "~", true
 	}
 	path := "~/" + filepath.ToSlash(rel)
-	return path, validPath(path)
+	return path, ValidPath(path)
 }
 
 // jsLength is s's length as JavaScript counts it (UTF-16 units), so both sides bound a string alike.
@@ -142,7 +142,8 @@ func jsLength(s string) int {
 	return len(utf16.Encode([]rune(s)))
 }
 
-func validPath(path string) bool {
+// ValidPath tells whether path is a home-relative folder as a report carries it: `~` or `~/` and segments.
+func ValidPath(path string) bool {
 	if path == "~" {
 		return true
 	}
@@ -171,7 +172,7 @@ func (r Report) Validate() error {
 	}
 	seen := make(map[string]bool, len(r.Folders))
 	for _, folder := range r.Folders {
-		if !validPath(folder.Path) {
+		if !ValidPath(folder.Path) {
 			return fmt.Errorf("path %q", folder.Path)
 		}
 		if seen[folder.Path] {

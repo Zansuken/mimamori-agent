@@ -111,8 +111,15 @@ serve`). The service runs `mima serve run`, which keeps one outbound WebSocket t
 machine. It reconnects with backoff (1 second, doubling to 5 minutes) and logs to `~/.mimamori/serve.log`, never a
 token. `mima serve disable` stops and removes the service and the token. Turning driving off on the Machines page
 revokes the token at once: the service deletes it and stops. Neither `mima install` nor an update ever enables it, and
-the hook neither knows nor waits on it. For now the channel only says hello and keeps alive; commands come with
-threads.
+the hook neither knows nor waits on it.
+
+On each connection, and when you open New project, the service lists your Git folders so you can make projects of them
+(decision 0071): the folders you declared with `mima scope` if you declared any, else your home folder, four levels
+down. It reads `.git` and the Git config as files, never runs `git`, and skips hidden folders, `node_modules` and the
+system folders. For each folder it sends only its path relative to your home folder (`~/code/api`) and its normalized
+remote (`origin`, else the only remote; never a user, a credential or a port), and nothing outside your home folder.
+Mimamori sends back which project each folder is linked to, kept in `~/.mimamori/links.json`. Thread commands come
+with threads.
 
 ## How events travel
 

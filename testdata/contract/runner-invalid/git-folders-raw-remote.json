@@ -1,0 +1,1 @@
+{ "type": "git-folders", "report": { "v": 1, "folders": [{ "path": "~/code/api", "remote": "https://ada:secret@github.com/acme/api.git" }] } }
