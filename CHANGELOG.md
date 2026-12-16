@@ -2,7 +2,7 @@
 
 What each `mima` release changes in what leaves the machine, and how it behaves.
 
-## Unreleased
+## 0.1.16 (2026-12-16)
 
 - **Driven threads (MIM-79, decisions 0065 and 0072).** What now leaves a driving machine: the content of a thread
   started from Mimamori, and only of it: its prompts, Claude Code's replies, its tool calls with their input (as JSON,
