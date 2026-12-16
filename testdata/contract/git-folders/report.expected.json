@@ -1,0 +1,8 @@
+{
+  "v": 1,
+  "folders": [
+    { "path": "~/code/api", "remote": "github.com/Acme/api" },
+    { "path": "~/code/billing-service", "remote": "gitlab.example.com/acme/platform/billing-service" },
+    { "path": "~/notes", "remote": null }
+  ]
+}
