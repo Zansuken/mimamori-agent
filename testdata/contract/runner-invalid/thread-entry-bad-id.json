@@ -1,0 +1,1 @@
+{ "type": "thread-entry", "thread": "not-a-uuid", "seq": 0, "entry": { "kind": "turn", "at": "2026-12-16T14:02:00.000Z", "status": "done", "error": null } }

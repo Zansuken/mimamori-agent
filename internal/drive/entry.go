@@ -1,0 +1,229 @@
+// Package drive is how `mima serve` drives Claude Code (MIM-79, decisions 0065, 0071 and 0072): one `claude --print`
+// process per turn, run in the thread's folder on the member's own sign-in, whose stream is read into entries, masked,
+// numbered and journaled in ~/.mimamori/threads until the room acks them.
+//
+// Neither `mima hook` nor `mima flush` imports this package (CLAUDE.md, rule 2). It never logs a prompt, a reply or a
+// token: only thread ids and codes.
+package drive
+
+import (
+	"encoding/json"
+	"errors"
+	"regexp"
+	"strings"
+	"time"
+)
+
+// The bounds of packages/protocol threads.ts, in UTF-16 units as zod counts them.
+const (
+	MaxText       = 100_000
+	MaxSummary    = 300
+	MaxInput      = 4_000
+	MaxOutput     = 16_000
+	MaxTurnError  = 1_000
+	MaxEntries    = 100_000
+	maxModelID    = 100
+	maxToolID     = 200
+	maxToolName   = 100
+	cutMarker     = "\n… (cut)"
+	timeLayout    = "2006-01-02T15:04:05.000Z"
+	notLinked     = "This project's folder is not linked on this machine"
+	notHere       = "This thread is not on this machine any more"
+	notInstalled  = "Claude Code is not installed on this machine"
+	serveStopped  = "mima serve stopped during the turn"
+	noResultError = "Claude Code ended without a result"
+)
+
+// Entry kinds and turn statuses (packages/protocol ThreadEntry, TurnStatus).
+const (
+	KindPrompt     = "prompt"
+	KindText       = "text"
+	KindTool       = "tool"
+	KindToolResult = "tool-result"
+	KindTurn       = "turn"
+
+	StatusDone    = "done"
+	StatusFailed  = "failed"
+	StatusStopped = "stopped"
+)
+
+// Models and modes a turn may use (packages/protocol ThreadModel, ThreadMode).
+var (
+	Models = []string{"default", "opus", "sonnet", "haiku"}
+	Modes  = []string{"plan", "accept-all"}
+)
+
+// Entry is one entry of a driven thread. Kind says which fields it carries; it marshals exactly as packages/protocol's
+// ThreadEntry, fields in its order.
+type Entry struct {
+	Kind string
+	// At is the ISO time, in milliseconds and UTC.
+	At string
+	// Text is a prompt's or a reply's.
+	Text string
+	// Model is a prompt's model code, or the model id a reply reports.
+	Model string
+	// Mode is a prompt's.
+	Mode string
+	// ID names a tool call, and its result.
+	ID      string
+	Name    string
+	Summary string
+	Input   string
+	Output  string
+	// IsError is a tool result's `error`.
+	IsError bool
+	// Status and Error are a turn's: Error is nil unless it failed.
+	Status string
+	Error  *string
+}
+
+// MarshalJSON writes the entry's own fields only.
+func (e Entry) MarshalJSON() ([]byte, error) {
+	switch e.Kind {
+	case KindPrompt:
+		return json.Marshal(struct {
+			Kind  string `json:"kind"`
+			At    string `json:"at"`
+			Text  string `json:"text"`
+			Model string `json:"model"`
+			Mode  string `json:"mode"`
+		}{e.Kind, e.At, e.Text, e.Model, e.Mode})
+	case KindText:
+		return json.Marshal(struct {
+			Kind  string `json:"kind"`
+			At    string `json:"at"`
+			Text  string `json:"text"`
+			Model string `json:"model"`
+		}{e.Kind, e.At, e.Text, e.Model})
+	case KindTool:
+		return json.Marshal(struct {
+			Kind    string `json:"kind"`
+			At      string `json:"at"`
+			ID      string `json:"id"`
+			Name    string `json:"name"`
+			Summary string `json:"summary"`
+			Input   string `json:"input"`
+		}{e.Kind, e.At, e.ID, e.Name, e.Summary, e.Input})
+	case KindToolResult:
+		return json.Marshal(struct {
+			Kind   string `json:"kind"`
+			At     string `json:"at"`
+			ID     string `json:"id"`
+			Output string `json:"output"`
+			Error  bool   `json:"error"`
+		}{e.Kind, e.At, e.ID, e.Output, e.IsError})
+	case KindTurn:
+		return json.Marshal(struct {
+			Kind   string  `json:"kind"`
+			At     string  `json:"at"`
+			Status string  `json:"status"`
+			Error  *string `json:"error"`
+		}{e.Kind, e.At, e.Status, e.Error})
+	}
+	return nil, errors.New("unknown entry kind")
+}
+
+// UnmarshalJSON reads an entry back from the journal.
+func (e *Entry) UnmarshalJSON(raw []byte) error {
+	var v struct {
+		Kind    string          `json:"kind"`
+		At      string          `json:"at"`
+		Text    string          `json:"text"`
+		Model   string          `json:"model"`
+		Mode    string          `json:"mode"`
+		ID      string          `json:"id"`
+		Name    string          `json:"name"`
+		Summary string          `json:"summary"`
+		Input   string          `json:"input"`
+		Output  string          `json:"output"`
+		Status  string          `json:"status"`
+		Error   json.RawMessage `json:"error"`
+	}
+	if err := json.Unmarshal(raw, &v); err != nil {
+		return err
+	}
+	*e = Entry{Kind: v.Kind, At: v.At, Text: v.Text, Model: v.Model, Mode: v.Mode, ID: v.ID, Name: v.Name,
+		Summary: v.Summary, Input: v.Input, Output: v.Output, Status: v.Status}
+	switch v.Kind {
+	case KindToolResult:
+		return json.Unmarshal(v.Error, &e.IsError)
+	case KindTurn:
+		return json.Unmarshal(v.Error, &e.Error)
+	}
+	return nil
+}
+
+// Numbered is a thread's entry with its number, counted from 0: what the daemon sends as `thread-entry`.
+type Numbered struct {
+	Thread string
+	Seq    int
+	Entry  Entry
+}
+
+// uuid is zod's z.uuid(): the RFC 9562 variants, and the nil and max UUIDs.
+var uuid = regexp.MustCompile(`^(?:[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$`)
+
+// ValidID tells whether id is a thread id as the server makes them.
+func ValidID(id string) bool { return uuid.MatchString(id) }
+
+// ValidModel and ValidMode check a turn's model and mode.
+func ValidModel(model string) bool { return oneOf(model, Models) }
+func ValidMode(mode string) bool   { return oneOf(mode, Modes) }
+
+func oneOf(s string, list []string) bool {
+	for _, v := range list {
+		if s == v {
+			return true
+		}
+	}
+	return false
+}
+
+// Length is a string's length as JavaScript counts it, in UTF-16 units.
+func Length(s string) int {
+	n := 0
+	for _, r := range s {
+		n += units(r)
+	}
+	return n
+}
+
+func units(r rune) int {
+	if r >= 0x10000 {
+		return 2
+	}
+	return 1
+}
+
+// cut keeps at most max UTF-16 units of s, never splitting a character.
+func cut(s string, max int) string {
+	n := 0
+	for i, r := range s {
+		if n+units(r) > max {
+			return s[:i]
+		}
+		n += units(r)
+	}
+	return s
+}
+
+// cutMarked cuts s to max with a marker saying so.
+func cutMarked(s string, max int) string {
+	if Length(s) <= max {
+		return s
+	}
+	return cut(s, max-Length(cutMarker)) + cutMarker
+}
+
+// firstLine is the first line of s with text on it, trimmed.
+func firstLine(s string) string {
+	for _, line := range strings.Split(s, "\n") {
+		if line = strings.TrimSpace(line); line != "" {
+			return line
+		}
+	}
+	return ""
+}
+
+func stamp(t time.Time) string { return t.UTC().Format(timeLayout) }

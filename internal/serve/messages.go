@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 
+	"github.com/Zansuken/mimamori-agent/internal/drive"
 	"github.com/Zansuken/mimamori-agent/internal/gitfolders"
 )
 
@@ -29,10 +30,22 @@ type Link struct {
 	Path    string `json:"path"`
 }
 
-// Command is a message from the room: `scan`, or `links` with the machine's whole list.
+// Command is a message from the room: `scan`, `links` with the machine's whole list, or a driven thread's
+// `thread-start`, `thread-send`, `thread-stop` or `thread-ack` (MIM-79).
 type Command struct {
 	Type  string
 	Links []Link
+	// Thread is a thread command's thread.
+	Thread string
+	// Path and Worktree are a thread-start's.
+	Path     string
+	Worktree bool
+	// Text is a thread-start's prompt or a thread-send's text; Model and Mode are theirs.
+	Text  string
+	Model string
+	Mode  string
+	// Seq is a thread-ack's.
+	Seq int
 }
 
 // maxProjectID bounds a project's id, as the server does.
@@ -70,6 +83,8 @@ func ParseCommand(text string) (Command, error) {
 			return Command{}, err
 		}
 		return Command{Type: "links", Links: links.Links}, nil
+	case "thread-start", "thread-send", "thread-stop", "thread-ack":
+		return parseThreadCommand(head.Type, text)
 	}
 	return Command{}, ErrUnknownCommand
 }
@@ -98,4 +113,91 @@ func validLinks(links []Link) error {
 		seen[link.Path] = true
 	}
 	return nil
+}
+
+// The channel's driven thread messages (MIM-79, packages/protocol threads.ts): rule 5, tested against
+// testdata/contract/runner and testdata/contract/runner-commands.
+
+// ThreadEntry is a thread's entry `seq`, sent to the room, which acks it once stored.
+type ThreadEntry struct {
+	Type   string      `json:"type"`
+	Thread string      `json:"thread"`
+	Seq    int         `json:"seq"`
+	Entry  drive.Entry `json:"entry"`
+}
+
+// NewThreadEntry wraps a journaled entry for the channel.
+func NewThreadEntry(n drive.Numbered) ThreadEntry {
+	return ThreadEntry{Type: "thread-entry", Thread: n.Thread, Seq: n.Seq, Entry: n.Entry}
+}
+
+func parseThreadCommand(kind, text string) (Command, error) {
+	// Pointers tell a field left out from its zero value: zod requires each.
+	var v struct {
+		Type     string  `json:"type"`
+		Thread   *string `json:"thread"`
+		Path     *string `json:"path"`
+		Worktree *bool   `json:"worktree"`
+		Prompt   *string `json:"prompt"`
+		Text     *string `json:"text"`
+		Model    *string `json:"model"`
+		Mode     *string `json:"mode"`
+		Seq      *int    `json:"seq"`
+	}
+	if err := strict(text, &v); err != nil {
+		return Command{}, err
+	}
+	if v.Thread == nil || !drive.ValidID(*v.Thread) {
+		return Command{}, errors.New("not a thread id")
+	}
+	cmd := Command{Type: kind, Thread: *v.Thread}
+	// Which fields each type carries, and nothing else.
+	has := map[string]bool{"path": v.Path != nil, "worktree": v.Worktree != nil, "prompt": v.Prompt != nil,
+		"text": v.Text != nil, "model": v.Model != nil, "mode": v.Mode != nil, "seq": v.Seq != nil}
+	want := map[string][]string{
+		"thread-start": {"path", "worktree", "prompt", "model", "mode"},
+		"thread-send":  {"text", "model", "mode"},
+		"thread-stop":  {},
+		"thread-ack":   {"seq"},
+	}[kind]
+	count := 0
+	for _, field := range want {
+		if !has[field] {
+			return Command{}, fmt.Errorf("no %s", field)
+		}
+		count++
+	}
+	for _, present := range has {
+		if present {
+			count--
+		}
+	}
+	if count != 0 {
+		return Command{}, errors.New("a field of another command")
+	}
+	switch kind {
+	case "thread-start":
+		if !gitfolders.ValidPath(*v.Path) {
+			return Command{}, errors.New("the path is not a home-relative folder")
+		}
+		cmd.Path, cmd.Worktree, cmd.Text = *v.Path, *v.Worktree, *v.Prompt
+	case "thread-send":
+		cmd.Text = *v.Text
+	case "thread-ack":
+		if *v.Seq < 0 || *v.Seq > drive.MaxEntries {
+			return Command{}, errors.New("seq out of bounds")
+		}
+		cmd.Seq = *v.Seq
+		return cmd, nil
+	case "thread-stop":
+		return cmd, nil
+	}
+	if n := drive.Length(cmd.Text); n == 0 || n > drive.MaxText {
+		return Command{}, errors.New("empty or too long")
+	}
+	if !drive.ValidModel(*v.Model) || !drive.ValidMode(*v.Mode) {
+		return Command{}, errors.New("unknown model or mode")
+	}
+	cmd.Model, cmd.Mode = *v.Model, *v.Mode
+	return cmd, nil
 }

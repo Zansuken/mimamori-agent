@@ -16,9 +16,9 @@ Never sent: prompts, agent replies, file content, shell commands, file paths. Th
 every fixture hides content in strings containing `SECRET`, and none may reach an event
 (`internal/event/event_test.go`).
 
-**Driven threads, the one exception (not shipped yet).** A thread you start and drive from Mimamori, through
-`mima serve` on a machine where you enabled it, will send its content: prompts, replies, tool calls with their input
-and output, questions and approvals, and its diff. Mimamori keeps it encrypted with a key per team for 90 days.
+**Driven threads, the one exception.** A thread you start and drive from Mimamori, through `mima serve` on a machine
+where you enabled it, sends its content: prompts, replies, tool calls with their input and output (and, as they come,
+questions and approvals, and its diff). Mimamori keeps it encrypted with a key per team for 90 days.
 `mima` never sends a credential or your environment of its own accord; when the agent itself reads or prints a secret
 (a `.env` file, a key), `mima` masks the ones it recognizes before sending, as best it can. Agents you start yourself
 stay as above. See decisions 0065 and 0066.
@@ -118,8 +118,15 @@ On each connection, and when you open New project, the service lists your Git fo
 down. It reads `.git` and the Git config as files, never runs `git`, and skips hidden folders, `node_modules` and the
 system folders. For each folder it sends only its path relative to your home folder (`~/code/api`) and its normalized
 remote (`origin`, else the only remote; never a user, a credential or a port), and nothing outside your home folder.
-Mimamori sends back which project each folder is linked to, kept in `~/.mimamori/links.json`. Thread commands come
-with threads.
+Mimamori sends back which project each folder is linked to, kept in `~/.mimamori/links.json`.
+
+A thread you start from Mimamori runs on this machine as your own `claude` CLI, signed in as you, one `claude --print`
+process per turn in the linked folder (or a new worktree under `~/.mimamori/worktrees/`, on a branch
+`mimamori/<first 8 of the thread id>`), and only in a folder linked here (decision 0072). `mima serve` reads the turn's
+replies, tool calls with their input and output, and how it ended; it drops thinking and the system lines that carry
+hook output, masks the secrets it recognizes, numbers each entry and keeps it in `~/.mimamori/threads/` until Mimamori
+has stored it, so nothing is lost while the connection is down. Stop kills the turn's whole process tree; a message sent
+during a turn waits for it.
 
 ## How events travel
 

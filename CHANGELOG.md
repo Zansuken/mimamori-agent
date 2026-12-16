@@ -4,6 +4,18 @@ What each `mima` release changes in what leaves the machine, and how it behaves.
 
 ## Unreleased
 
+- **Driven threads (MIM-79, decisions 0065 and 0072).** What now leaves a driving machine: the content of a thread
+  started from Mimamori, and only of it: its prompts, Claude Code's replies, its tool calls with their input (as JSON,
+  cut at 4,000 characters) and output (cut at 16,000), and how each turn ended. `mima` masks the secrets it recognizes
+  first (private keys; AWS, GitHub, Anthropic, OpenAI, Stripe, Slack, Google, Mimamori tokens; JWTs; values named like
+  a secret, token, key or password; every value of a `.env*` file read), best effort. Thinking and system lines,
+  which carry hook output, never leave. How it behaves: `mima serve` runs the member's own `claude` CLI on their own
+  sign-in, one `claude --print --output-format stream-json` process per turn, the thread id as its session id, in a
+  folder linked on this machine only, or in a new worktree under `~/.mimamori/worktrees/<first 8>` on the branch
+  `mimamori/<first 8>`. A message sent during a turn waits for it; Stop kills the turn's process tree. Each entry is
+  numbered and journaled in `~/.mimamori/threads/` (mode 0600) until the room acks it, and sent again after a
+  reconnect. A turn running when the daemon stopped ends failed at its next start; driving turned off stops every turn.
+  Agents not driven send exactly what they did.
 - **`mima serve` (MIM-73, decisions 0066 and 0070).** `mima serve enable` turns driving on for this machine: it gets a
   runner token (`mimr_`), kept in `credentials.json`, and installs a user-level background service (systemd user unit,
   LaunchAgent, or a Task Scheduler logon task) that keeps one outbound WebSocket to Mimamori, reconnecting with backoff.

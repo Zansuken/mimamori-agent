@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/Zansuken/mimamori-agent/internal/credentials"
+	"github.com/Zansuken/mimamori-agent/internal/drive"
 	"github.com/Zansuken/mimamori-agent/internal/folders"
 	"github.com/Zansuken/mimamori-agent/internal/gitfolders"
 )
@@ -41,8 +42,8 @@ type CloseError struct{ Code int }
 
 func (e CloseError) Error() string { return fmt.Sprintf("closed by the server (%d)", e.Code) }
 
-// Options are the daemon's inputs. Dial, Sleep, Now, Jitter and Scan are seams for the tests; zero values mean the
-// real ones.
+// Options are the daemon's inputs. Dial, Sleep, Now, Jitter, Scan and Claude are seams for the tests; zero values mean
+// the real ones.
 type Options struct {
 	Home    string
 	Version string
@@ -56,6 +57,8 @@ type Options struct {
 	PongWait  time.Duration
 	// Scan lists the machine's Git folders (decision 0071): its declared folders, else its home folder.
 	Scan func() gitfolders.Report
+	// Claude finds the member's `claude` for driven threads (decision 0072).
+	Claude func() (string, error)
 	// Log says what happened, never with a token. Nil: nothing.
 	Log func(format string, args ...any)
 }
@@ -68,19 +71,41 @@ var (
 
 // Run is `mima serve run`: it keeps the channel open until ctx ends, the runner token is revoked, or it is gone from
 // this machine. Each of those returns nil, so the service manager, which restarts only a failed daemon, leaves it be.
+//
+// The driven threads live across connections: their entries wait in the journal while the channel is down. When
+// driving goes off (no token, or revoked) the daemon stops their turns before it returns; when ctx ends it only kills
+// them, and the next daemon marks those turns failed.
 func Run(ctx context.Context, opts Options) error {
 	opts = withDefaults(opts)
+	home := opts.Home
+	threads, err := drive.Open(drive.Options{
+		Home:   home,
+		Claude: opts.Claude,
+		Links: func() []string {
+			var paths []string
+			for _, link := range LoadLinks(home) {
+				paths = append(paths, link.Path)
+			}
+			return paths
+		},
+		Log: opts.Log,
+	})
+	if err != nil {
+		return err
+	}
 	attempt := 0
 	for {
 		creds, err := credentials.Load(opts.Home)
 		if err != nil || creds.RunnerToken == "" {
 			opts.Log("no runner token on this machine: driving is off")
+			threads.StopAll()
 			return nil
 		}
 		token := creds.RunnerToken
 		start := opts.Now()
-		err = session(ctx, opts, creds.API, token)
+		err = session(ctx, opts, creds.API, token, threads)
 		if ctx.Err() != nil {
+			threads.Close()
 			return nil
 		}
 		switch {
@@ -94,6 +119,7 @@ func Run(ctx context.Context, opts Options) error {
 					}
 				}
 				opts.Log("the runner token was revoked: driving is off on this machine")
+				threads.StopAll()
 				return nil
 			}
 			attempt = 0
@@ -104,6 +130,7 @@ func Run(ctx context.Context, opts Options) error {
 		case errors.Is(err, errLocked):
 			opts.Log("the team is locked: waiting %s", MaxDelay)
 			if !opts.Sleep(ctx, MaxDelay) {
+				threads.Close()
 				return nil
 			}
 			continue
@@ -115,6 +142,7 @@ func Run(ctx context.Context, opts Options) error {
 		attempt++
 		opts.Log("channel lost (%v): retrying in %s", err, delay)
 		if !opts.Sleep(ctx, opts.Jitter(delay)) {
+			threads.Close()
 			return nil
 		}
 	}
@@ -187,7 +215,7 @@ type readResult struct {
 }
 
 // session holds one connection until it ends, and says why.
-func session(ctx context.Context, opts Options, api, token string) error {
+func session(ctx context.Context, opts Options, api, token string, threads *drive.Manager) error {
 	conn, status, err := opts.Dial(ctx, channelURL(api), token)
 	if err != nil {
 		switch status {
@@ -207,6 +235,30 @@ func session(ctx context.Context, opts Options, api, token string) error {
 		return err
 	}
 	opts.Log("channel open")
+
+	// Every entry not yet acked goes after the hello, in order; then each new one as it comes. sent is the next entry
+	// of each thread this connection has not sent.
+	sent := map[string]int{}
+	sendEntries := func() error {
+		for _, n := range threads.Pending() {
+			if next, ok := sent[n.Thread]; ok && n.Seq < next {
+				continue
+			}
+			message, err := json.Marshal(NewThreadEntry(n))
+			if err != nil {
+				opts.Log("thread %s: entry %d not sent: %v", n.Thread, n.Seq, err)
+				continue
+			}
+			if err := conn.Write(ctx, string(message)); err != nil {
+				return err
+			}
+			sent[n.Thread] = n.Seq + 1
+		}
+		return nil
+	}
+	if err := sendEntries(); err != nil {
+		return err
+	}
 
 	reads := make(chan readResult, 1)
 	go func() {
@@ -276,6 +328,13 @@ func session(ctx context.Context, opts Options, api, token string) error {
 				} else {
 					opts.Log("links: %d", len(command.Links))
 				}
+			default:
+				// Each returns at once: the turns run off the loop, so a ping is never late.
+				runThreadCommand(opts, threads, command)
+			}
+		case <-threads.Changed():
+			if err := sendEntries(); err != nil {
+				return err
 			}
 		case report := <-scans:
 			scanning = false
@@ -302,5 +361,22 @@ func session(ctx context.Context, opts Options, api, token string) error {
 		case <-pongDue:
 			return errors.New("no pong")
 		}
+	}
+}
+
+// runThreadCommand hands a driven thread's command to the manager, logging only its type and thread.
+func runThreadCommand(opts Options, threads *drive.Manager, command Command) {
+	switch command.Type {
+	case "thread-start":
+		opts.Log("thread %s: start", command.Thread)
+		threads.Start(command.Thread, command.Path, command.Worktree, command.Text, command.Model, command.Mode)
+	case "thread-send":
+		opts.Log("thread %s: send", command.Thread)
+		threads.Send(command.Thread, command.Text, command.Model, command.Mode)
+	case "thread-stop":
+		opts.Log("thread %s: stop", command.Thread)
+		threads.Stop(command.Thread)
+	case "thread-ack":
+		threads.Ack(command.Thread, command.Seq)
 	}
 }

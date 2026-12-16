@@ -1,0 +1,128 @@
+package serve
+
+import (
+	"bytes"
+	"encoding/json"
+	"errors"
+	"os"
+	"path/filepath"
+	"reflect"
+	"strings"
+	"testing"
+
+	"github.com/Zansuken/mimamori-agent/internal/drive"
+)
+
+const threadID = "0b9d6c1e-2f4a-4f0e-9a51-7f3c2d1e8a90"
+
+// Ironclad rule 5: each thread entry the daemon sends is byte for byte the fixture packages/protocol checks.
+func TestThreadEntriesMatchTheContract(t *testing.T) {
+	failure := "claude exited with status 1"
+	for name, n := range map[string]drive.Numbered{
+		"prompt":      {Seq: 0, Entry: drive.Entry{Kind: "prompt", At: "2026-12-16T14:02:00.000Z", Text: "Fix the flaky login test", Model: "sonnet", Mode: "accept-all"}},
+		"tool":        {Seq: 1, Entry: drive.Entry{Kind: "tool", At: "2026-12-16T14:02:03.000Z", ID: "toolu_01", Name: "Bash", Summary: "pnpm test --filter auth", Input: `{"command":"pnpm test --filter auth"}`}},
+		"tool-result": {Seq: 2, Entry: drive.Entry{Kind: "tool-result", At: "2026-12-16T14:02:09.000Z", ID: "toolu_01", Output: "Tests  12 passed (12)"}},
+		"text":        {Seq: 3, Entry: drive.Entry{Kind: "text", At: "2026-12-16T14:02:12.000Z", Text: "The test passes now.", Model: "claude-sonnet-5-5"}},
+		"turn":        {Seq: 4, Entry: drive.Entry{Kind: "turn", At: "2026-12-16T14:02:13.000Z", Status: "failed", Error: &failure}},
+	} {
+		n.Thread = threadID
+		got, err := json.Marshal(NewThreadEntry(n))
+		if err != nil {
+			t.Fatal(err)
+		}
+		raw, err := os.ReadFile(filepath.Join(contract, "runner", "thread-entry-"+name+".expected.json"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		var want bytes.Buffer
+		if err := json.Compact(&want, raw); err != nil {
+			t.Fatal(err)
+		}
+		if string(got) != want.String() {
+			t.Errorf("%s:\n got %s\nwant %s", name, got, want.String())
+		}
+	}
+	done, err := json.Marshal(NewThreadEntry(drive.Numbered{Thread: threadID, Entry: drive.Entry{Kind: "turn", At: "x", Status: "done"}}))
+	if err != nil || !strings.Contains(string(done), `"error":null`) {
+		t.Errorf("a turn that did not fail has a null error: %s", done)
+	}
+}
+
+func TestParseThreadCommands(t *testing.T) {
+	cmd, err := ParseCommand(`{"type":"thread-start","thread":"` + threadID + `","path":"~/code/api","worktree":true,"prompt":"Go","model":"opus","mode":"accept-all"}`)
+	if err != nil || !reflect.DeepEqual(cmd, Command{Type: "thread-start", Thread: threadID, Path: "~/code/api", Worktree: true, Text: "Go", Model: "opus", Mode: "accept-all"}) {
+		t.Errorf("start %+v %v", cmd, err)
+	}
+	cmd, err = ParseCommand(`{"type":"thread-ack","thread":"` + threadID + `","seq":7}`)
+	if err != nil || cmd.Seq != 7 || cmd.Thread != threadID {
+		t.Errorf("ack %+v %v", cmd, err)
+	}
+	for _, bad := range []string{
+		`{"type":"thread-start","thread":"` + threadID + `","path":"~/code/api","prompt":"Go","model":"opus","mode":"plan"}`,
+		`{"type":"thread-ack","thread":"` + threadID + `"}`,
+		`{"type":"thread-ack","thread":"` + threadID + `","seq":100001}`,
+		`{"type":"thread-stop","thread":"` + strings.ToUpper("x") + `"}`,
+		`{"type":"thread-send","thread":"` + threadID + `","text":"` + strings.Repeat("a", 100_001) + `","model":"default","mode":"plan"}`,
+		`{"type":"thread-stop","thread":"` + threadID + `","extra":1}`,
+	} {
+		if _, err := ParseCommand(bad); err == nil {
+			t.Errorf("accepted %.120s", bad)
+		}
+	}
+}
+
+// A thread started over the channel sends its entries while connected; entries not acked go again after the next
+// hello, and an ack drops them.
+func TestThreadEntriesTravelAndResendAfterHello(t *testing.T) {
+	h := newHarness(t, "mimr_one")
+	h.stopAfter = 2
+	first, second := newFakeConn(), newFakeConn()
+	h.next = func(n int) (Conn, int, error) {
+		switch n {
+		case 1:
+			go func() {
+				first.reads <- readResult{text: `{"type":"thread-start","thread":"` + threadID + `","path":"~/code/api","worktree":false,"prompt":"Fix it","model":"default","mode":"plan"}`}
+				waitFor(t, func() bool { return countPrefix(first.wrote(), `{"type":"thread-entry"`) == 2 })
+				first.reads <- readResult{text: `{"type":"thread-ack","thread":"` + threadID + `","seq":0}`}
+				waitFor(t, func() bool {
+					raw, _ := os.ReadFile(filepath.Join(h.home, ".mimamori", "threads", threadID+".journal"))
+					return strings.Count(string(raw), "\n") == 1
+				})
+				first.reads <- readResult{err: errors.New("network gone")}
+			}()
+			return first, 0, nil
+		case 2:
+			go func() {
+				waitFor(t, func() bool { return countPrefix(second.wrote(), `{"type":"thread-entry"`) == 1 })
+				second.reads <- readResult{err: errors.New("network gone")}
+			}()
+			return second, 0, nil
+		}
+		return nil, 0, errors.New("down")
+	}
+	if err := h.run(); err != nil {
+		t.Fatal(err)
+	}
+	var entries []ThreadEntry
+	for _, text := range first.wrote() {
+		var e ThreadEntry
+		if strings.HasPrefix(text, `{"type":"thread-entry"`) && json.Unmarshal([]byte(text), &e) == nil {
+			entries = append(entries, e)
+		}
+	}
+	if len(entries) != 2 || entries[0].Seq != 0 || entries[0].Entry.Kind != "prompt" || entries[1].Entry.Kind != "turn" {
+		t.Fatalf("entries %+v", entries)
+	}
+	if entries[1].Entry.Error == nil || *entries[1].Entry.Error != "This project's folder is not linked on this machine" {
+		t.Errorf("turn %+v", entries[1].Entry)
+	}
+	resent := second.wrote()
+	if !strings.HasPrefix(resent[0], `{"type":"hello"`) {
+		t.Errorf("hello first, got %q", resent)
+	}
+	for _, text := range resent {
+		if strings.HasPrefix(text, `{"type":"thread-entry"`) && !strings.Contains(text, `"seq":1,`) {
+			t.Errorf("an acked entry went again: %s", text)
+		}
+	}
+}

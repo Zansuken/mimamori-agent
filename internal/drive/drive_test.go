@@ -1,0 +1,504 @@
+package drive
+
+import (
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/Zansuken/mimamori-agent/internal/mask"
+)
+
+// The test binary stands for `claude` when MIMA_FAKE_CLAUDE names a file: it records its arguments, folder and prompt
+// there, then plays the scenario its prompt's first word names.
+func TestMain(m *testing.M) {
+	switch os.Getenv("MIMA_FAKE_ROLE") {
+	case "middle":
+		// As Git Bash does: start the command, then leave it behind, so its parent is gone.
+		sleeper := exec.Command(os.Args[0])
+		sleeper.Env = append(os.Environ(), "MIMA_FAKE_ROLE=sleeper")
+		_ = sleeper.Start()
+		os.Exit(0)
+	case "sleeper":
+		_ = os.WriteFile(os.Getenv("MIMA_FAKE_PID"), []byte(fmt.Sprint(os.Getpid())), 0o600)
+		time.Sleep(60 * time.Second)
+		os.Exit(0)
+	}
+	if record := os.Getenv("MIMA_FAKE_CLAUDE"); record != "" {
+		os.Exit(fakeClaude(record))
+	}
+	os.Exit(m.Run())
+}
+
+const (
+	id      = "0b9d6c1e-2f4a-4f0e-9a51-7f3c2d1e8a90"
+	otherID = "7a1f0c2e-3b4d-4c5e-8f60-1a2b3c4d5e6f"
+	ghToken = "ghp_aaaaBBBBccccDDDDeeeeFFFFgggg0000hhhh"
+)
+
+type invocation struct {
+	Args   []string `json:"args"`
+	Dir    string   `json:"dir"`
+	Prompt string   `json:"prompt"`
+}
+
+func fakeClaude(record string) int {
+	prompt, _ := io.ReadAll(os.Stdin)
+	dir, _ := os.Getwd()
+	raw, _ := json.Marshal(invocation{Args: os.Args[1:], Dir: dir, Prompt: string(prompt)})
+	if f, err := os.OpenFile(record, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o600); err == nil {
+		_, _ = f.Write(append(raw, '\n'))
+		_ = f.Close()
+	}
+	envPath := filepath.Join(dir, ".env")
+	say := func(v string) { fmt.Println(v) }
+	switch strings.Fields(string(prompt) + " reply")[0] {
+	case "reply":
+		say(`{"type":"system","subtype":"init","session_id":"x","tools":["Read"]}`)
+		say(`{"type":"system","subtype":"hook_response","output":"HOOK SAYS SECRET-HOOK"}`)
+		say(`{"type":"assistant","message":{"model":"claude-sonnet-5-5","content":[{"type":"thinking","thinking":"SECRET-THINKING"},{"type":"text","text":"Reading the config."}]}}`)
+		say(`{"type":"assistant","message":{"model":"claude-sonnet-5-5","content":[{"type":"tool_use","id":"toolu_01","name":"Read","input":{"file_path":` + quote(envPath) + `}}]}}`)
+		say(`{"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"toolu_01","content":[{"type":"text","text":"     1\tDB_HOST=SECRET-HOST\n     2\t# comment"}]}]}}`)
+		say(`{"type":"assistant","message":{"model":"claude-sonnet-5-5","content":[{"type":"tool_use","id":"toolu_02","name":"Bash","input":{"command":"pnpm test --filter auth\necho done"}}]}}`)
+		say(`{"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"toolu_02","content":"token ` + ghToken + `\nTests  12 passed (12)","is_error":false}]}}`)
+		say(`{"type":"assistant","message":{"model":"claude-sonnet-5-5","content":[{"type":"text","text":"  "},{"type":"text","text":"DB_HOST is SECRET-HOST in .env; the test passes now."}]}}`)
+		say(`{"type":"result","subtype":"success","is_error":false,"result":"The test passes now."}`)
+		return 0
+	case "fail":
+		say(`{"type":"result","subtype":"success","is_error":true,"result":"API Error: 500 ` + ghToken + `\nmore"}`)
+		return 1
+	case "crash":
+		return 3
+	case "orphan":
+		middle := exec.Command(os.Args[0])
+		middle.Env = append(os.Environ(), "MIMA_FAKE_ROLE=middle")
+		_ = middle.Run()
+		say(`{"type":"system","subtype":"init"}`)
+		time.Sleep(30 * time.Second)
+		return 0
+	case "sleep":
+		say(`{"type":"system","subtype":"init"}`)
+		time.Sleep(30 * time.Second)
+		return 0
+	case "slow":
+		time.Sleep(300 * time.Millisecond)
+		say(`{"type":"result","subtype":"success","is_error":false,"result":"ok"}`)
+		return 0
+	}
+	return 2
+}
+
+func quote(s string) string {
+	raw, _ := json.Marshal(s)
+	return string(raw)
+}
+
+// setup is a home with the folder ~/code/api linked, and a manager whose claude is the fake.
+type setup struct {
+	t      *testing.T
+	home   string
+	folder string
+	record string
+	links  []string
+	m      *Manager
+}
+
+func newSetup(t *testing.T) *setup {
+	t.Helper()
+	home := t.TempDir()
+	folder := filepath.Join(home, "code", "api")
+	if err := os.MkdirAll(folder, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	s := &setup{t: t, home: home, folder: folder, record: filepath.Join(t.TempDir(), "calls.jsonl"), links: []string{"~/code/api"}}
+	t.Setenv("MIMA_FAKE_CLAUDE", s.record)
+	s.open()
+	return s
+}
+
+func (s *setup) open() {
+	s.t.Helper()
+	m, err := Open(Options{
+		Home:   s.home,
+		Links:  func() []string { return s.links },
+		Claude: os.Executable,
+		Now:    func() time.Time { return time.Date(2026, 12, 16, 14, 2, 0, 0, time.UTC) },
+	})
+	if err != nil {
+		s.t.Fatal(err)
+	}
+	s.m = m
+	s.t.Cleanup(m.Close)
+}
+
+func (s *setup) calls() []invocation {
+	raw, _ := os.ReadFile(s.record)
+	var calls []invocation
+	for _, line := range strings.Split(strings.TrimSpace(string(raw)), "\n") {
+		var c invocation
+		if json.Unmarshal([]byte(line), &c) == nil {
+			calls = append(calls, c)
+		}
+	}
+	return calls
+}
+
+// waitTurns waits until the thread's journal holds n turn entries, and returns its entries.
+func (s *setup) waitTurns(thread string, n int) []Entry {
+	s.t.Helper()
+	deadline := time.Now().Add(15 * time.Second)
+	for {
+		var entries []Entry
+		turns := 0
+		for _, e := range s.m.Pending() {
+			if e.Thread == thread {
+				entries = append(entries, e.Entry)
+				if e.Entry.Kind == KindTurn {
+					turns++
+				}
+			}
+		}
+		if turns >= n {
+			return entries
+		}
+		if time.Now().After(deadline) {
+			s.t.Fatalf("timed out waiting for %d turns: %+v", n, entries)
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+}
+
+func kinds(entries []Entry) string {
+	var k []string
+	for _, e := range entries {
+		k = append(k, e.Kind)
+	}
+	return strings.Join(k, ",")
+}
+
+// A turn: the prompt, the replies and tool calls read from the stream, nothing of the system lines or thinking, the
+// .env read masked, then the turn done.
+func TestATurnBecomesEntries(t *testing.T) {
+	s := newSetup(t)
+	s.m.Start(id, "~/code/api", false, "reply please", "sonnet", "accept-all")
+	entries := s.waitTurns(id, 1)
+	if got := kinds(entries); got != "prompt,text,tool,tool-result,tool,tool-result,text,turn" {
+		t.Fatalf("kinds %s", got)
+	}
+	if e := entries[0]; e.Text != "reply please" || e.Model != "sonnet" || e.Mode != "accept-all" {
+		t.Errorf("prompt %+v", e)
+	}
+	if e := entries[1]; e.Text != "Reading the config." || e.Model != "claude-sonnet-5-5" {
+		t.Errorf("text %+v", e)
+	}
+	if e := entries[2]; e.Name != "Read" || e.Summary != ".env" || e.ID != "toolu_01" {
+		t.Errorf("read %+v", e)
+	}
+	if e := entries[3]; e.Output != "     1\tDB_HOST=[masked]\n     2\t# comment" {
+		t.Errorf(".env read %q", e.Output)
+	}
+	if e := entries[4]; e.Summary != "pnpm test --filter auth" || e.Input != `{"command":"pnpm test --filter auth\necho done"}` {
+		t.Errorf("bash %+v", e)
+	}
+	if e := entries[5]; e.Output != "token [masked]\nTests  12 passed (12)" || e.IsError {
+		t.Errorf("bash output %+v", e)
+	}
+	if e := entries[7]; e.Status != StatusDone || e.Error != nil {
+		t.Errorf("turn %+v", e)
+	}
+	raw, _ := json.Marshal(entries)
+	if strings.Contains(string(raw), "SECRET") {
+		t.Errorf("system lines, thinking or a secret leaked: %s", raw)
+	}
+	calls := s.calls()
+	if len(calls) != 1 {
+		t.Fatalf("calls %+v", calls)
+	}
+	want := []string{"--print", "--output-format", "stream-json", "--verbose", "--model", "sonnet", "--permission-mode", "bypassPermissions", "--session-id", id}
+	if strings.Join(calls[0].Args, " ") != strings.Join(want, " ") {
+		t.Errorf("args %q", calls[0].Args)
+	}
+	if calls[0].Prompt != "reply please" || !sameDir(calls[0].Dir, s.folder) {
+		t.Errorf("prompt %q in %s", calls[0].Prompt, calls[0].Dir)
+	}
+}
+
+func sameDir(a, b string) bool {
+	ra, _ := filepath.EvalSymlinks(a)
+	rb, _ := filepath.EvalSymlinks(b)
+	return strings.EqualFold(ra, rb)
+}
+
+// The next message resumes the session, with no --model for the default, in plan mode.
+func TestTheNextTurnResumes(t *testing.T) {
+	s := newSetup(t)
+	s.m.Start(id, "~/code/api", false, "reply", "opus", "plan")
+	s.waitTurns(id, 1)
+	s.m.Send(id, "reply again", "default", "plan")
+	s.waitTurns(id, 2)
+	calls := s.calls()
+	if len(calls) != 2 {
+		t.Fatalf("calls %d", len(calls))
+	}
+	want := []string{"--print", "--output-format", "stream-json", "--verbose", "--permission-mode", "plan", "--resume", id}
+	if strings.Join(calls[1].Args, " ") != strings.Join(want, " ") {
+		t.Errorf("args %q", calls[1].Args)
+	}
+}
+
+// A failed result gives its error, one line, masked; a crash its exit status.
+func TestFailedTurns(t *testing.T) {
+	s := newSetup(t)
+	s.m.Start(id, "~/code/api", false, "fail", "default", "plan")
+	entries := s.waitTurns(id, 1)
+	last := entries[len(entries)-1]
+	if last.Status != StatusFailed || last.Error == nil || *last.Error != "API Error: 500 [masked]" {
+		t.Errorf("turn %+v", last)
+	}
+	s.m.Send(id, "crash", "default", "plan")
+	entries = s.waitTurns(id, 2)
+	last = entries[len(entries)-1]
+	if last.Error == nil || *last.Error != "claude exited with status 3" {
+		t.Errorf("turn %+v", last)
+	}
+}
+
+// Messages sent while a turn runs wait in order; Stop ends the turn `stopped` and drops them.
+func TestQueueAndStop(t *testing.T) {
+	s := newSetup(t)
+	s.m.Start(id, "~/code/api", false, "slow one", "default", "plan")
+	s.m.Send(id, "slow two", "default", "plan")
+	s.m.Send(id, "slow three", "default", "plan")
+	entries := s.waitTurns(id, 3)
+	if got := kinds(entries); got != "prompt,turn,prompt,turn,prompt,turn" {
+		t.Fatalf("kinds %s", got)
+	}
+	for i, want := range []string{"slow one", "slow two", "slow three"} {
+		if entries[i*2].Text != want || entries[i*2+1].Status != StatusDone {
+			t.Errorf("turn %d: %+v %+v", i, entries[i*2], entries[i*2+1])
+		}
+	}
+
+	s.m.Send(id, "sleep", "default", "plan")
+	s.m.Send(id, "reply dropped", "default", "plan")
+	waitFor(t, func() bool { return len(s.calls()) == 4 })
+	started := time.Now()
+	s.m.Stop(id)
+	entries = s.waitTurns(id, 4)
+	if last := entries[len(entries)-1]; last.Status != StatusStopped || last.Error != nil {
+		t.Errorf("turn %+v", last)
+	}
+	if time.Since(started) > 10*time.Second {
+		t.Error("stop took too long")
+	}
+	time.Sleep(200 * time.Millisecond)
+	if len(s.calls()) != 4 {
+		t.Error("a message queued behind a stopped turn ran")
+	}
+}
+
+// Stop also ends what the turn started and left behind, whose parent is gone (Git Bash's commands on Windows).
+func TestStopEndsWhatTheTurnLeftBehind(t *testing.T) {
+	s := newSetup(t)
+	pidFile := filepath.Join(t.TempDir(), "sleeper.pid")
+	t.Setenv("MIMA_FAKE_PID", pidFile)
+	s.m.Start(id, "~/code/api", false, "orphan", "default", "plan")
+	var pid int
+	waitFor(t, func() bool {
+		raw, err := os.ReadFile(pidFile)
+		if err != nil {
+			return false
+		}
+		_, err = fmt.Sscan(string(raw), &pid)
+		return err == nil
+	})
+	time.Sleep(300 * time.Millisecond)
+	s.m.Stop(id)
+	s.waitTurns(id, 1)
+	waitFor(t, func() bool { return !alive(pid) })
+}
+
+func waitFor(t *testing.T, ok func() bool) {
+	t.Helper()
+	deadline := time.Now().Add(10 * time.Second)
+	for !ok() {
+		if time.Now().After(deadline) {
+			t.Fatal("timed out")
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+}
+
+// A folder the machine has not linked is refused, and nothing runs.
+func TestAnUnlinkedFolderIsRefused(t *testing.T) {
+	s := newSetup(t)
+	s.links = nil
+	s.m.Start(id, "~/code/api", false, "reply", "default", "plan")
+	entries := s.waitTurns(id, 1)
+	if got := kinds(entries); got != "prompt,turn" || *entries[1].Error != notLinked {
+		t.Errorf("entries %+v", entries)
+	}
+	if len(s.calls()) != 0 {
+		t.Error("claude ran in an unlinked folder")
+	}
+}
+
+// A message for a thread this machine does not know fails the turn.
+func TestAnUnknownThreadFails(t *testing.T) {
+	s := newSetup(t)
+	s.m.Send(otherID, "reply", "default", "plan")
+	entries := s.waitTurns(otherID, 1)
+	if last := entries[len(entries)-1]; last.Error == nil || *last.Error != notHere {
+		t.Errorf("entries %+v", entries)
+	}
+}
+
+func TestNoClaudeOnTheMachine(t *testing.T) {
+	s := newSetup(t)
+	s.m.Close()
+	m, err := Open(Options{Home: s.home, Links: func() []string { return s.links }, Claude: func() (string, error) { return "", errors.New("no") }})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer m.Close()
+	s.m = m
+	s.m.Start(id, "~/code/api", false, "reply", "default", "plan")
+	entries := s.waitTurns(id, 1)
+	if last := entries[len(entries)-1]; *last.Error != notInstalled {
+		t.Errorf("entries %+v", entries)
+	}
+}
+
+// Acked entries leave the journal; the rest survive a restart, and a turn the daemon was running ends failed.
+func TestJournalAckAndRestart(t *testing.T) {
+	s := newSetup(t)
+	s.m.Start(id, "~/code/api", false, "reply", "default", "plan")
+	s.waitTurns(id, 1)
+	s.m.Ack(id, 5)
+	pending := s.m.Pending()
+	if len(pending) != 2 || pending[0].Seq != 6 || pending[1].Seq != 7 {
+		t.Fatalf("pending %+v", pending)
+	}
+	s.m.Start(otherID, "~/code/api", false, "sleep", "default", "plan")
+	waitFor(t, func() bool { return len(s.calls()) == 2 })
+	s.m.Close()
+
+	s.open()
+	pending = s.m.Pending()
+	var mine, other []Numbered
+	for _, n := range pending {
+		if n.Thread == id {
+			mine = append(mine, n)
+		} else {
+			other = append(other, n)
+		}
+	}
+	if len(mine) != 2 || mine[0].Seq != 6 {
+		t.Errorf("journal after a restart %+v", mine)
+	}
+	if len(other) != 2 || other[1].Entry.Kind != KindTurn || *other[1].Entry.Error != serveStopped || other[1].Seq != 1 {
+		t.Errorf("the interrupted thread %+v", other)
+	}
+	raw, err := os.ReadFile(filepath.Join(s.home, ".mimamori", "threads", id+".journal"))
+	if err != nil || strings.Count(string(raw), "\n") != 2 {
+		t.Errorf("journal file %q", raw)
+	}
+
+	// Numbering goes on from where it was.
+	s.m.Send(id, "crash", "default", "plan")
+	s.waitTurns(id, 2)
+	var seqs []int
+	for _, n := range s.m.Pending() {
+		if n.Thread == id {
+			seqs = append(seqs, n.Seq)
+		}
+	}
+	if fmt.Sprint(seqs) != "[6 7 8 9]" {
+		t.Errorf("seqs %v", seqs)
+	}
+}
+
+// A worktree thread runs in ~/.mimamori/worktrees/<first 8>, on the branch mimamori/<first 8>.
+func TestAWorktreeThread(t *testing.T) {
+	if _, err := exec.LookPath("git"); err != nil {
+		t.Skip("no git")
+	}
+	s := newSetup(t)
+	git := func(args ...string) {
+		cmd := exec.Command("git", append([]string{"-C", s.folder}, args...)...)
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("git %v: %v\n%s", args, err, out)
+		}
+	}
+	git("init", "-q")
+	git("-c", "user.name=t", "-c", "user.email=t@t", "-c", "commit.gpgsign=false", "commit", "-q", "--allow-empty", "-m", "init")
+	s.m.Start(id, "~/code/api", true, "reply", "default", "plan")
+	entries := s.waitTurns(id, 1)
+	if last := entries[len(entries)-1]; last.Status != StatusDone {
+		t.Fatalf("entries %+v", entries)
+	}
+	tree := filepath.Join(s.home, ".mimamori", "worktrees", id[:8])
+	if calls := s.calls(); len(calls) != 1 || !sameDir(calls[0].Dir, tree) {
+		t.Errorf("calls %+v, want in %s", calls, tree)
+	}
+	out, err := exec.Command("git", "-C", tree, "branch", "--show-current").Output()
+	if err != nil || strings.TrimSpace(string(out)) != "mimamori/"+id[:8] {
+		t.Errorf("branch %q %v", out, err)
+	}
+
+	// A folder that is no repository: git's first line, and the turn fails.
+	plain := newSetup(t)
+	plain.m.Start(otherID, "~/code/api", true, "reply", "default", "plan")
+	entries = plain.waitTurns(otherID, 1)
+	if last := entries[len(entries)-1]; last.Error == nil || !strings.Contains(*last.Error, "git") && !strings.Contains(*last.Error, "fatal") {
+		t.Errorf("turn %+v", last)
+	}
+}
+
+func TestSummaries(t *testing.T) {
+	dir := filepath.Join(string(filepath.Separator)+"home", "me", "code", "api")
+	if filepath.VolumeName(os.TempDir()) != "" {
+		dir = filepath.VolumeName(os.TempDir()) + dir
+	}
+	inside := filepath.Join(dir, "src", "login.ts")
+	outside := filepath.Join(filepath.Dir(dir), "other", "notes.md")
+	for _, tc := range []struct {
+		name  string
+		input map[string]any
+		want  string
+	}{
+		{"Read", map[string]any{"file_path": inside}, "src/login.ts"},
+		{"Edit", map[string]any{"file_path": outside}, "notes.md"},
+		{"Bash", map[string]any{"command": "go test ./...\ngo vet"}, "go test ./..."},
+		{"Grep", map[string]any{"pattern": "TODO", "path": inside}, `"TODO" in src/login.ts`},
+		{"Grep", map[string]any{"pattern": "TODO"}, `"TODO"`},
+		{"Glob", map[string]any{"pattern": "**/*.go"}, "**/*.go"},
+		{"WebFetch", map[string]any{"url": "https://go.dev"}, "https://go.dev"},
+		{"WebSearch", map[string]any{"query": "zod uuid"}, "zod uuid"},
+		{"Task", map[string]any{"description": "Find the bug"}, "Find the bug"},
+		{"TodoWrite", map[string]any{}, "to-do list"},
+		{"mcp__x__y", map[string]any{"a": 1}, ""},
+	} {
+		if got := summary(tc.name, tc.input, dir); got != tc.want {
+			t.Errorf("%s %v: %q, want %q", tc.name, tc.input, got, tc.want)
+		}
+	}
+}
+
+func TestLongOutputIsCut(t *testing.T) {
+	s := newStream(t.TempDir(), time.Now, &mask.Masker{})
+	long := strings.Repeat("é", MaxOutput+10)
+	line, _ := json.Marshal(map[string]any{"type": "user", "message": map[string]any{"content": []any{
+		map[string]any{"type": "tool_result", "tool_use_id": "t1", "content": long, "is_error": true},
+	}}})
+	entries := s.read(line)
+	if len(entries) != 1 || Length(entries[0].Output) != MaxOutput || !strings.HasSuffix(entries[0].Output, cutMarker) || !entries[0].IsError {
+		t.Errorf("output length %d", Length(entries[0].Output))
+	}
+}

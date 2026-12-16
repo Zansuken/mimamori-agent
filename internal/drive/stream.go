@@ -1,0 +1,229 @@
+package drive
+
+import (
+	"bytes"
+	"encoding/json"
+	"path/filepath"
+	"strings"
+	"time"
+
+	"github.com/Zansuken/mimamori-agent/internal/mask"
+)
+
+// stream reads one turn's `--output-format stream-json` lines into entries (decision 0072): replies and tool calls
+// from `assistant` lines, tool results from `user` lines, the outcome from the `result` line. `system` lines, which
+// carry hook output, thinking blocks and everything else are dropped.
+type stream struct {
+	// dir is the turn's folder: a file inside it is summarized relative to it.
+	dir string
+	now func() time.Time
+	// tools are the turn's calls by id, so a result knows what it answers.
+	tools map[string]call
+	// masker is the thread's: what it masked in an earlier entry is masked again in this one.
+	masker *mask.Masker
+	// result is the turn's result line, once read.
+	result *result
+}
+
+type call struct{ name, path string }
+
+type result struct {
+	ok    bool
+	error string
+}
+
+type streamLine struct {
+	Type    string          `json:"type"`
+	Subtype string          `json:"subtype"`
+	IsError bool            `json:"is_error"`
+	Result  json.RawMessage `json:"result"`
+	Errors  json.RawMessage `json:"errors"`
+	Message struct {
+		Model   string          `json:"model"`
+		Content json.RawMessage `json:"content"`
+	} `json:"message"`
+}
+
+type block struct {
+	Type      string          `json:"type"`
+	Text      string          `json:"text"`
+	ID        string          `json:"id"`
+	Name      string          `json:"name"`
+	Input     json.RawMessage `json:"input"`
+	ToolUseID string          `json:"tool_use_id"`
+	Content   json.RawMessage `json:"content"`
+	IsError   bool            `json:"is_error"`
+}
+
+func newStream(dir string, now func() time.Time, masker *mask.Masker) *stream {
+	return &stream{dir: dir, now: now, tools: map[string]call{}, masker: masker}
+}
+
+// read turns one line into its entries, already masked and within the protocol's bounds.
+func (s *stream) read(raw []byte) []Entry {
+	var line streamLine
+	if json.Unmarshal(bytes.TrimSpace(raw), &line) != nil {
+		return nil
+	}
+	switch line.Type {
+	case "assistant":
+		return s.assistant(line)
+	case "user":
+		return s.user(line)
+	case "result":
+		s.result = &result{ok: !line.IsError && line.Subtype == "success", error: resultError(line)}
+	}
+	return nil
+}
+
+func (s *stream) blocks(line streamLine) []block {
+	var blocks []block
+	if json.Unmarshal(line.Message.Content, &blocks) != nil {
+		return nil
+	}
+	return blocks
+}
+
+func (s *stream) assistant(line streamLine) []Entry {
+	at := stamp(s.now())
+	model := cut(line.Message.Model, maxModelID)
+	if model == "" {
+		model = "unknown"
+	}
+	var entries []Entry
+	for _, b := range s.blocks(line) {
+		switch b.Type {
+		case "text":
+			if strings.TrimSpace(b.Text) == "" {
+				continue
+			}
+			entries = append(entries, Entry{Kind: KindText, At: at, Text: cut(s.masker.Text(b.Text), MaxText), Model: model})
+		case "tool_use":
+			if b.ID == "" || b.Name == "" || len(b.ID) > maxToolID || len(b.Name) > maxToolName {
+				continue
+			}
+			var input map[string]any
+			_ = json.Unmarshal(b.Input, &input)
+			s.tools[b.ID] = call{name: b.Name, path: str(input, "file_path")}
+			compact := new(bytes.Buffer)
+			if json.Compact(compact, b.Input) != nil {
+				compact.Reset()
+				compact.WriteString("{}")
+			}
+			entries = append(entries, Entry{
+				Kind:    KindTool,
+				At:      at,
+				ID:      b.ID,
+				Name:    b.Name,
+				Summary: cut(s.masker.Text(firstLine(summary(b.Name, input, s.dir))), MaxSummary),
+				Input:   cut(s.masker.Text(compact.String()), MaxInput),
+			})
+		}
+	}
+	return entries
+}
+
+func (s *stream) user(line streamLine) []Entry {
+	at := stamp(s.now())
+	var entries []Entry
+	for _, b := range s.blocks(line) {
+		if b.Type != "tool_result" || b.ToolUseID == "" || len(b.ToolUseID) > maxToolID {
+			continue
+		}
+		output := resultText(b.Content)
+		if c := s.tools[b.ToolUseID]; c.name == "Read" && strings.HasPrefix(filepath.Base(c.path), ".env") {
+			output = s.masker.EnvFile(output)
+		}
+		entries = append(entries, Entry{
+			Kind:    KindToolResult,
+			At:      at,
+			ID:      b.ToolUseID,
+			Output:  cutMarked(s.masker.Text(output), MaxOutput),
+			IsError: b.IsError,
+		})
+	}
+	return entries
+}
+
+// resultText is a tool result's content: a string, or the text of its parts.
+func resultText(raw json.RawMessage) string {
+	var text string
+	if json.Unmarshal(raw, &text) == nil {
+		return text
+	}
+	var parts []block
+	if json.Unmarshal(raw, &parts) != nil {
+		return ""
+	}
+	var texts []string
+	for _, p := range parts {
+		if p.Type == "text" {
+			texts = append(texts, p.Text)
+		}
+	}
+	return strings.Join(texts, "\n")
+}
+
+// resultError is a failed result's text: its `result`, else its first error, else its subtype.
+func resultError(line streamLine) string {
+	var text string
+	if json.Unmarshal(line.Result, &text) == nil && strings.TrimSpace(text) != "" {
+		return text
+	}
+	var errs []string
+	if json.Unmarshal(line.Errors, &errs) == nil && len(errs) > 0 {
+		return errs[0]
+	}
+	return line.Subtype
+}
+
+// summary is a tool call in one line: the file it touches relative to the folder, a command's first line, a search.
+func summary(name string, input map[string]any, dir string) string {
+	switch name {
+	case "Read", "Edit", "Write", "MultiEdit":
+		return relative(str(input, "file_path"), dir)
+	case "NotebookEdit":
+		if path := str(input, "notebook_path"); path != "" {
+			return relative(path, dir)
+		}
+		return relative(str(input, "file_path"), dir)
+	case "Bash":
+		return firstLine(str(input, "command"))
+	case "Grep":
+		text := `"` + str(input, "pattern") + `"`
+		if path := str(input, "path"); path != "" {
+			text += " in " + relative(path, dir)
+		}
+		return text
+	case "Glob":
+		return str(input, "pattern")
+	case "WebFetch":
+		return str(input, "url")
+	case "WebSearch":
+		return str(input, "query")
+	case "Task", "Agent":
+		return str(input, "description")
+	case "TodoWrite":
+		return "to-do list"
+	}
+	return ""
+}
+
+// relative is a path inside the folder relative to it, with forward slashes; outside it, only its name.
+func relative(path, dir string) string {
+	if path == "" {
+		return ""
+	}
+	if !filepath.IsAbs(path) {
+		return filepath.ToSlash(path)
+	}
+	if rel, err := filepath.Rel(dir, path); err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+		return filepath.ToSlash(rel)
+	}
+	return filepath.Base(path)
+}
+
+func str(input map[string]any, key string) string {
+	v, _ := input[key].(string)
+	return v
+}

@@ -135,6 +135,8 @@ func (h *harness) run() error {
 		PingEvery: 20 * time.Millisecond,
 		PongWait:  20 * time.Millisecond,
 		Scan:      h.scan,
+		// Never the machine's own claude.
+		Claude: func() (string, error) { return "", errors.New("no claude in the tests") },
 	})
 }
 
