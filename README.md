@@ -18,8 +18,10 @@ every fixture hides content in strings containing `SECRET`, and none may reach a
 
 **Driven threads, the one exception (not shipped yet).** A thread you start and drive from Mimamori, through
 `mima serve` on a machine where you enabled it, will send its content: prompts, replies, tool calls with their input
-and output, questions and approvals, and its diff. Mimamori keeps it encrypted with a key per team for 90 days; never
-a credential or an environment variable. Agents you start yourself stay as above. See decisions 0065 and 0066.
+and output, questions and approvals, and its diff. Mimamori keeps it encrypted with a key per team for 90 days.
+`mima` never sends a credential or your environment of its own accord; when the agent itself reads or prints a secret
+(a `.env` file, a key), `mima` masks the ones it recognizes before sending, as best it can. Agents you start yourself
+stay as above. See decisions 0065 and 0066.
 
 **Shared chat, off by default.** When the team's owner allows agent chats and you turn on "Share my
 agents' chat" in the app, `mima` also sends your Claude Code, grok, Cursor, Codex, Gemini CLI and Antigravity sessions' prompts, the agent's text
