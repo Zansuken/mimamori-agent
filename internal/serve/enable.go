@@ -78,7 +78,7 @@ func requestRunnerToken(ctx context.Context, client *http.Client, creds credenti
 	req.Header.Set("Authorization", "Bearer "+creds.Token)
 	resp, err := client.Do(req)
 	if err != nil {
-		return "", errors.New("Mimamori could not be reached: check the connection and try again")
+		return "", errors.New("could not reach Mimamori: check the connection and try again")
 	}
 	defer func() { _ = resp.Body.Close() }()
 	var body struct {
@@ -96,7 +96,7 @@ func requestRunnerToken(ctx context.Context, client *http.Client, creds credenti
 	case body.Error == "team-locked":
 		return "", errors.New("your team's subscription has lapsed: the owner can renew it on the Billing page")
 	}
-	return "", fmt.Errorf("Mimamori answered %d: try again in a moment", resp.StatusCode)
+	return "", fmt.Errorf("unexpected answer from Mimamori (%d): try again in a moment", resp.StatusCode)
 }
 
 func say(out io.Writer, format string, args ...any) { _, _ = fmt.Fprintf(out, format, args...) }
