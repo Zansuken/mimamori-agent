@@ -12,6 +12,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"strings"
+	"unicode/utf16"
 )
 
 // Version is the report's protocol version.
@@ -20,7 +21,7 @@ const Version = 1
 // MaxFolders is the most folders one report carries.
 const MaxFolders = 500
 
-// MaxPath and MaxRemote bound a folder's path and its normalized remote.
+// MaxPath and MaxRemote bound a folder's path and its normalized remote, in UTF-16 units as the server counts them.
 const (
 	MaxPath   = 400
 	MaxRemote = 300
@@ -113,7 +114,7 @@ func NormalizeRemote(raw string) string {
 		}
 	}
 	remote := host + "/" + strings.Join(segments, "/")
-	if len(remote) > MaxRemote {
+	if jsLength(remote) > MaxRemote {
 		return ""
 	}
 	return remote
@@ -136,11 +137,16 @@ func HomePath(dir, home string) (string, bool) {
 	return path, validPath(path)
 }
 
+// jsLength is s's length as JavaScript counts it (UTF-16 units), so both sides bound a string alike.
+func jsLength(s string) int {
+	return len(utf16.Encode([]rune(s)))
+}
+
 func validPath(path string) bool {
 	if path == "~" {
 		return true
 	}
-	if len(path) > MaxPath || !strings.HasPrefix(path, "~/") || strings.Contains(path, `\`) || controlRe.MatchString(path) {
+	if jsLength(path) > MaxPath || !strings.HasPrefix(path, "~/") || strings.Contains(path, `\`) || controlRe.MatchString(path) {
 		return false
 	}
 	for _, segment := range strings.Split(path[2:], "/") {
@@ -172,7 +178,8 @@ func (r Report) Validate() error {
 			return fmt.Errorf("path %q twice", folder.Path)
 		}
 		seen[folder.Path] = true
-		if folder.Remote != nil && NormalizeRemote(*folder.Remote) != *folder.Remote {
+		// No remote is nil: an empty string is what NormalizeRemote returns for a remote it refuses.
+		if folder.Remote != nil && (*folder.Remote == "" || NormalizeRemote(*folder.Remote) != *folder.Remote) {
 			return errors.New("remote not normalized")
 		}
 	}
