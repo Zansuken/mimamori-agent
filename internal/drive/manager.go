@@ -193,10 +193,24 @@ func (m *Manager) Send(id, text, model, mode string) {
 }
 
 // Stop ends the thread's running turn, `stopped`, and drops the messages waiting after it.
+// With nothing running, a start or a message may have been lost on the way while the room counts the thread working:
+// the thread is told its turn stopped, so the member can always end it.
 func (m *Manager) Stop(id string) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	m.stop(m.threads[id])
+	if m.closing {
+		return
+	}
+	t, ok := m.threads[id]
+	if ok && t.busy {
+		m.stop(t)
+		return
+	}
+	if !ok {
+		t = &thread{id: id, state: state{Lost: true}}
+		m.threads[id] = t
+	}
+	m.emit(t, turnEntry(m.opts.Now(), StatusStopped, ""))
 }
 
 func (m *Manager) stop(t *thread) {

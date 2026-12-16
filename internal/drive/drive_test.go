@@ -303,6 +303,25 @@ func TestQueueAndStop(t *testing.T) {
 	}
 }
 
+// A start or a message lost on the way leaves the room thinking the thread works: Stop with nothing running says it
+// stopped, so the thread never stays working.
+func TestStopWithNothingRunningEndsTheThread(t *testing.T) {
+	s := newSetup(t)
+	s.m.Stop(otherID)
+	entries := s.waitTurns(otherID, 1)
+	if len(entries) != 1 || entries[0].Kind != KindTurn || entries[0].Status != StatusStopped {
+		t.Fatalf("unknown thread: %+v", entries)
+	}
+
+	s.m.Start(id, "~/code/api", false, "slow one", "default", "plan")
+	s.waitTurns(id, 1)
+	s.m.Stop(id)
+	entries = s.waitTurns(id, 2)
+	if last := entries[len(entries)-1]; last.Status != StatusStopped {
+		t.Fatalf("idle thread: %+v", last)
+	}
+}
+
 // Stop also ends what the turn started and left behind, whose parent is gone (Git Bash's commands on Windows).
 func TestStopEndsWhatTheTurnLeftBehind(t *testing.T) {
 	s := newSetup(t)
