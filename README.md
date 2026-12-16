@@ -16,6 +16,11 @@ Never sent: prompts, agent replies, file content, shell commands, file paths. Th
 every fixture hides content in strings containing `SECRET`, and none may reach an event
 (`internal/event/event_test.go`).
 
+**Driven threads, the one exception (not shipped yet).** A thread you start and drive from Mimamori, through
+`mima serve` on a machine where you enabled it, will send its content: prompts, replies, tool calls with their input
+and output, questions and approvals, and its diff. Mimamori keeps it encrypted with a key per team for 90 days; never
+a credential or an environment variable. Agents you start yourself stay as above. See decisions 0065 and 0066.
+
 **Shared chat, off by default.** When the team's owner allows agent chats and you turn on "Share my
 agents' chat" in the app, `mima` also sends your Claude Code, grok, Cursor, Codex, Gemini CLI and Antigravity sessions' prompts, the agent's text
 replies and the names of the tools it calls, read from the session's transcript. Codex's and Gemini CLI's come from
