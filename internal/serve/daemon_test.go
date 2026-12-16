@@ -1,0 +1,430 @@
+package serve
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/Zansuken/mimamori-agent/internal/credentials"
+	"github.com/coder/websocket"
+)
+
+// fakeConn is one connection: what the daemon wrote, and what the test makes it read.
+type fakeConn struct {
+	mu      sync.Mutex
+	written []string
+	reads   chan readResult
+	closed  chan struct{}
+	once    sync.Once
+}
+
+func newFakeConn() *fakeConn {
+	return &fakeConn{reads: make(chan readResult, 16), closed: make(chan struct{})}
+}
+
+func (c *fakeConn) Read(ctx context.Context) (string, error) {
+	select {
+	case r := <-c.reads:
+		return r.text, r.err
+	case <-c.closed:
+		return "", errors.New("closed")
+	case <-ctx.Done():
+		return "", ctx.Err()
+	}
+}
+
+func (c *fakeConn) Write(_ context.Context, text string) error {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.written = append(c.written, text)
+	if text == ping {
+		// An answering server, unless the test says otherwise.
+		select {
+		case c.reads <- readResult{text: pong}:
+		default:
+		}
+	}
+	return nil
+}
+
+func (c *fakeConn) Close(int, string) error {
+	c.once.Do(func() { close(c.closed) })
+	return nil
+}
+
+func (c *fakeConn) wrote() []string {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return append([]string(nil), c.written...)
+}
+
+// silentConn never answers its pings.
+type silentConn struct{ *fakeConn }
+
+func (c silentConn) Write(_ context.Context, text string) error {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.written = append(c.written, text)
+	return nil
+}
+
+type dial struct {
+	url, token string
+}
+
+// harness runs the daemon with a fake dialer and clock.
+type harness struct {
+	t      *testing.T
+	home   string
+	mu     sync.Mutex
+	dials  []dial
+	sleeps []time.Duration
+	next   func(n int) (Conn, int, error)
+	now    func() time.Time
+	cancel context.CancelFunc
+	// stopAfter cancels the run after that many sleeps.
+	stopAfter int
+}
+
+func newHarness(t *testing.T, runner string) *harness {
+	t.Helper()
+	home := t.TempDir()
+	if err := credentials.Save(home, credentials.Credentials{API: "https://mimamori.test", Token: "mima_machine", RunnerToken: runner}); err != nil {
+		t.Fatal(err)
+	}
+	return &harness{t: t, home: home, now: time.Now, stopAfter: 1000}
+}
+
+func (h *harness) run() error {
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	h.cancel = cancel
+	defer cancel()
+	return Run(ctx, Options{
+		Home:    h.home,
+		Version: "0.1.6",
+		OS:      "linux",
+		Dial: func(_ context.Context, url, token string) (Conn, int, error) {
+			h.mu.Lock()
+			h.dials = append(h.dials, dial{url, token})
+			n := len(h.dials)
+			h.mu.Unlock()
+			return h.next(n)
+		},
+		Sleep: func(ctx context.Context, d time.Duration) bool {
+			h.mu.Lock()
+			h.sleeps = append(h.sleeps, d)
+			stop := len(h.sleeps) >= h.stopAfter
+			h.mu.Unlock()
+			if stop {
+				cancel()
+				return false
+			}
+			return ctx.Err() == nil
+		},
+		Now:       func() time.Time { return h.now() },
+		Jitter:    func(d time.Duration) time.Duration { return d },
+		PingEvery: 20 * time.Millisecond,
+		PongWait:  20 * time.Millisecond,
+	})
+}
+
+func (h *harness) runner() string {
+	creds, err := credentials.Load(h.home)
+	if err != nil {
+		h.t.Fatal(err)
+	}
+	return creds.RunnerToken
+}
+
+func TestRunExitsWithoutARunnerToken(t *testing.T) {
+	h := newHarness(t, "")
+	h.next = func(int) (Conn, int, error) { t.Fatal("dialed without a runner token"); return nil, 0, nil }
+	if err := h.run(); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestRunExitsOnAMachineNeverLinked(t *testing.T) {
+	h := newHarness(t, "")
+	h.home = t.TempDir()
+	h.next = func(int) (Conn, int, error) { t.Fatal("dialed an unlinked machine"); return nil, 0, nil }
+	if err := h.run(); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// The upgrade goes to the API's /api/runner, wss for https, with the runner token; the first message is the hello.
+func TestRunSaysHelloThenPings(t *testing.T) {
+	h := newHarness(t, "mimr_one")
+	conn := newFakeConn()
+	h.stopAfter = 1
+	h.next = func(n int) (Conn, int, error) {
+		if n == 1 {
+			go func() {
+				time.Sleep(100 * time.Millisecond)
+				conn.reads <- readResult{err: errors.New("network gone")}
+			}()
+			return conn, 0, nil
+		}
+		return nil, 0, errors.New("down")
+	}
+	if err := h.run(); err != nil {
+		t.Fatal(err)
+	}
+	if h.dials[0] != (dial{"wss://mimamori.test/api/runner", "mimr_one"}) {
+		t.Errorf("dial = %+v", h.dials[0])
+	}
+	wrote := conn.wrote()
+	var hello Hello
+	if len(wrote) == 0 || json.Unmarshal([]byte(wrote[0]), &hello) != nil || hello != NewHello("0.1.6", "linux") {
+		t.Fatalf("first message %q", wrote)
+	}
+	pings := 0
+	for _, w := range wrote[1:] {
+		if w == ping {
+			pings++
+		}
+	}
+	if pings < 2 {
+		t.Errorf("pings = %d, want a few: %q", pings, wrote)
+	}
+}
+
+func TestWebSocketURL(t *testing.T) {
+	for api, want := range map[string]string{
+		"https://mimamori.dev":   "wss://mimamori.dev/api/runner",
+		"https://mimamori.dev/":  "wss://mimamori.dev/api/runner",
+		"http://localhost:5173":  "ws://localhost:5173/api/runner",
+		"https://staging.x.dev/": "wss://staging.x.dev/api/runner",
+	} {
+		if got := channelURL(api); got != want {
+			t.Errorf("%s: %s, want %s", api, got, want)
+		}
+	}
+}
+
+// With Mimamori unreachable the delays double from a second to five minutes, and stay there.
+func TestUnreachableBacksOffToACap(t *testing.T) {
+	h := newHarness(t, "mimr_one")
+	h.stopAfter = 12
+	h.next = func(int) (Conn, int, error) { return nil, 0, errors.New("connection refused") }
+	if err := h.run(); err != nil {
+		t.Fatal(err)
+	}
+	want := []time.Duration{1, 2, 4, 8, 16, 32, 64, 128, 256, 300, 300, 300}
+	for i, d := range want {
+		if h.sleeps[i] != d*time.Second {
+			t.Fatalf("sleeps = %v", h.sleeps)
+		}
+	}
+	if h.runner() != "mimr_one" {
+		t.Error("an outage must keep the runner token")
+	}
+}
+
+// A 5xx on the upgrade is an outage too.
+func TestAServerErrorIsAnOutage(t *testing.T) {
+	h := newHarness(t, "mimr_one")
+	h.stopAfter = 2
+	h.next = func(int) (Conn, int, error) { return nil, http.StatusBadGateway, errors.New("502") }
+	_ = h.run()
+	if len(h.sleeps) != 2 || h.sleeps[1] != 2*time.Second || h.runner() != "mimr_one" {
+		t.Errorf("sleeps = %v, runner %q", h.sleeps, h.runner())
+	}
+}
+
+// After a connection that lasted a minute, the next delay starts again from a second.
+func TestALongConnectionResetsTheBackoff(t *testing.T) {
+	h := newHarness(t, "mimr_one")
+	h.stopAfter = 4
+	start := time.Now()
+	var clock time.Duration
+	var mu sync.Mutex
+	h.now = func() time.Time {
+		mu.Lock()
+		defer mu.Unlock()
+		return start.Add(clock)
+	}
+	h.next = func(n int) (Conn, int, error) {
+		if n == 3 {
+			conn := newFakeConn()
+			mu.Lock()
+			clock += 2 * time.Minute
+			mu.Unlock()
+			conn.reads <- readResult{err: errors.New("reset")}
+			return conn, 0, nil
+		}
+		return nil, 0, errors.New("down")
+	}
+	_ = h.run()
+	want := []time.Duration{time.Second, 2 * time.Second, time.Second, 2 * time.Second}
+	for i := range want {
+		if h.sleeps[i] != want[i] {
+			t.Fatalf("sleeps = %v, want %v", h.sleeps, want)
+		}
+	}
+}
+
+// Turning driving off on the Machines page closes the socket with 4003: the daemon deletes its token and stops.
+func TestRevokedSocketDeletesTheTokenAndStops(t *testing.T) {
+	h := newHarness(t, "mimr_one")
+	h.next = func(n int) (Conn, int, error) {
+		if n > 1 {
+			t.Fatal("reconnected after a revocation")
+		}
+		conn := newFakeConn()
+		conn.reads <- readResult{err: CloseError{Code: CloseRevoked}}
+		return conn, 0, nil
+	}
+	if err := h.run(); err != nil {
+		t.Fatal(err)
+	}
+	if h.runner() != "" || len(h.sleeps) != 0 {
+		t.Errorf("runner %q, sleeps %v", h.runner(), h.sleeps)
+	}
+	creds, _ := credentials.Load(h.home)
+	if creds.Token != "mima_machine" {
+		t.Error("the machine token must stay: the machine still sends its activity")
+	}
+}
+
+// A daemon that was off when driving was turned off learns it from a 401 on its next upgrade.
+func TestUnauthorizedUpgradeDeletesTheTokenAndStops(t *testing.T) {
+	h := newHarness(t, "mimr_one")
+	h.next = func(n int) (Conn, int, error) {
+		if n > 1 {
+			t.Fatal("retried a revoked token")
+		}
+		return nil, http.StatusUnauthorized, errors.New("401")
+	}
+	if err := h.run(); err != nil {
+		t.Fatal(err)
+	}
+	if h.runner() != "" {
+		t.Errorf("runner %q", h.runner())
+	}
+}
+
+// `mima serve enable` again replaced the token while this daemon ran: the old one's revocation must not delete the new.
+func TestRevokedWhileANewTokenWaitsReconnectsWithIt(t *testing.T) {
+	h := newHarness(t, "mimr_one")
+	h.stopAfter = 1
+	h.next = func(n int) (Conn, int, error) {
+		if n == 1 {
+			creds, _ := credentials.Load(h.home)
+			creds.RunnerToken = "mimr_two"
+			_ = credentials.Save(h.home, *creds)
+			conn := newFakeConn()
+			conn.reads <- readResult{err: CloseError{Code: CloseRevoked}}
+			return conn, 0, nil
+		}
+		return nil, 0, errors.New("down")
+	}
+	_ = h.run()
+	if len(h.dials) < 2 || h.dials[1].token != "mimr_two" || h.runner() != "mimr_two" {
+		t.Errorf("dials %+v, runner %q", h.dials, h.runner())
+	}
+	if h.sleeps[0] != time.Second {
+		t.Errorf("the reconnect with the new token waits nothing: sleeps %v", h.sleeps)
+	}
+}
+
+// A locked team (unpaid subscription) waits the longest delay, keeping its token.
+func TestLockedTeamWaitsTheLongest(t *testing.T) {
+	h := newHarness(t, "mimr_one")
+	h.stopAfter = 2
+	h.next = func(int) (Conn, int, error) { return nil, http.StatusForbidden, errors.New("403") }
+	_ = h.run()
+	if h.sleeps[0] != MaxDelay || h.sleeps[1] != MaxDelay || h.runner() != "mimr_one" {
+		t.Errorf("sleeps %v, runner %q", h.sleeps, h.runner())
+	}
+}
+
+// A connection whose pings get no pong is dead: the daemon drops it and reconnects.
+func TestNoPongReconnects(t *testing.T) {
+	h := newHarness(t, "mimr_one")
+	h.stopAfter = 1
+	h.next = func(n int) (Conn, int, error) {
+		if n == 1 {
+			return silentConn{newFakeConn()}, 0, nil
+		}
+		return nil, 0, errors.New("down")
+	}
+	_ = h.run()
+	if len(h.dials) < 1 || len(h.sleeps) != 1 || h.sleeps[0] != time.Second {
+		t.Errorf("dials %d, sleeps %v", len(h.dials), h.sleeps)
+	}
+}
+
+// `mima serve disable` deleted the token while the daemon ran (its process survived the service's stop): it stops.
+func TestTokenDeletedLocallyStops(t *testing.T) {
+	h := newHarness(t, "mimr_one")
+	h.next = func(n int) (Conn, int, error) {
+		if n > 1 {
+			t.Fatal("reconnected after disable")
+		}
+		creds, _ := credentials.Load(h.home)
+		creds.RunnerToken = ""
+		_ = credentials.Save(h.home, *creds)
+		return newFakeConn(), 0, nil
+	}
+	if err := h.run(); err != nil {
+		t.Fatal(err)
+	}
+	if len(h.sleeps) != 0 {
+		t.Errorf("sleeps %v", h.sleeps)
+	}
+}
+
+// Against a real WebSocket server: the bearer token, the hello, a pong, then a 4003 close.
+func TestAgainstAWebSocketServer(t *testing.T) {
+	var auth string
+	hello := make(chan string, 1)
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/api/runner" {
+			http.NotFound(w, r)
+			return
+		}
+		auth = r.Header.Get("Authorization")
+		conn, err := websocket.Accept(w, r, nil)
+		if err != nil {
+			return
+		}
+		ctx := r.Context()
+		_, first, err := conn.Read(ctx)
+		if err != nil {
+			return
+		}
+		hello <- string(first)
+		_, next, err := conn.Read(ctx)
+		if err == nil && string(next) == ping {
+			_ = conn.Write(ctx, websocket.MessageText, []byte(pong))
+		}
+		_ = conn.Close(CloseRevoked, "revoked")
+	}))
+	defer server.Close()
+	home := t.TempDir()
+	_ = credentials.Save(home, credentials.Credentials{API: server.URL, Token: "mima_machine", RunnerToken: "mimr_real"})
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	err := Run(ctx, Options{Home: home, Version: "dev", OS: "darwin", Dial: Dial, PingEvery: 50 * time.Millisecond})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if auth != "Bearer mimr_real" {
+		t.Errorf("Authorization %q", auth)
+	}
+	if got := <-hello; !strings.Contains(got, `"type":"hello"`) || !strings.Contains(got, `"os":"darwin"`) {
+		t.Errorf("hello %s", got)
+	}
+	creds, _ := credentials.Load(home)
+	if creds.RunnerToken != "" {
+		t.Error("the revoked token is still there")
+	}
+}

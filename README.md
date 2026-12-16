@@ -100,6 +100,20 @@ update off. A development build never updates itself. The first send of a new ve
 the plugins already installed up to date with it, without asking; it never adds one to a tool that
 has none.
 
+## Driving (`mima serve`)
+
+`mima serve enable` lets Mimamori start and steer your agents on this machine, for you only (decision 0066). It asks
+Mimamori for a runner token, which only opens this machine's command channel, keeps it in
+`~/.mimamori/credentials.json` beside the machine token, then installs a background service at the user level, with no
+administrator rights: a systemd user unit on Linux (`~/.config/systemd/user/mimamori-serve.service`), a LaunchAgent on
+macOS (`~/Library/LaunchAgents/dev.mimamori.serve.plist`), a Task Scheduler task run at logon on Windows (`Mimamori
+serve`). The service runs `mima serve run`, which keeps one outbound WebSocket to Mimamori: no port is opened on the
+machine. It reconnects with backoff (1 second, doubling to 5 minutes) and logs to `~/.mimamori/serve.log`, never a
+token. `mima serve disable` stops and removes the service and the token. Turning driving off on the Machines page
+revokes the token at once: the service deletes it and stops. Neither `mima install` nor an update ever enables it, and
+the hook neither knows nor waits on it. For now the channel only says hello and keeps alive; commands come with
+threads.
+
 ## How events travel
 
 The hook never touches the network: it appends the event to `~/.mimamori/spool/events.jsonl` and

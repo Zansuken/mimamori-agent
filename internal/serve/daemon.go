@@ -1,0 +1,251 @@
+package serve
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"math/rand/v2"
+	"net/http"
+	"strings"
+	"time"
+
+	"github.com/Zansuken/mimamori-agent/internal/credentials"
+)
+
+// The reconnect delays: from a second, doubling, to five minutes; a connection that lasted StableAfter starts over.
+const (
+	MinDelay    = time.Second
+	MaxDelay    = 5 * time.Minute
+	StableAfter = time.Minute
+	// PingEvery and PongWait keep the channel known alive on both sides (OrgRoom counts a daemon connected for 90 s
+	// after its last ping).
+	PingEvery = 30 * time.Second
+	PongWait  = 10 * time.Second
+)
+
+// Conn is one open channel: text messages each way.
+type Conn interface {
+	Read(ctx context.Context) (string, error)
+	Write(ctx context.Context, text string) error
+	Close(code int, reason string) error
+}
+
+// Dialer opens the channel at url with the runner token. A refused upgrade returns its HTTP status, else 0.
+type Dialer func(ctx context.Context, url, token string) (Conn, int, error)
+
+// CloseError is a close frame the server sent, with its code.
+type CloseError struct{ Code int }
+
+func (e CloseError) Error() string { return fmt.Sprintf("closed by the server (%d)", e.Code) }
+
+// Options are the daemon's inputs. Dial, Sleep, Now and Jitter are seams for the tests; zero values mean the real ones.
+type Options struct {
+	Home    string
+	Version string
+	// OS is runtime.GOOS.
+	OS        string
+	Dial      Dialer
+	Sleep     func(ctx context.Context, d time.Duration) bool
+	Now       func() time.Time
+	Jitter    func(d time.Duration) time.Duration
+	PingEvery time.Duration
+	PongWait  time.Duration
+	// Log says what happened, never with a token. Nil: nothing.
+	Log func(format string, args ...any)
+}
+
+var (
+	errRevoked      = errors.New("runner token revoked")
+	errLocked       = errors.New("team locked")
+	errTokenChanged = errors.New("runner token changed on this machine")
+)
+
+// Run is `mima serve run`: it keeps the channel open until ctx ends, the runner token is revoked, or it is gone from
+// this machine. Each of those returns nil, so the service manager, which restarts only a failed daemon, leaves it be.
+func Run(ctx context.Context, opts Options) error {
+	opts = withDefaults(opts)
+	attempt := 0
+	for {
+		creds, err := credentials.Load(opts.Home)
+		if err != nil || creds.RunnerToken == "" {
+			opts.Log("no runner token on this machine: driving is off")
+			return nil
+		}
+		token := creds.RunnerToken
+		start := opts.Now()
+		err = session(ctx, opts, creds.API, token)
+		if ctx.Err() != nil {
+			return nil
+		}
+		switch {
+		case errors.Is(err, errRevoked):
+			current, loadErr := credentials.Load(opts.Home)
+			if loadErr != nil || current.RunnerToken == token {
+				if loadErr == nil {
+					current.RunnerToken = ""
+					if err := credentials.Save(opts.Home, *current); err != nil {
+						opts.Log("could not delete the revoked runner token: %v", err)
+					}
+				}
+				opts.Log("the runner token was revoked: driving is off on this machine")
+				return nil
+			}
+			attempt = 0
+			continue
+		case errors.Is(err, errTokenChanged):
+			attempt = 0
+			continue
+		case errors.Is(err, errLocked):
+			opts.Log("the team is locked: waiting %s", MaxDelay)
+			if !opts.Sleep(ctx, MaxDelay) {
+				return nil
+			}
+			continue
+		}
+		if opts.Now().Sub(start) >= StableAfter {
+			attempt = 0
+		}
+		delay := backoff(attempt)
+		attempt++
+		opts.Log("channel lost (%v): retrying in %s", err, delay)
+		if !opts.Sleep(ctx, opts.Jitter(delay)) {
+			return nil
+		}
+	}
+}
+
+func withDefaults(opts Options) Options {
+	if opts.Dial == nil {
+		opts.Dial = Dial
+	}
+	if opts.Sleep == nil {
+		opts.Sleep = sleep
+	}
+	if opts.Now == nil {
+		opts.Now = time.Now
+	}
+	if opts.Jitter == nil {
+		// Between half and all of the delay, so machines cut off together do not come back together.
+		opts.Jitter = func(d time.Duration) time.Duration { return d/2 + rand.N(d/2+1) }
+	}
+	if opts.PingEvery == 0 {
+		opts.PingEvery = PingEvery
+	}
+	if opts.PongWait == 0 {
+		opts.PongWait = PongWait
+	}
+	if opts.Log == nil {
+		opts.Log = func(string, ...any) {}
+	}
+	return opts
+}
+
+// backoff is the delay before the attempt'th reconnect.
+func backoff(attempt int) time.Duration {
+	if attempt >= 9 {
+		return MaxDelay
+	}
+	return min(MinDelay<<attempt, MaxDelay)
+}
+
+func sleep(ctx context.Context, d time.Duration) bool {
+	timer := time.NewTimer(d)
+	defer timer.Stop()
+	select {
+	case <-timer.C:
+		return true
+	case <-ctx.Done():
+		return false
+	}
+}
+
+// channelURL is the channel's address on the API the machine is linked to: ws for http, wss for https.
+func channelURL(api string) string {
+	base := strings.TrimRight(api, "/")
+	switch {
+	case strings.HasPrefix(base, "https://"):
+		base = "wss://" + strings.TrimPrefix(base, "https://")
+	case strings.HasPrefix(base, "http://"):
+		base = "ws://" + strings.TrimPrefix(base, "http://")
+	}
+	return base + "/api/runner"
+}
+
+type readResult struct {
+	text string
+	err  error
+}
+
+// session holds one connection until it ends, and says why.
+func session(ctx context.Context, opts Options, api, token string) error {
+	conn, status, err := opts.Dial(ctx, channelURL(api), token)
+	if err != nil {
+		switch status {
+		case http.StatusUnauthorized:
+			return errRevoked
+		case http.StatusForbidden:
+			return errLocked
+		}
+		return err
+	}
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	defer func() { _ = conn.Close(1000, "") }()
+
+	hello, _ := json.Marshal(NewHello(opts.Version, opts.OS))
+	if err := conn.Write(ctx, string(hello)); err != nil {
+		return err
+	}
+	opts.Log("channel open")
+
+	reads := make(chan readResult, 1)
+	go func() {
+		for {
+			text, err := conn.Read(ctx)
+			select {
+			case reads <- readResult{text, err}:
+			case <-ctx.Done():
+				return
+			}
+			if err != nil {
+				return
+			}
+		}
+	}()
+
+	ticker := time.NewTicker(opts.PingEvery)
+	defer ticker.Stop()
+	var pongDue <-chan time.Time
+	for {
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case r := <-reads:
+			if r.err != nil {
+				var closed CloseError
+				if errors.As(r.err, &closed) && closed.Code == CloseRevoked {
+					return errRevoked
+				}
+				return r.err
+			}
+			if r.text == pong {
+				pongDue = nil
+			}
+			// Nothing else travels on the channel yet (MIM-79 adds the commands).
+		case <-ticker.C:
+			// `mima serve disable` or a new `enable` changed the token: this connection is not the machine's anymore.
+			if creds, err := credentials.Load(opts.Home); err != nil || creds.RunnerToken != token {
+				return errTokenChanged
+			}
+			if err := conn.Write(ctx, ping); err != nil {
+				return err
+			}
+			if pongDue == nil {
+				pongDue = time.After(opts.PongWait)
+			}
+		case <-pongDue:
+			return errors.New("no pong")
+		}
+	}
+}

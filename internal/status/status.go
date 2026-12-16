@@ -36,6 +36,9 @@ type Options struct {
 // Run prints the status and returns the exit code: 0 when the machine is linked.
 func Run(ctx context.Context, opts Options) int {
 	code := machine(ctx, opts)
+	if creds, err := credentials.Load(opts.Home); err == nil {
+		say(opts.Out, "Driving: %s\n", drivingText(creds.RunnerToken != ""))
+	}
 	for _, tool := range install.Check(opts.Install) {
 		say(opts.Out, "%s: %s\n", tool.Name, pluginText(tool.State))
 	}
@@ -74,6 +77,15 @@ func machine(ctx context.Context, opts Options) int {
 		say(opts.Out, "Machine: linked as %q, but %s can't be reached right now.\n", creds.Name, creds.API)
 	}
 	return 1
+}
+
+// drivingText is whether `mima serve` holds a runner token here (MIM-73, decision 0066). The Machines page says whether
+// it is connected right now.
+func drivingText(on bool) string {
+	if on {
+		return "on (mima serve). Turn it off with mima serve disable."
+	}
+	return "off. Run mima serve enable to start and steer agents here from Mimamori."
 }
 
 // scopeText is what this machine's agents send, as the team's scope and the member's chat switch say (decision 0042).

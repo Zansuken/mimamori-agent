@@ -2,6 +2,16 @@
 
 What each `mima` release changes in what leaves the machine, and how it behaves.
 
+## Unreleased
+
+- **`mima serve` (MIM-73, decisions 0066 and 0070).** `mima serve enable` turns driving on for this machine: it gets a
+  runner token (`mimr_`), kept in `credentials.json`, and installs a user-level background service (systemd user unit,
+  LaunchAgent, or a Task Scheduler logon task) that keeps one outbound WebSocket to Mimamori, reconnecting with backoff.
+  On it, the daemon sends only a hello (its `mima` version and OS) and pings; no command travels yet. `mima serve
+  disable` removes the service and the token; a token turned off on the Machines page makes the daemon delete it and
+  stop. Nothing changes for a machine that does not enable it: the hook, `mima install` and the updates never touch it.
+  `mima status` says whether driving is on. First dependency: `github.com/coder/websocket`.
+
 ## 0.1.15 (2026-12-15)
 
 - **Updates within minutes (MIM-68, decision 0064).** Mimamori's answer to each batch names the latest release

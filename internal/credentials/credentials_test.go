@@ -9,7 +9,7 @@ import (
 
 func TestSaveKeepsTheFileToItsOwner(t *testing.T) {
 	home := t.TempDir()
-	want := Credentials{API: "https://mimamori.test", Token: "mima_secret", MachineID: "m1", Name: "laptop", Team: "Acme"}
+	want := Credentials{API: "https://mimamori.test", Token: "mima_secret", MachineID: "m1", Name: "laptop", Team: "Acme", RunnerToken: "mimr_secret"}
 	if err := Save(home, want); err != nil {
 		t.Fatal(err)
 	}

@@ -18,6 +18,9 @@ type Credentials struct {
 	MachineID string `json:"machineId,omitempty"`
 	Name      string `json:"name,omitempty"`
 	Team      string `json:"team,omitempty"`
+	// RunnerToken opens the machine's command channel (decision 0066), once `mima serve enable` asked for it. As secret
+	// as Token, and never sent anywhere but the Mimamori API.
+	RunnerToken string `json:"runnerToken,omitempty"`
 }
 
 // Dir is ~/.mimamori, given the home folder.

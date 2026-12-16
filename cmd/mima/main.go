@@ -10,6 +10,7 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"log"
 	"net/http"
 	"os"
 	"os/exec"
@@ -17,6 +18,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
+	"syscall"
 	"time"
 
 	"github.com/Zansuken/mimamori-agent/internal/browser"
@@ -28,6 +30,7 @@ import (
 	"github.com/Zansuken/mimamori-agent/internal/install"
 	"github.com/Zansuken/mimamori-agent/internal/login"
 	"github.com/Zansuken/mimamori-agent/internal/send"
+	"github.com/Zansuken/mimamori-agent/internal/serve"
 	"github.com/Zansuken/mimamori-agent/internal/state"
 	"github.com/Zansuken/mimamori-agent/internal/status"
 	"github.com/Zansuken/mimamori-agent/internal/update"
@@ -64,6 +67,8 @@ func main() {
 		fmt.Println("mima", version)
 	case "update":
 		os.Exit(runUpdate())
+	case "serve":
+		os.Exit(runServe(os.Args[2:]))
 	default:
 		usage()
 		os.Exit(2)
@@ -77,6 +82,7 @@ func usage() {
   mima uninstall  remove Mimamori's plugin from them (--yes: don't ask)
   mima status     show the link, the plugins and the last send
   mima scope      choose the folders whose agents send (add, remove, list)
+  mima serve      let Mimamori start and steer your agents on this machine (enable, disable)
   mima update     update mima to its latest release now (it also updates itself when one comes out)
   mima version    print the version
   mima hook       run by the plugins on each event (--via claude|cursor|codex|gemini|antigravity, JSON on stdin)
@@ -360,6 +366,109 @@ func runUpdate() int {
 		fmt.Printf("mima %s is the latest release.\n", res.From)
 	}
 	return 0
+}
+
+// runServe is `mima serve` (MIM-73, decision 0066). Only an explicit `enable` turns driving on: neither `mima install`
+// nor an update does.
+func runServe(args []string) int {
+	sub := ""
+	if len(args) > 0 {
+		sub = args[0]
+	}
+	home, err := os.UserHomeDir()
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "mima serve: no home folder:", err)
+		return 1
+	}
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+	switch sub {
+	case "enable", "disable":
+		opts, err := serveOptions(home)
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "mima serve %s: %v\n", sub, err)
+			return 1
+		}
+		run := serve.Enable
+		if sub == "disable" {
+			run = serve.Disable
+		}
+		if err := run(ctx, opts); err != nil {
+			fmt.Fprintf(os.Stderr, "mima serve %s: %v\n", sub, err)
+			return 1
+		}
+		return 0
+	case "run":
+		return runDaemon(ctx, home)
+	default:
+		fmt.Fprintln(os.Stderr, `Usage:
+  mima serve enable   let Mimamori start and steer your agents on this machine, for you only: a background service
+  mima serve disable  stop and remove that service (your agents' activity still shows)
+  mima serve run      the service itself, started by your system`)
+		return 2
+	}
+}
+
+func serveOptions(home string) (serve.EnableOptions, error) {
+	exe, err := os.Executable()
+	if err != nil {
+		return serve.EnableOptions{}, err
+	}
+	if resolved, err := filepath.EvalSymlinks(exe); err == nil {
+		exe = resolved
+	}
+	return serve.EnableOptions{
+		Home:   home,
+		Client: &http.Client{Timeout: 30 * time.Second},
+		Out:    os.Stdout,
+		Service: serve.Service{
+			GOOS: runtime.GOOS,
+			Home: home,
+			Exe:  exe,
+			UID:  os.Getuid(),
+			User: os.Getenv("USERDOMAIN") + `\` + os.Getenv("USERNAME"),
+			Run: func(ctx context.Context, name string, args ...string) ([]byte, error) {
+				ctx, cancel := context.WithTimeout(ctx, time.Minute)
+				defer cancel()
+				return exec.CommandContext(ctx, name, args...).CombinedOutput()
+			},
+		},
+	}, nil
+}
+
+// runDaemon is `mima serve run`, which the service starts. It logs to ~/.mimamori/serve.log, never a token, and exits 0
+// when driving is off, so the service manager does not start it again.
+func runDaemon(ctx context.Context, home string) int {
+	release, err := serve.Lock(home)
+	if errors.Is(err, serve.ErrRunning) {
+		return 0
+	}
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "mima serve run:", err)
+		return 1
+	}
+	defer release()
+	logger := log.New(io.Discard, "", log.LstdFlags)
+	if file, err := openServeLog(home); err == nil {
+		defer func() { _ = file.Close() }()
+		logger.SetOutput(file)
+	}
+	_ = serve.Run(ctx, serve.Options{
+		Home:    home,
+		Version: version,
+		OS:      runtime.GOOS,
+		Log:     logger.Printf,
+	})
+	return 0
+}
+
+// openServeLog opens ~/.mimamori/serve.log for appending, starting it over past 1 MB.
+func openServeLog(home string) (*os.File, error) {
+	path := filepath.Join(credentials.Dir(home), "serve.log")
+	if info, err := os.Stat(path); err == nil && info.Size() > 1<<20 {
+		_ = os.Remove(path)
+	}
+	return os.OpenFile(path, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o600)
 }
 
 func newID() string {

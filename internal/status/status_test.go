@@ -77,6 +77,29 @@ func TestStatusShowsTheLinkEachPluginAndTheLastSend(t *testing.T) {
 	}
 }
 
+// MIM-73: whether this machine lets Mimamori drive its agents, never with the runner token.
+func TestStatusSaysWhetherDrivingIsOn(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusAccepted)
+	}))
+	defer server.Close()
+	for runner, want := range map[string]string{
+		"":            "Driving: off. Run mima serve enable to start and steer agents here from Mimamori.",
+		"mimr_secret": "Driving: on (mima serve). Turn it off with mima serve disable.",
+	} {
+		home := t.TempDir()
+		_ = credentials.Save(home, credentials.Credentials{API: server.URL, Token: "mima_t", Name: "ada-mac", RunnerToken: runner})
+		var out bytes.Buffer
+		Run(context.Background(), options(home, server.Client(), &out))
+		if !strings.Contains(out.String(), want) {
+			t.Errorf("output lacks %q:\n%s", want, out.String())
+		}
+		if strings.Contains(out.String(), "mimr_secret") {
+			t.Error("the runner token was printed")
+		}
+	}
+}
+
 func TestStatusOfAMachineNeverLinked(t *testing.T) {
 	home := t.TempDir()
 	_ = os.MkdirAll(filepath.Join(home, ".cursor"), 0o755)
