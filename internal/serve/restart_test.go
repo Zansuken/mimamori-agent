@@ -48,6 +48,30 @@ func TestAReplacedBinaryEndsTheDaemonOffline(t *testing.T) {
 	}
 }
 
+// A wait before a reconnect lasts up to five minutes: an update does not wait for its end, offline or team locked.
+func TestAReplacedBinaryEndsALongWait(t *testing.T) {
+	for name, status := range map[string]int{"offline": 0, "locked": 403} {
+		t.Run(name, func(t *testing.T) {
+			h := newHarness(t, "mimr_one")
+			var replaced atomic.Bool
+			h.replaced = replaced.Load
+			h.next = func(int) (Conn, int, error) { return nil, status, errors.New("down") }
+			h.sleep = func(ctx context.Context, _ time.Duration) bool {
+				replaced.Store(true)
+				<-ctx.Done()
+				return false
+			}
+			start := time.Now()
+			if err := h.run(); !errors.Is(err, ErrReplaced) {
+				t.Fatalf("err = %v, want ErrReplaced", err)
+			}
+			if took := time.Since(start); took > 5*time.Second {
+				t.Errorf("took %s", took)
+			}
+		})
+	}
+}
+
 func TestARunningTurnIsNotCutByAnUpdate(t *testing.T) {
 	h := newHarness(t, "mimr_one")
 	if err := os.MkdirAll(filepath.Join(h.home, "code", "api", ".git"), 0o755); err != nil {

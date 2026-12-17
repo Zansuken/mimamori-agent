@@ -140,7 +140,7 @@ func Run(ctx context.Context, opts Options) error {
 			continue
 		case errors.Is(err, errLocked):
 			opts.Log("the team is locked: waiting %s", MaxDelay)
-			if !opts.Sleep(ctx, MaxDelay) {
+			if !pause(ctx, opts, threads, MaxDelay) {
 				threads.Close()
 				return nil
 			}
@@ -152,11 +152,33 @@ func Run(ctx context.Context, opts Options) error {
 		delay := backoff(attempt)
 		attempt++
 		opts.Log("channel lost (%v): retrying in %s", err, delay)
-		if !opts.Sleep(ctx, opts.Jitter(delay)) {
+		if !pause(ctx, opts, threads, opts.Jitter(delay)) {
 			threads.Close()
 			return nil
 		}
 	}
+}
+
+// pause waits before the next connection, for d or until mima was updated, and says false once ctx ended.
+func pause(ctx context.Context, opts Options, threads *drive.Manager, d time.Duration) bool {
+	wait, cancel := context.WithCancel(ctx)
+	defer cancel()
+	go func() {
+		ticker := time.NewTicker(opts.PingEvery)
+		defer ticker.Stop()
+		for {
+			select {
+			case <-wait.Done():
+				return
+			case <-ticker.C:
+				if opts.Replaced() && threads.Idle() {
+					cancel()
+					return
+				}
+			}
+		}
+	}()
+	return opts.Sleep(wait, d) || ctx.Err() == nil
 }
 
 // replaced ends the daemon for the new binary. Entries not yet acked wait in the journal for the next one.

@@ -96,6 +96,8 @@ type harness struct {
 	// claude and replaced stand for the options of the same name.
 	claude   func() (string, error)
 	replaced func() bool
+	// sleep stands for a wait that lasts; nil lasts no time.
+	sleep func(ctx context.Context, d time.Duration) bool
 }
 
 func newHarness(t *testing.T, runner string) *harness {
@@ -135,6 +137,9 @@ func (h *harness) run() error {
 			if stop {
 				cancel()
 				return false
+			}
+			if h.sleep != nil {
+				return h.sleep(ctx, d)
 			}
 			return ctx.Err() == nil
 		},
