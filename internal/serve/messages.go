@@ -31,7 +31,8 @@ type Link struct {
 }
 
 // Command is a message from the room: `scan`, `links` with the machine's whole list, or a driven thread's
-// `thread-start`, `thread-send`, `thread-stop`, `thread-answer` or `thread-ack` (MIM-79, MIM-93).
+// `thread-start`, `thread-send`, `thread-stop`, `thread-answer`, `thread-reply`, `thread-mode` or `thread-ack` (MIM-79,
+// MIM-93, MIM-75).
 type Command struct {
 	Type  string
 	Links []Link
@@ -46,9 +47,14 @@ type Command struct {
 	Mode  string
 	// Images are the prompt's or the text's, by reference; nil for none.
 	Images []drive.Image
-	// Approval and Approve are a thread-answer's: which request, and whether it may go ahead.
+	// Approval, Approve and Always are a thread-answer's: which request, whether it may go ahead, and whether the commands
+	// it covers may too from now on.
 	Approval string
 	Approve  bool
+	Always   bool
+	// Question and Answers are a thread-reply's: which questions, and an answer to each.
+	Question string
+	Answers  []drive.Reply
 	// Seq is a thread-ack's.
 	Seq int
 }
@@ -88,7 +94,7 @@ func ParseCommand(text string) (Command, error) {
 			return Command{}, err
 		}
 		return Command{Type: "links", Links: links.Links}, nil
-	case "thread-start", "thread-send", "thread-stop", "thread-answer", "thread-ack":
+	case "thread-start", "thread-send", "thread-stop", "thread-answer", "thread-reply", "thread-mode", "thread-ack":
 		return parseThreadCommand(head.Type, text)
 	}
 	return Command{}, ErrUnknownCommand
@@ -139,18 +145,24 @@ func NewThreadEntry(n drive.Numbered) ThreadEntry {
 func parseThreadCommand(kind, text string) (Command, error) {
 	// Pointers tell a field left out from its zero value: zod requires each.
 	var v struct {
-		Type     string         `json:"type"`
-		Thread   *string        `json:"thread"`
-		Path     *string        `json:"path"`
-		Worktree *bool          `json:"worktree"`
-		Prompt   *string        `json:"prompt"`
-		Text     *string        `json:"text"`
-		Model    *string        `json:"model"`
-		Mode     *string        `json:"mode"`
-		Seq      *int           `json:"seq"`
-		Approval *string        `json:"approval"`
-		Approve  *bool          `json:"approve"`
-		Images   *[]drive.Image `json:"images"`
+		Type     string  `json:"type"`
+		Thread   *string `json:"thread"`
+		Path     *string `json:"path"`
+		Worktree *bool   `json:"worktree"`
+		Prompt   *string `json:"prompt"`
+		Text     *string `json:"text"`
+		Model    *string `json:"model"`
+		Mode     *string `json:"mode"`
+		Seq      *int    `json:"seq"`
+		Approval *string `json:"approval"`
+		Approve  *bool   `json:"approve"`
+		Always   *bool   `json:"always"`
+		Question *string `json:"question"`
+		Answers  *[]struct {
+			Choices *[]int  `json:"choices"`
+			Text    *string `json:"text"`
+		} `json:"answers"`
+		Images *[]drive.Image `json:"images"`
 	}
 	if err := strict(text, &v); err != nil {
 		return Command{}, err
@@ -162,15 +174,21 @@ func parseThreadCommand(kind, text string) (Command, error) {
 	// Which fields each type carries, and nothing else.
 	has := map[string]bool{"path": v.Path != nil, "worktree": v.Worktree != nil, "prompt": v.Prompt != nil,
 		"text": v.Text != nil, "model": v.Model != nil, "mode": v.Mode != nil, "seq": v.Seq != nil,
-		"approval": v.Approval != nil, "approve": v.Approve != nil}
+		"approval": v.Approval != nil, "approve": v.Approve != nil,
+		"question": v.Question != nil, "answers": v.Answers != nil}
 	want := map[string][]string{
 		"thread-start":  {"path", "worktree", "prompt", "model", "mode"},
 		"thread-send":   {"text", "model", "mode"},
 		"thread-stop":   {},
 		"thread-answer": {"approval", "approve"},
+		"thread-reply":  {"question", "answers"},
+		"thread-mode":   {"mode"},
 		"thread-ack":    {"seq"},
 	}[kind]
 	if v.Images != nil && kind != "thread-start" && kind != "thread-send" {
+		return Command{}, errors.New("a field of another command")
+	}
+	if v.Always != nil && kind != "thread-answer" {
 		return Command{}, errors.New("a field of another command")
 	}
 	count := 0
@@ -206,7 +224,35 @@ func parseThreadCommand(kind, text string) (Command, error) {
 		if !drive.ValidApproval(*v.Approval) {
 			return Command{}, errors.New("not an approval id")
 		}
-		cmd.Approval, cmd.Approve = *v.Approval, *v.Approve
+		if v.Always != nil && (!*v.Always || !*v.Approve) {
+			return Command{}, errors.New("a refusal covers nothing else")
+		}
+		cmd.Approval, cmd.Approve, cmd.Always = *v.Approval, *v.Approve, v.Always != nil
+		return cmd, nil
+	case "thread-reply":
+		if !drive.ValidApproval(*v.Question) {
+			return Command{}, errors.New("not a question id")
+		}
+		if n := len(*v.Answers); n == 0 || n > drive.MaxQuestions {
+			return Command{}, fmt.Errorf("%d answers", n)
+		}
+		cmd.Question = *v.Question
+		for _, answer := range *v.Answers {
+			if answer.Choices == nil || answer.Text == nil {
+				return Command{}, errors.New("an answer without its choices or its text")
+			}
+			reply := drive.Reply{Choices: *answer.Choices, Text: *answer.Text}
+			if !drive.ValidReply(reply) {
+				return Command{}, errors.New("an answer out of bounds")
+			}
+			cmd.Answers = append(cmd.Answers, reply)
+		}
+		return cmd, nil
+	case "thread-mode":
+		if !drive.ValidMode(*v.Mode) {
+			return Command{}, errors.New("unknown mode")
+		}
+		cmd.Mode = *v.Mode
 		return cmd, nil
 	case "thread-stop":
 		return cmd, nil

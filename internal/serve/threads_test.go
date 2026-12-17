@@ -29,7 +29,14 @@ func TestThreadEntriesMatchTheContract(t *testing.T) {
 		"approval": {Seq: 2, Entry: drive.Entry{Kind: "approval", At: "2026-12-16T14:02:03.000Z", ID: "82eae301-6c29-4b42-9faf-b7b2d248aa4e", Name: "Bash",
 			Request: "gh pr create --head dev --base main", Reason: &reason}},
 		"approval-answer": {Seq: 3, Entry: drive.Entry{Kind: "approval-answer", At: "2026-12-16T14:03:00.000Z", ID: "82eae301-6c29-4b42-9faf-b7b2d248aa4e", Answer: "approved"}},
-		"turn":            {Seq: 4, Entry: drive.Entry{Kind: "turn", At: "2026-12-16T14:02:13.000Z", Status: "failed", Error: &failure}},
+		"approval-always": {Seq: 2, Entry: drive.Entry{Kind: "approval", At: "2026-12-16T14:02:03.000Z", ID: "82eae301-6c29-4b42-9faf-b7b2d248aa4e", Name: "Bash",
+			Request: "pnpm test --filter auth", Always: "pnpm test"}},
+		"question": {Seq: 5, Entry: drive.Entry{Kind: "question", At: "2026-12-16T14:02:06.000Z", ID: "5d1f7a52-9f0e-4a3e-8f8e-2f1c6b7a9d10",
+			Questions: []drive.Question{{Question: "Which pages should the audit cover first?", Options: []drive.Option{
+				{Label: "Settings and billing", Description: "Most used by team admins"}, {Label: "Everything under /app"}}}}}},
+		"question-answer": {Seq: 6, Entry: drive.Entry{Kind: "question-answer", At: "2026-12-16T14:02:07.000Z", ID: "5d1f7a52-9f0e-4a3e-8f8e-2f1c6b7a9d10",
+			Answers: []string{"Settings and billing"}}},
+		"turn": {Seq: 4, Entry: drive.Entry{Kind: "turn", At: "2026-12-16T14:02:13.000Z", Status: "failed", Error: &failure}},
 	} {
 		n.Thread = threadID
 		got, err := json.Marshal(NewThreadEntry(n))

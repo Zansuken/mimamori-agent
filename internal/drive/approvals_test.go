@@ -7,6 +7,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/Zansuken/mimamori-agent/internal/mask"
 )
 
 // The fake claude's side of the approvals: it asks on stdout, waits for the answer on stdin, and says what it got.
@@ -31,6 +33,7 @@ func heard(stdin *bufio.Reader) string {
 				Behavior string          `json:"behavior"`
 				Message  string          `json:"message"`
 				Input    json.RawMessage `json:"updatedInput"`
+				Keep     json.RawMessage `json:"updatedPermissions"`
 			} `json:"response"`
 		} `json:"response"`
 	}
@@ -38,7 +41,11 @@ func heard(stdin *bufio.Reader) string {
 		return "not an answer: " + line
 	}
 	r := answer.Response
-	return strings.TrimSpace(r.RequestID + " " + r.Response.Behavior + " " + string(r.Response.Input) + r.Response.Message)
+	said := strings.TrimSpace(r.RequestID + " " + r.Response.Behavior + " " + string(r.Response.Input) + r.Response.Message)
+	if r.Response.Keep != nil {
+		said += " kept " + string(r.Response.Keep)
+	}
+	return said
 }
 
 func playAsks(prompt string, stdin *bufio.Reader) int {
@@ -58,7 +65,29 @@ func playAsks(prompt string, stdin *bufio.Reader) int {
 		text(heard(stdin))
 		text(heard(stdin))
 	case "ask-question":
+		say(askLine("req-1", "AskUserQuestion", `{"questions":[{"question":"Which first? [masked]","header":"First","multiSelect":false,"options":[{"label":"Red","description":""},{"label":"Blue","description":"The sea"}]},{"question":"With what?","header":"With","multiSelect":true,"options":[{"label":"Salt","description":""},{"label":"Pepper","description":""}]}]}`, "", true))
+		text(heard(stdin))
+	case "ask-odd":
 		say(askLine("req-1", "AskUserQuestion", `{"questions":[]}`, "", true))
+		text(heard(stdin))
+	case "ask-plan":
+		say(askLine("req-1", "ExitPlanMode", `{"plan":"# Plan\n\n1. Do it","planFilePath":"/x/plan.md"}`, "", true))
+		text(heard(stdin))
+	case "ask-lasting":
+		say(`{"type":"control_request","request_id":"req-1","request":{"subtype":"can_use_tool","tool_name":"Bash","input":{"command":"pnpm test --filter a"},"permission_suggestions":[{"type":"addRules","rules":[{"toolName":"Bash","ruleContent":"pnpm test *"}],"behavior":"allow","destination":"localSettings"}],"decision_reason":"This command requires approval","decision_reason_type":"other"}}`)
+		text(heard(stdin))
+	case "ask-mode":
+		say(askLine("req-1", "Bash", command, "", false))
+		line, _ := stdin.ReadString('\n')
+		var change struct {
+			Request struct {
+				Subtype string `json:"subtype"`
+				Mode    string `json:"mode"`
+			} `json:"request"`
+		}
+		if json.Unmarshal([]byte(line), &change) == nil && change.Request.Subtype == "set_permission_mode" {
+			text("mode " + change.Request.Mode)
+		}
 		text(heard(stdin))
 	case "ask-withdrawn":
 		say(askLine("req-1", "Bash", command, "", false))
@@ -127,14 +156,14 @@ func TestAnApprovalWaitsForTheMember(t *testing.T) {
 				t.Errorf("reason %v", got.Reason)
 			}
 			// Nothing but the member's own answer to this request lets it go ahead.
-			s.m.Answer(id, "req-2", true)
-			s.m.Answer(otherID, "req-1", true)
+			s.m.Answer(id, "req-2", true, false)
+			s.m.Answer(otherID, "req-1", true, false)
 			time.Sleep(100 * time.Millisecond)
 			if entries := s.m.Pending(); entries[len(entries)-1].Entry.Kind != KindApproval || s.m.Idle() {
 				t.Fatalf("it no longer waits: %+v", entries)
 			}
-			s.m.Answer(id, "req-1", c.approve)
-			s.m.Answer(id, "req-1", !c.approve)
+			s.m.Answer(id, "req-1", c.approve, false)
+			s.m.Answer(id, "req-1", !c.approve, false)
 			entries := s.waitTurns(id, 1)
 			if got := kinds(entries); got != "prompt,approval,approval-answer,text,turn" {
 				t.Fatalf("kinds %s", got)
@@ -157,13 +186,13 @@ func TestApprovalsShowOneAtATime(t *testing.T) {
 	s := newSetup(t)
 	s.m.Start(id, "~/code/api", false, "ask-two", "default", "accept-all")
 	s.waitEntry(KindApproval, 1)
-	s.m.Answer(id, "req-2", true)
-	s.m.Answer(id, "req-1", true)
+	s.m.Answer(id, "req-2", true, false)
+	s.m.Answer(id, "req-1", true, false)
 	second := s.waitEntry(KindApproval, 2)
 	if second.ID != "req-2" || !second.Cut || Length(second.Request) != MaxRequest || !strings.Contains(second.Request, `"file_path": "/tmp/a"`) {
 		t.Errorf("second %s cut %t length %d", second.ID, second.Cut, Length(second.Request))
 	}
-	s.m.Answer(id, "req-2", true)
+	s.m.Answer(id, "req-2", true, false)
 	entries := s.waitTurns(id, 1)
 	if got := kinds(entries); !strings.HasPrefix(got, "prompt,approval,approval-answer,approval,") {
 		t.Errorf("kinds %s", got)
@@ -173,17 +202,172 @@ func TestApprovalsShowOneAtATime(t *testing.T) {
 	}
 }
 
-// The agent's own questions have no card yet: they are declined, never left hanging, and never shown as an approval.
-func TestAQuestionIsDeclined(t *testing.T) {
+// The agent's questions wait for the member's answers, one per question, and Claude Code gets them by the question's text.
+func TestQuestionsWaitForTheirAnswers(t *testing.T) {
 	s := newSetup(t)
 	s.m.Start(id, "~/code/api", false, "ask-question", "default", "plan")
+	got := s.waitEntry(KindQuestion, 1)
+	if got.ID != "req-1" || len(got.Questions) != 2 || got.Questions[0].Question != "Which first? [masked]" || !got.Questions[1].Multiple ||
+		len(got.Questions[0].Options) != 2 || got.Questions[0].Options[1] != (Option{"Blue", "The sea"}) {
+		t.Fatalf("question %+v", got)
+	}
+	both := []Reply{{Choices: []int{1}}, {Choices: []int{0, 1}, Text: "and tea"}}
+	// Nothing but an answer to each question, within what it offers, goes to the agent.
+	s.m.Reply(id, "req-2", both)
+	s.m.Reply(id, "req-1", both[:1])
+	s.m.Reply(id, "req-1", []Reply{{Choices: []int{0, 1}}, both[1]})
+	s.m.Reply(id, "req-1", []Reply{{Choices: []int{2}}, both[1]})
+	s.m.Reply(id, "req-1", []Reply{{}, both[1]})
+	s.m.Answer(id, "req-1", true, false)
+	time.Sleep(100 * time.Millisecond)
+	if entries := s.m.Pending(); entries[len(entries)-1].Entry.Kind != KindQuestion {
+		t.Fatalf("it no longer waits: %+v", entries)
+	}
+	s.m.Reply(id, "req-1", both)
 	entries := s.waitTurns(id, 1)
-	if got := kinds(entries); got != "prompt,text,turn" {
+	if got := kinds(entries); got != "prompt,question,question-answer,text,turn" {
 		t.Fatalf("kinds %s", got)
 	}
-	if got := texts(entries); got != "req-1 deny "+askInReply {
+	if got := strings.Join(entries[2].Answers, "|"); got != "Blue|Salt, Pepper, and tea" {
+		t.Errorf("answers %s", got)
+	}
+	if got := texts(entries); !strings.Contains(got, `"answers":{"Which first? [masked]":"Blue","With what?":"Salt, Pepper, and tea"}`) {
 		t.Errorf("claude heard %q", got)
 	}
+}
+
+// A question in a shape no card shows is declined, never left hanging.
+func TestAnOddQuestionIsDeclined(t *testing.T) {
+	s := newSetup(t)
+	s.m.Start(id, "~/code/api", false, "ask-odd", "default", "plan")
+	entries := s.waitTurns(id, 1)
+	if got := texts(entries); kinds(entries) != "prompt,text,turn" || got != "req-1 deny "+askInReply {
+		t.Errorf("%s: claude heard %q", kinds(entries), got)
+	}
+}
+
+// A plan waits as an approval. Approved, it goes ahead asking each time, unless the member picked another mode meanwhile.
+func TestAPlanWaitsForTheMember(t *testing.T) {
+	for _, c := range []struct {
+		approve   bool
+		mode, say string
+	}{
+		{true, "", `"mode":"default"`},
+		{true, "accept-edits", `"mode":"acceptEdits"`},
+		{false, "", "deny " + planDenied},
+	} {
+		s := newSetup(t)
+		s.m.Start(id, "~/code/api", false, "ask-plan", "default", "plan")
+		got := s.waitEntry(KindApproval, 1)
+		if got.Name != "ExitPlanMode" || got.Request != "# Plan\n\n1. Do it" || got.Always != "" {
+			t.Errorf("plan %+v", got)
+		}
+		s.m.Send(id, "reply", "default", "plan")
+		if c.mode != "" {
+			s.m.Mode(id, c.mode)
+		}
+		s.m.Answer(id, "req-1", c.approve, false)
+		entries := s.waitTurns(id, 2)
+		if got := texts(entries); !strings.Contains(got, c.say) {
+			t.Errorf("%+v: claude heard %q", c, got)
+		}
+		want := map[bool]string{true: "ask", false: "plan"}[c.approve]
+		if c.mode != "" {
+			want = c.mode
+		}
+		if next := s.waitEntry(KindPrompt, 2); next.Mode != want {
+			t.Errorf("%+v: the next turn runs in %s", c, next.Mode)
+		}
+	}
+}
+
+// "Don't ask again" holds for the turn, and for later turns of any thread in the same linked folder, only once ticked.
+func TestALastingApproval(t *testing.T) {
+	s := newSetup(t)
+	s.m.Start(id, "~/code/api", false, "ask-lasting", "default", "ask")
+	if got := s.waitEntry(KindApproval, 1); got.Always != "pnpm test" {
+		t.Fatalf("approval %+v", got)
+	}
+	s.m.Answer(id, "req-1", true, false)
+	if got := texts(s.waitTurns(id, 1)); strings.Contains(got, "kept") {
+		t.Errorf("kept without asking: %q", got)
+	}
+	s.m.Send(id, "ask-lasting", "default", "ask")
+	s.waitEntry(KindApproval, 2)
+	s.m.Answer(id, "req-1", true, true)
+	if got := texts(s.waitTurns(id, 2)); !strings.Contains(got, `kept [{"behavior":"allow","destination":"session","rules":[{"ruleContent":"pnpm test *","toolName":"Bash"}],"type":"addRules"}]`) {
+		t.Errorf("claude heard %q", got)
+	}
+	s.m.Start(otherID, "~/code/api", false, "reply", "default", "ask")
+	s.waitTurns(otherID, 1)
+	calls := s.calls()
+	if strings.Contains(strings.Join(calls[1].Args, " "), "--settings") {
+		t.Errorf("rules before any was kept: %q", calls[1].Args)
+	}
+	args := calls[2].Args
+	at := -1
+	for i, arg := range args {
+		if arg == "--settings" {
+			at = i
+		}
+	}
+	if at < 0 {
+		t.Fatalf("no rules for the next thread: %q", args)
+	}
+	kept, err := readLasting(args[at+1])
+	if err != nil || len(kept.Permissions.Allow) != 1 || kept.Permissions.Allow[0] != "Bash(pnpm test *)" {
+		t.Errorf("kept %+v %v", kept, err)
+	}
+}
+
+func TestWhatCanLast(t *testing.T) {
+	rule := func(tool, content string) suggestion {
+		var s suggestion
+		raw := fmt.Sprintf(`{"type":"addRules","behavior":"allow","rules":[{"toolName":%q,"ruleContent":%q}]}`, tool, content)
+		_ = json.Unmarshal([]byte(raw), &s)
+		return s
+	}
+	for content, want := range map[string]string{
+		"npm pkg *": "npm pkg", "npm pkg:*": "npm pkg", "git status": "git status",
+		"*": "", "": "", "a * b *": "", "echo " + ghToken + " *": "",
+	} {
+		if _, got := lastingRule("Bash", []suggestion{rule("Bash", content)}, &mask.Masker{}); got != want {
+			t.Errorf("%q covers %q, want %q", content, got, want)
+		}
+	}
+	if _, got := lastingRule("Bash", []suggestion{rule("Bash", "ls *"), {Type: "setMode"}}, &mask.Masker{}); got != "" {
+		t.Error("more than a rule was offered")
+	}
+	if _, got := lastingRule("Edit", []suggestion{rule("Edit", "src/**")}, &mask.Masker{}); got != "" {
+		t.Error("a rule on files was offered")
+	}
+}
+
+// A change of mode reaches the running turn, and answers nothing that already waits.
+func TestTheModeChangesDuringATurn(t *testing.T) {
+	s := newSetup(t)
+	s.m.Start(id, "~/code/api", false, "ask-mode", "default", "ask")
+	s.waitEntry(KindApproval, 1)
+	s.m.Mode(id, "accept-all")
+	heard := s.waitEntry(KindText, 1)
+	if heard.Text != "mode bypassPermissions" {
+		t.Errorf("claude heard %q", heard.Text)
+	}
+	if entries := s.m.Pending(); kindsOf(entries) != "prompt,approval,text" || s.m.Idle() {
+		t.Fatalf("it no longer waits: %+v", entries)
+	}
+	s.m.Answer(id, "req-1", false, false)
+	s.waitTurns(id, 1)
+	// Nothing runs: the next message brings its own mode.
+	s.m.Mode(id, "plan")
+}
+
+func kindsOf(all []Numbered) string {
+	var entries []Entry
+	for _, n := range all {
+		entries = append(entries, n.Entry)
+	}
+	return kinds(entries)
 }
 
 func TestAWithdrawnApproval(t *testing.T) {
@@ -201,12 +385,12 @@ func TestStopWhileAnApprovalWaits(t *testing.T) {
 	s.m.Start(id, "~/code/api", false, "ask", "default", "plan")
 	s.waitEntry(KindApproval, 1)
 	s.m.Stop(id)
-	s.m.Answer(id, "req-1", true)
+	s.m.Answer(id, "req-1", true, false)
 	entries := s.waitTurns(id, 1)
 	if got := kinds(entries); got != "prompt,approval,turn" || entries[2].Status != StatusStopped {
 		t.Fatalf("kinds %s: %+v", got, entries)
 	}
-	s.m.Answer(id, "req-1", true)
+	s.m.Answer(id, "req-1", true, false)
 	if got := len(s.m.Pending()); got != 3 {
 		t.Errorf("%d entries after a late answer", got)
 	}
@@ -217,7 +401,7 @@ func TestAnApprovalAfterABackgroundTask(t *testing.T) {
 	s := newSetup(t)
 	s.m.Start(id, "~/code/api", false, "ask-late", "default", "accept-all")
 	s.waitEntry(KindApproval, 1)
-	s.m.Answer(id, "req-1", true)
+	s.m.Answer(id, "req-1", true, false)
 	entries := s.waitTurns(id, 1)
 	if got := texts(entries); !strings.Contains(got, "req-1 allow") {
 		t.Errorf("claude heard %q", got)

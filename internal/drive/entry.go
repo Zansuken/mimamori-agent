@@ -23,6 +23,13 @@ const (
 	MaxTurnError  = 1_000
 	MaxRequest    = 16_000
 	MaxReason     = 1_000
+	MaxQuestions  = 4
+	MaxOptions    = 10
+	MaxQuestion   = 2_000
+	MaxLabel      = 200
+	MaxDescribed  = 1_000
+	MaxAnswer     = 16_000
+	MaxAlways     = 200
 	MaxEntries    = 100_000
 	MaxImages     = 5
 	MaxImageBytes = 5 << 20
@@ -50,6 +57,9 @@ const (
 	// A tool call waiting for the member's go-ahead, and what became of it (MIM-93).
 	KindApproval = "approval"
 	KindAnswer   = "approval-answer"
+	// The agent's questions, and the member's answers (MIM-75).
+	KindQuestion       = "question"
+	KindQuestionAnswer = "question-answer"
 
 	AnswerApproved  = "approved"
 	AnswerDenied    = "denied"
@@ -63,7 +73,7 @@ const (
 // Models and modes a turn may use (packages/protocol ThreadModel, ThreadMode).
 var (
 	Models = []string{"default", "opus", "sonnet", "haiku"}
-	Modes  = []string{"plan", "accept-all"}
+	Modes  = []string{"ask", "accept-edits", "plan", "accept-all"}
 	// ImageTypes are the images a prompt may carry (packages/protocol ThreadImageType).
 	ImageTypes = []string{"image/png", "image/jpeg", "image/webp", "image/gif"}
 )
@@ -76,6 +86,38 @@ type Image struct {
 
 // ValidImage checks a reference: an id the server made, and a type Claude Code reads.
 func ValidImage(image Image) bool { return ValidID(image.ID) && oneOf(image.Type, ImageTypes) }
+
+// Question is one the agent asks (packages/protocol ThreadQuestion), and Option one of its choices.
+type Question struct {
+	Question string   `json:"question"`
+	Multiple bool     `json:"multiple"`
+	Options  []Option `json:"options"`
+}
+
+// Option is a choice of a Question.
+type Option struct {
+	Label       string `json:"label"`
+	Description string `json:"description"`
+}
+
+// Reply is the member's answer to one question: the options picked, by place, their own words, or both.
+type Reply struct {
+	Choices []int
+	Text    string
+}
+
+// ValidReply checks a reply's bounds; the question's own number of options is checked where it waits.
+func ValidReply(reply Reply) bool {
+	if len(reply.Choices) > MaxOptions || Length(reply.Text) > MaxAnswer {
+		return false
+	}
+	for _, choice := range reply.Choices {
+		if choice < 0 || choice >= MaxOptions {
+			return false
+		}
+	}
+	return len(reply.Choices) > 0 || reply.Text != ""
+}
 
 // Entry is one entry of a driven thread. Kind says which fields it carries; it marshals exactly as packages/protocol's
 // ThreadEntry, fields in its order.
@@ -101,8 +143,13 @@ type Entry struct {
 	Request string
 	Cut     bool
 	Reason  *string
+	// Always is the start of the commands an approval may cover from now on, or "" when it covers only this one.
+	Always string
 	// Answer is an approval's answer.
 	Answer string
+	// Questions are a question's, and Answers what the member answered, one text each; none when it was withdrawn.
+	Questions []Question
+	Answers   []string
 	// IsError is a tool result's `error`.
 	IsError bool
 	// Status and Error are a turn's: Error is nil unless it failed.
@@ -155,7 +202,26 @@ func (e Entry) MarshalJSON() ([]byte, error) {
 			Request string  `json:"request"`
 			Cut     bool    `json:"cut"`
 			Reason  *string `json:"reason"`
-		}{e.Kind, e.At, e.ID, e.Name, e.Request, e.Cut, e.Reason})
+			Always  string  `json:"always,omitempty"`
+		}{e.Kind, e.At, e.ID, e.Name, e.Request, e.Cut, e.Reason, e.Always})
+	case KindQuestion:
+		return json.Marshal(struct {
+			Kind      string     `json:"kind"`
+			At        string     `json:"at"`
+			ID        string     `json:"id"`
+			Questions []Question `json:"questions"`
+		}{e.Kind, e.At, e.ID, e.Questions})
+	case KindQuestionAnswer:
+		answers := e.Answers
+		if answers == nil {
+			answers = []string{}
+		}
+		return json.Marshal(struct {
+			Kind    string   `json:"kind"`
+			At      string   `json:"at"`
+			ID      string   `json:"id"`
+			Answers []string `json:"answers"`
+		}{e.Kind, e.At, e.ID, answers})
 	case KindAnswer:
 		return json.Marshal(struct {
 			Kind   string `json:"kind"`
@@ -177,30 +243,33 @@ func (e Entry) MarshalJSON() ([]byte, error) {
 // UnmarshalJSON reads an entry back from the journal.
 func (e *Entry) UnmarshalJSON(raw []byte) error {
 	var v struct {
-		Kind    string          `json:"kind"`
-		At      string          `json:"at"`
-		Text    string          `json:"text"`
-		Model   string          `json:"model"`
-		Mode    string          `json:"mode"`
-		Images  []Image         `json:"images"`
-		ID      string          `json:"id"`
-		Name    string          `json:"name"`
-		Summary string          `json:"summary"`
-		Input   string          `json:"input"`
-		Output  string          `json:"output"`
-		Request string          `json:"request"`
-		Cut     bool            `json:"cut"`
-		Reason  *string         `json:"reason"`
-		Answer  string          `json:"answer"`
-		Status  string          `json:"status"`
-		Error   json.RawMessage `json:"error"`
+		Kind      string          `json:"kind"`
+		At        string          `json:"at"`
+		Text      string          `json:"text"`
+		Model     string          `json:"model"`
+		Mode      string          `json:"mode"`
+		Images    []Image         `json:"images"`
+		ID        string          `json:"id"`
+		Name      string          `json:"name"`
+		Summary   string          `json:"summary"`
+		Input     string          `json:"input"`
+		Output    string          `json:"output"`
+		Request   string          `json:"request"`
+		Cut       bool            `json:"cut"`
+		Reason    *string         `json:"reason"`
+		Always    string          `json:"always"`
+		Answer    string          `json:"answer"`
+		Questions []Question      `json:"questions"`
+		Answers   []string        `json:"answers"`
+		Status    string          `json:"status"`
+		Error     json.RawMessage `json:"error"`
 	}
 	if err := json.Unmarshal(raw, &v); err != nil {
 		return err
 	}
 	*e = Entry{Kind: v.Kind, At: v.At, Text: v.Text, Model: v.Model, Mode: v.Mode, Images: v.Images, ID: v.ID, Name: v.Name,
 		Summary: v.Summary, Input: v.Input, Output: v.Output, Request: v.Request, Cut: v.Cut, Reason: v.Reason,
-		Answer: v.Answer, Status: v.Status}
+		Always: v.Always, Answer: v.Answer, Questions: v.Questions, Answers: v.Answers, Status: v.Status}
 	switch v.Kind {
 	case KindToolResult:
 		return json.Unmarshal(v.Error, &e.IsError)

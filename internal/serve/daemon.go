@@ -429,7 +429,13 @@ func runThreadCommand(opts Options, threads *drive.Manager, command Command) {
 		threads.Stop(command.Thread)
 	case "thread-answer":
 		opts.Log("thread %s: answer", command.Thread)
-		threads.Answer(command.Thread, command.Approval, command.Approve)
+		threads.Answer(command.Thread, command.Approval, command.Approve, command.Always)
+	case "thread-reply":
+		opts.Log("thread %s: reply", command.Thread)
+		threads.Reply(command.Thread, command.Question, command.Answers)
+	case "thread-mode":
+		opts.Log("thread %s: mode", command.Thread)
+		threads.Mode(command.Thread, command.Mode)
 	case "thread-ack":
 		threads.Ack(command.Thread, command.Seq)
 	}

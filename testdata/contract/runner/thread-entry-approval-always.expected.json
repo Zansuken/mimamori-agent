@@ -1,0 +1,15 @@
+{
+  "type": "thread-entry",
+  "thread": "0b9d6c1e-2f4a-4f0e-9a51-7f3c2d1e8a90",
+  "seq": 2,
+  "entry": {
+    "kind": "approval",
+    "at": "2026-12-16T14:02:03.000Z",
+    "id": "82eae301-6c29-4b42-9faf-b7b2d248aa4e",
+    "name": "Bash",
+    "request": "pnpm test --filter auth",
+    "cut": false,
+    "reason": null,
+    "always": "pnpm test"
+  }
+}

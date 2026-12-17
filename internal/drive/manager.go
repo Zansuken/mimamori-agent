@@ -77,6 +77,8 @@ type thread struct {
 	stopping bool
 	cmd      *exec.Cmd
 	done     chan struct{}
+	// mode is the running turn's permission mode, as the member last set it.
+	mode string
 	// stdin is the running turn's, and asks the requests it waits on, the first one shown (approvals.go).
 	stdin *feeder
 	asks  []ask
@@ -359,6 +361,7 @@ func (m *Manager) run(t *thread, msg message) {
 func (m *Manager) turn(t *thread, msg message) (string, string) {
 	m.mu.Lock()
 	m.emit(t, Entry{Kind: KindPrompt, At: stamp(m.opts.Now()), Text: cut(t.masker.Text(msg.text), MaxText), Model: msg.model, Mode: msg.mode, Images: msg.images})
+	t.mode = msg.mode
 	st := t.state
 	m.mu.Unlock()
 	if st.Lost {
@@ -383,11 +386,13 @@ func (m *Manager) turn(t *thread, msg message) (string, string) {
 	if msg.model != "default" {
 		args = append(args, "--model", msg.model)
 	}
-	permission := "plan"
-	if msg.mode == "accept-all" {
-		permission = "bypassPermissions"
+	args = append(args, "--permission-mode", claudeMode(msg.mode), "--input-format", "stream-json", "--permission-prompt-tool", "stdio")
+	if os.Geteuid() != 0 {
+		// Allows a later change to "Accept everything" during the turn, and turns nothing on by itself. Claude Code refuses
+		// to start with it as root.
+		args = append(args, "--allow-dangerously-skip-permissions")
 	}
-	args = append(args, "--permission-mode", permission, "--input-format", "stream-json", "--permission-prompt-tool", "stdio")
+	args = append(args, m.lastingArgs(st.Path)...)
 	if st.Started {
 		args = append(args, "--resume", t.id)
 	} else {
@@ -422,6 +427,10 @@ func (m *Manager) turn(t *thread, msg message) (string, string) {
 	done := make(chan struct{})
 	t.cmd, t.done, t.stdin = cmd, done, feed(stdin)
 	t.stdin.send(prompt)
+	if t.mode != msg.mode {
+		// Changed while the turn was being set up.
+		t.stdin.send(modeLine(t.mode))
+	}
 	listen := &listener{stdin: t.stdin, linger: lingerAfterTasks}
 	m.mu.Unlock()
 	defer listen.end()

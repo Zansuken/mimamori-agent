@@ -79,7 +79,7 @@ func playClaude(dir, prompt string, stdin *bufio.Reader) int {
 	envPath := filepath.Join(dir, ".env")
 	say := func(v string) { fmt.Println(v) }
 	switch strings.Fields(prompt + " reply")[0] {
-	case "ask", "ask-two", "ask-question", "ask-withdrawn", "ask-late":
+	case "ask", "ask-two", "ask-question", "ask-withdrawn", "ask-late", "ask-plan", "ask-odd", "ask-lasting", "ask-mode":
 		return playAsks(prompt, stdin)
 	case "reply":
 		say(`{"type":"system","subtype":"init","session_id":"x","tools":["Read"]}`)
@@ -245,7 +245,7 @@ func TestATurnBecomesEntries(t *testing.T) {
 		t.Fatalf("calls %+v", calls)
 	}
 	want := []string{"--print", "--output-format", "stream-json", "--verbose", "--model", "sonnet", "--permission-mode", "bypassPermissions",
-		"--input-format", "stream-json", "--permission-prompt-tool", "stdio", "--session-id", id}
+		"--input-format", "stream-json", "--permission-prompt-tool", "stdio", "--allow-dangerously-skip-permissions", "--session-id", id}
 	if strings.Join(calls[0].Args, " ") != strings.Join(want, " ") {
 		t.Errorf("args %q", calls[0].Args)
 	}
@@ -272,7 +272,7 @@ func TestTheNextTurnResumes(t *testing.T) {
 		t.Fatalf("calls %d", len(calls))
 	}
 	want := []string{"--print", "--output-format", "stream-json", "--verbose", "--permission-mode", "plan",
-		"--input-format", "stream-json", "--permission-prompt-tool", "stdio", "--resume", id}
+		"--input-format", "stream-json", "--permission-prompt-tool", "stdio", "--allow-dangerously-skip-permissions", "--resume", id}
 	if strings.Join(calls[1].Args, " ") != strings.Join(want, " ") {
 		t.Errorf("args %q", calls[1].Args)
 	}

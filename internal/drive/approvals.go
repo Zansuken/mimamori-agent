@@ -7,9 +7,11 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/Zansuken/mimamori-agent/internal/mask"
 )
 
-// Approvals (MIM-93, decision 0075): with `--permission-prompt-tool stdio`, Claude Code writes a `can_use_tool` request
+// Approvals (MIM-93, decision 0075), questions and plans (MIM-75): with `--permission-prompt-tool stdio`, Claude Code writes a `can_use_tool` request
 // on stdout when a tool call needs its person, and waits for the answer on stdin. Each becomes an `approval` entry, one
 // at a time per thread, and only the member's answer lets the call go ahead: nothing here approves by itself.
 
@@ -19,7 +21,9 @@ const lingerAfterTasks = 30 * time.Second
 
 const (
 	deniedByMember = "The member denied this request in Mimamori."
-	askInReply     = "Mimamori can't show this yet. Write the question, or the whole plan, in your reply and end your turn: " +
+	planDenied     = "The member did not approve this plan. Ask what to change in your reply and end your turn: they answer with " +
+		"their next message."
+	askInReply = "Mimamori can't show this. Write the question, or the whole plan, in your reply and end your turn: " +
 		"the member answers with their next message."
 )
 
@@ -32,15 +36,43 @@ type control struct {
 		Tool    string          `json:"tool_name"`
 		Input   json.RawMessage `json:"input"`
 		Reason  string          `json:"decision_reason"`
+		// ReasonType is what asked: `hook` or `rule` for the machine's own, which no lasting approval silences.
+		ReasonType  string       `json:"decision_reason_type"`
+		Suggestions []suggestion `json:"permission_suggestions"`
 		// NeedsPerson is a tool that is itself a question to the person, not a call to allow.
 		NeedsPerson bool `json:"requires_user_interaction"`
 	} `json:"request"`
+	Response struct {
+		Subtype string `json:"subtype"`
+	} `json:"response"`
 }
+
+// suggestion is a permission Claude Code proposes to keep with an approval.
+type suggestion struct {
+	Type     string `json:"type"`
+	Behavior string `json:"behavior"`
+	Rules    []struct {
+		Tool    string `json:"toolName"`
+		Content string `json:"ruleContent"`
+	} `json:"rules"`
+}
+
+// Claude Code's own tools that are a question to the person: handing over a plan, and asking.
+const (
+	planTool     = "ExitPlanMode"
+	questionTool = "AskUserQuestion"
+)
 
 // ask is a request waiting for the member.
 type ask struct {
 	id, tool, reason string
 	input            json.RawMessage
+	// plan is a plan's text.
+	plan string
+	// questions are the agent's, as it wrote them: their answers are named by their text.
+	questions []Question
+	// rule is what "Don't ask again" keeps, as a permission rule's content, and always the start of commands it covers.
+	rule, always string
 }
 
 // control takes a line of the control channel, and says whether the line was one.
@@ -57,12 +89,26 @@ func (m *Manager) control(t *thread, raw []byte) bool {
 		switch {
 		case r.Subtype != "can_use_tool":
 			t.stdin.send(controlError(line.RequestID, "not supported"))
-		case r.NeedsPerson || r.Tool == "AskUserQuestion" || r.Tool == "ExitPlanMode":
-			t.stdin.send(controlAnswer(line.RequestID, nil, askInReply))
 		case !ValidApproval(line.RequestID) || r.Tool == "" || len(r.Tool) > maxToolName:
 			t.stdin.send(controlAnswer(line.RequestID, nil, "Mimamori could not show this request."))
 		default:
-			t.asks = append(t.asks, ask{line.RequestID, r.Tool, r.Reason, r.Input})
+			a := ask{id: line.RequestID, tool: r.Tool, reason: r.Reason, input: r.Input}
+			switch {
+			case r.Tool == planTool:
+				a.plan = planText(r.Input)
+			case r.Tool == questionTool:
+				a.questions = questionsOf(r.Input)
+			case !r.NeedsPerson:
+				if r.ReasonType != "hook" && r.ReasonType != "rule" {
+					a.rule, a.always = lastingRule(r.Tool, r.Suggestions, &t.masker)
+				}
+			}
+			if (r.NeedsPerson || r.Tool == planTool || r.Tool == questionTool) && a.plan == "" && a.questions == nil {
+				// A question in a shape Mimamori has no card for.
+				t.stdin.send(controlAnswer(line.RequestID, nil, askInReply))
+				return true
+			}
+			t.asks = append(t.asks, a)
 			if len(t.asks) == 1 {
 				m.showAsk(t)
 			}
@@ -74,7 +120,7 @@ func (m *Manager) control(t *thread, raw []byte) bool {
 		for i, a := range t.asks {
 			if a.id == line.RequestID {
 				if i == 0 {
-					m.endAsk(t, AnswerWithdrawn)
+					m.endAsk(t, withdrawn(t.asks[0]))
 				} else {
 					t.asks = append(t.asks[:i:i], t.asks[i+1:]...)
 				}
@@ -83,32 +129,163 @@ func (m *Manager) control(t *thread, raw []byte) bool {
 		}
 		return true
 	case "control_response":
+		// Its answer to a change of mode (Mode): a refusal, as a policy of the machine's may give, leaves the mode as it was.
+		if line.Response.Subtype == "error" {
+			m.opts.Log("thread %s: Claude Code refused the new mode", t.id)
+		}
 		return true
 	}
 	return false
 }
 
-// Answer is the member's answer to the approval the thread waits on. One to any other approval changes nothing.
-func (m *Manager) Answer(id, approval string, approve bool) {
+// asked is the thread whose shown request is this one, or nil: an answer to any other changes nothing. Called with the
+// lock held.
+func (m *Manager) asked(id, request string) *thread {
+	t, ok := m.threads[id]
+	if !ok || m.closing || t.stopping || t.stdin == nil || len(t.asks) == 0 || t.asks[0].id != request {
+		m.opts.Log("thread %s: an answer to nothing waiting", id)
+		return nil
+	}
+	return t
+}
+
+// Answer is the member's answer to the approval the thread waits on. `always` approves the commands it covers too, for
+// the turn and for every later one in the project's folder.
+func (m *Manager) Answer(id, approval string, approve, always bool) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	t := m.asked(id, approval)
+	if t == nil || t.asks[0].questions != nil {
+		return
+	}
+	a := t.asks[0]
+	if !approve {
+		words := deniedByMember
+		if a.plan != "" {
+			words = planDenied
+		}
+		t.stdin.send(controlAnswer(approval, nil, words))
+		m.endAsk(t, Entry{Kind: KindAnswer, ID: a.id, Answer: AnswerDenied})
+		return
+	}
+	var keep []any
+	switch {
+	case a.plan != "":
+		// The plan goes ahead, one approval at a time, unless the member already picked another mode.
+		if t.mode == "plan" {
+			t.mode = "ask"
+		}
+		for i := range t.queue {
+			if t.queue[i].mode == "plan" {
+				t.queue[i].mode = t.mode
+			}
+		}
+		keep = append(keep, map[string]string{"type": "setMode", "mode": claudeMode(t.mode), "destination": "session"})
+	case always && a.rule != "":
+		if err := m.allow(t.state.Path, a.tool, a.rule); err != nil {
+			m.opts.Log("thread %s: could not keep a lasting approval: %v", id, err)
+		}
+		keep = append(keep, map[string]any{"type": "addRules", "behavior": "allow", "destination": "session",
+			"rules": []map[string]string{{"toolName": a.tool, "ruleContent": a.rule}}})
+	}
+	t.stdin.send(controlAnswer(approval, a.input, "", keep...))
+	m.endAsk(t, Entry{Kind: KindAnswer, ID: a.id, Answer: AnswerApproved})
+}
+
+// Reply is the member's answers to the questions the thread waits on, one per question.
+func (m *Manager) Reply(id, question string, replies []Reply) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	t := m.asked(id, question)
+	if t == nil {
+		return
+	}
+	a := t.asks[0]
+	if len(a.questions) == 0 || len(replies) != len(a.questions) {
+		m.opts.Log("thread %s: answers that do not match its questions", id)
+		return
+	}
+	answers := map[string]string{}
+	var shown []string
+	for i, reply := range replies {
+		q := a.questions[i]
+		if !ValidReply(reply) || (!q.Multiple && len(reply.Choices) > 1) {
+			m.opts.Log("thread %s: an answer its question does not offer", id)
+			return
+		}
+		var parts []string
+		for _, choice := range reply.Choices {
+			if choice >= len(q.Options) {
+				m.opts.Log("thread %s: an answer its question does not offer", id)
+				return
+			}
+			parts = append(parts, q.Options[choice].Label)
+		}
+		if reply.Text != "" {
+			parts = append(parts, reply.Text)
+		}
+		answer := strings.Join(parts, ", ")
+		answers[q.Question] = answer
+		shown = append(shown, cut(t.masker.Text(answer), MaxAnswer))
+	}
+	var input map[string]any
+	if json.Unmarshal(a.input, &input) != nil {
+		return
+	}
+	input["answers"] = answers
+	raw, _ := json.Marshal(input)
+	t.stdin.send(controlAnswer(question, raw, ""))
+	m.endAsk(t, Entry{Kind: KindQuestionAnswer, ID: a.id, Answers: shown})
+}
+
+// Mode changes the thread's permission mode: the running turn's from its next action, and the waiting messages'. What
+// already waits for the member still does. With no turn running there is nothing to change: each message brings its mode.
+func (m *Manager) Mode(id, mode string) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	t, ok := m.threads[id]
-	if !ok || m.closing || t.stopping || t.stdin == nil || len(t.asks) == 0 || t.asks[0].id != approval {
-		m.opts.Log("thread %s: an answer to no waiting approval", id)
+	if !ok || !t.busy || m.closing {
 		return
 	}
-	if approve {
-		t.stdin.send(controlAnswer(approval, t.asks[0].input, ""))
-		m.endAsk(t, AnswerApproved)
-		return
+	t.mode = mode
+	for i := range t.queue {
+		t.queue[i].mode = mode
 	}
-	t.stdin.send(controlAnswer(approval, nil, deniedByMember))
-	m.endAsk(t, AnswerDenied)
+	if t.stdin != nil {
+		t.stdin.send(modeLine(mode))
+	}
+}
+
+func modeLine(mode string) []byte {
+	raw, _ := json.Marshal(map[string]any{"type": "control_request", "request_id": "mimamori-mode",
+		"request": map[string]string{"subtype": "set_permission_mode", "mode": claudeMode(mode)}})
+	return append(raw, '\n')
+}
+
+// claudeMode is Claude Code's name for a thread's mode.
+func claudeMode(mode string) string {
+	switch mode {
+	case "ask":
+		return "default"
+	case "accept-edits":
+		return "acceptEdits"
+	case "accept-all":
+		return "bypassPermissions"
+	}
+	return "plan"
+}
+
+func withdrawn(a ask) Entry {
+	if a.questions != nil {
+		return Entry{Kind: KindQuestionAnswer, ID: a.id}
+	}
+	return Entry{Kind: KindAnswer, ID: a.id, Answer: AnswerWithdrawn}
 }
 
 // endAsk journals what became of the first request, then shows the next. Called with the lock held.
-func (m *Manager) endAsk(t *thread, answer string) {
-	m.emit(t, Entry{Kind: KindAnswer, At: stamp(m.opts.Now()), ID: t.asks[0].id, Answer: answer})
+func (m *Manager) endAsk(t *thread, answer Entry) {
+	answer.At = stamp(m.opts.Now())
+	m.emit(t, answer)
 	t.asks = t.asks[1:]
 	if len(t.asks) > 0 {
 		m.showAsk(t)
@@ -118,12 +295,88 @@ func (m *Manager) endAsk(t *thread, answer string) {
 // showAsk journals the first waiting request. Called with the lock held.
 func (m *Manager) showAsk(t *thread) {
 	a := t.asks[0]
-	request := t.masker.Text(requestText(a.tool, a.input))
-	entry := Entry{Kind: KindApproval, At: stamp(m.opts.Now()), ID: a.id, Name: a.tool, Request: cut(request, MaxRequest), Cut: Length(request) > MaxRequest}
+	if a.questions != nil {
+		entry := Entry{Kind: KindQuestion, At: stamp(m.opts.Now()), ID: a.id}
+		for _, q := range a.questions {
+			entry.Questions = append(entry.Questions, shownQuestion(q, &t.masker))
+		}
+		m.emit(t, entry)
+		return
+	}
+	text := a.plan
+	if text == "" {
+		text = requestText(a.tool, a.input)
+	}
+	request := t.masker.Text(text)
+	entry := Entry{Kind: KindApproval, At: stamp(m.opts.Now()), ID: a.id, Name: a.tool, Request: cut(request, MaxRequest), Cut: Length(request) > MaxRequest, Always: a.always}
 	if reason := cut(strings.TrimSpace(t.masker.Text(a.reason)), MaxReason); reason != "" {
 		entry.Reason = &reason
 	}
 	m.emit(t, entry)
+}
+
+func planText(input json.RawMessage) string {
+	var fields struct {
+		Plan string `json:"plan"`
+	}
+	_ = json.Unmarshal(input, &fields)
+	return strings.TrimSpace(fields.Plan)
+}
+
+// questionsOf reads the agent's questions, nil when they are not in a shape the card shows.
+func questionsOf(input json.RawMessage) []Question {
+	var fields struct {
+		Questions []struct {
+			Question string   `json:"question"`
+			Multiple bool     `json:"multiSelect"`
+			Options  []Option `json:"options"`
+		} `json:"questions"`
+	}
+	if json.Unmarshal(input, &fields) != nil || len(fields.Questions) == 0 || len(fields.Questions) > MaxQuestions {
+		return nil
+	}
+	var questions []Question
+	for _, q := range fields.Questions {
+		if strings.TrimSpace(q.Question) == "" || len(q.Options) > MaxOptions {
+			return nil
+		}
+		for _, option := range q.Options {
+			if strings.TrimSpace(option.Label) == "" {
+				return nil
+			}
+		}
+		questions = append(questions, Question{q.Question, q.Multiple, q.Options})
+	}
+	return questions
+}
+
+// shownQuestion is a question as the thread keeps it: masked, and within the contract's bounds.
+func shownQuestion(q Question, masker *mask.Masker) Question {
+	shown := Question{Question: cutMarked(masker.Text(q.Question), MaxQuestion), Multiple: q.Multiple, Options: []Option{}}
+	for _, option := range q.Options {
+		shown.Options = append(shown.Options, Option{
+			cutMarked(masker.Text(option.Label), MaxLabel), cutMarked(masker.Text(option.Description), MaxDescribed),
+		})
+	}
+	return shown
+}
+
+// lastingRule is the one permission rule Claude Code proposes to keep for a command, and the start of the commands it
+// covers, in words. Both empty when it proposes none, or one the card could not say in full.
+func lastingRule(tool string, suggestions []suggestion, masker *mask.Masker) (rule, always string) {
+	if (tool != "Bash" && tool != "PowerShell") || len(suggestions) != 1 {
+		return "", ""
+	}
+	s := suggestions[0]
+	if s.Type != "addRules" || s.Behavior != "allow" || len(s.Rules) != 1 || s.Rules[0].Tool != tool {
+		return "", ""
+	}
+	rule = s.Rules[0].Content
+	always = strings.TrimSpace(strings.TrimSuffix(strings.TrimSuffix(rule, ":*"), " *"))
+	if always == "" || Length(always) > MaxAlways || strings.ContainsAny(always, "*()\\\n\r") || masker.Text(always) != always {
+		return "", ""
+	}
+	return rule, always
 }
 
 // requestText is what a call asks for, whole: a command as it is when nothing else changes what it does, else the
@@ -154,8 +407,9 @@ func requestText(tool string, input json.RawMessage) string {
 	return out.String()
 }
 
-// controlAnswer lets the call go ahead with its own input, or refuses it with the message when input is nil.
-func controlAnswer(id string, input json.RawMessage, message string) []byte {
+// controlAnswer lets the call go ahead with its own input, and with it the permissions to keep, or refuses it with the
+// message when input is nil.
+func controlAnswer(id string, input json.RawMessage, message string, keep ...any) []byte {
 	var answer any = struct {
 		Behavior string `json:"behavior"`
 		Message  string `json:"message"`
@@ -164,7 +418,8 @@ func controlAnswer(id string, input json.RawMessage, message string) []byte {
 		answer = struct {
 			Behavior string          `json:"behavior"`
 			Input    json.RawMessage `json:"updatedInput"`
-		}{"allow", input}
+			Keep     []any           `json:"updatedPermissions,omitempty"`
+		}{"allow", input, keep}
 	}
 	return controlLine(map[string]any{"subtype": "success", "request_id": id, "response": answer})
 }
