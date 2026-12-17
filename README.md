@@ -120,7 +120,7 @@ the hook neither knows nor waits on it.
 
 When Claude Code needs your go-ahead in a driven thread (a hook or a rule that asks, a command in Plan mode), the
 request shows in the thread with Approve and Deny, and waits: only your answer lets it go ahead (decision 0075). Its own
-questions are declined for now, and it writes them in its reply.
+questions and its plans wait there for your answer too (decision 0076).
 
 After an update of `mima`, the service starts again by itself on the new version, within a minute, once no thread works
 on this machine (decision 0074). A service started by 0.1.16 or 0.1.17 does not: run `mima serve enable` once.
