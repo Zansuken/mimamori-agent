@@ -3,6 +3,7 @@ package drive
 import (
 	"bufio"
 	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -35,6 +36,8 @@ type Options struct {
 	Links func() []string
 	// Claude finds the `claude` executable. Default: on the PATH, else where its installers put it.
 	Claude func() (string, error)
+	// Image downloads an image of a thread's prompt (decision 0073), until ctx ends. Nil: no image can be had.
+	Image func(ctx context.Context, thread, image string) ([]byte, error)
 	// Git runs git with args; its error is git's first line on stderr.
 	Git func(args ...string) error
 	Now func() time.Time
@@ -59,7 +62,10 @@ type state struct {
 	Lost bool `json:"lost,omitempty"`
 }
 
-type message struct{ text, model, mode string }
+type message struct {
+	text, model, mode string
+	images            []Image
+}
 
 type thread struct {
 	id      string
@@ -71,6 +77,8 @@ type thread struct {
 	stopping bool
 	cmd      *exec.Cmd
 	done     chan struct{}
+	// cancel ends the download of the turn's images, while one runs.
+	cancel context.CancelFunc
 	// masker remembers what was masked in the thread, so a value masked once never leaves later (kept in memory only).
 	masker mask.Masker
 }
@@ -94,6 +102,9 @@ func Open(opts Options) (*Manager, error) {
 	if opts.Claude == nil {
 		home := opts.Home
 		opts.Claude = func() (string, error) { return findClaude(home) }
+	}
+	if opts.Image == nil {
+		opts.Image = func(context.Context, string, string) ([]byte, error) { return nil, errors.New("no download") }
 	}
 	if opts.Git == nil {
 		opts.Git = runGit
@@ -158,7 +169,7 @@ func (m *Manager) Pending() []Numbered {
 
 // Start begins a thread in the folder linked at path (home-relative), or in a new worktree made from it, with its
 // first prompt. A thread already on this machine is left as it is.
-func (m *Manager) Start(id, path string, worktree bool, prompt, model, mode string) {
+func (m *Manager) Start(id, path string, worktree bool, prompt, model, mode string, images ...Image) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	if m.closing {
@@ -170,11 +181,11 @@ func (m *Manager) Start(id, path string, worktree bool, prompt, model, mode stri
 	}
 	t := &thread{id: id, state: state{Path: path, Worktree: worktree}}
 	m.threads[id] = t
-	m.begin(t, message{prompt, model, mode})
+	m.begin(t, message{prompt, model, mode, images})
 }
 
 // Send is the member's next message: it waits for the running turn if any, else starts a turn.
-func (m *Manager) Send(id, text, model, mode string) {
+func (m *Manager) Send(id, text, model, mode string, images ...Image) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	if m.closing {
@@ -186,10 +197,10 @@ func (m *Manager) Send(id, text, model, mode string) {
 		m.threads[id] = t
 	}
 	if t.busy {
-		t.queue = append(t.queue, message{text, model, mode})
+		t.queue = append(t.queue, message{text, model, mode, images})
 		return
 	}
-	m.begin(t, message{text, model, mode})
+	m.begin(t, message{text, model, mode, images})
 }
 
 // Stop ends the thread's running turn, `stopped`, and drops the messages waiting after it.
@@ -219,6 +230,9 @@ func (m *Manager) stop(t *thread) {
 	}
 	t.stopping = true
 	t.queue = nil
+	if t.cancel != nil {
+		t.cancel()
+	}
 	if t.cmd != nil {
 		go killTree(t.cmd, t.done)
 	}
@@ -240,6 +254,9 @@ func (m *Manager) Close() {
 	m.closing = true
 	for _, t := range m.threads {
 		t.queue = nil
+		if t.cancel != nil {
+			t.cancel()
+		}
 		if t.cmd != nil {
 			go killTree(t.cmd, t.done)
 		}
@@ -326,7 +343,7 @@ func (m *Manager) run(t *thread, msg message) {
 // turn ended, and why if it failed.
 func (m *Manager) turn(t *thread, msg message) (string, string) {
 	m.mu.Lock()
-	m.emit(t, Entry{Kind: KindPrompt, At: stamp(m.opts.Now()), Text: cut(t.masker.Text(msg.text), MaxText), Model: msg.model, Mode: msg.mode})
+	m.emit(t, Entry{Kind: KindPrompt, At: stamp(m.opts.Now()), Text: cut(t.masker.Text(msg.text), MaxText), Model: msg.model, Mode: msg.mode, Images: msg.images})
 	st := t.state
 	m.mu.Unlock()
 	if st.Lost {
@@ -361,9 +378,19 @@ func (m *Manager) turn(t *thread, msg message) (string, string) {
 	} else {
 		args = append(args, "--session-id", t.id)
 	}
+	var stdin io.Reader = strings.NewReader(msg.text)
+	if len(msg.images) > 0 {
+		line, err := m.withImages(t, msg)
+		if err != nil {
+			m.opts.Log("thread %s: an image was not downloaded: %v", t.id, err)
+			return StatusFailed, noImage
+		}
+		stdin = bytes.NewReader(line)
+		args = append(args, "--input-format", "stream-json")
+	}
 	cmd := exec.Command(claude, args...)
 	cmd.Dir = dir
-	cmd.Stdin = strings.NewReader(msg.text)
+	cmd.Stdin = stdin
 	out, in := io.Pipe()
 	cmd.Stdout = in
 	cmd.WaitDelay = 5 * time.Second
@@ -429,6 +456,55 @@ func (m *Manager) turn(t *thread, msg message) (string, string) {
 	return StatusFailed, noResultError
 }
 
+// withImages downloads the message's images and makes the one line Claude Code reads with --input-format stream-json:
+// a user message with the images, then the text if any. Stop and Close end the download.
+func (m *Manager) withImages(t *thread, msg message) ([]byte, error) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	m.mu.Lock()
+	if t.stopping || m.closing {
+		m.mu.Unlock()
+		return nil, context.Canceled
+	}
+	t.cancel = cancel
+	m.mu.Unlock()
+	defer func() {
+		m.mu.Lock()
+		t.cancel = nil
+		m.mu.Unlock()
+	}()
+	type source struct {
+		Type      string `json:"type"`
+		MediaType string `json:"media_type"`
+		Data      []byte `json:"data"`
+	}
+	type block struct {
+		Type   string  `json:"type"`
+		Text   string  `json:"text,omitempty"`
+		Source *source `json:"source,omitempty"`
+	}
+	type content struct {
+		Role    string  `json:"role"`
+		Content []block `json:"content"`
+	}
+	blocks := make([]block, 0, len(msg.images)+1)
+	for _, image := range msg.images {
+		raw, err := m.opts.Image(ctx, t.id, image.ID)
+		if err != nil {
+			return nil, err
+		}
+		blocks = append(blocks, block{Type: "image", Source: &source{"base64", image.Type, raw}})
+	}
+	if msg.text != "" {
+		blocks = append(blocks, block{Type: "text", Text: msg.text})
+	}
+	line, err := json.Marshal(struct {
+		Type    string  `json:"type"`
+		Message content `json:"message"`
+	}{"user", content{"user", blocks}})
+	return append(line, '\n'), err
+}
+
 // prepare finds the thread's folder: the one linked at path, or a new worktree made from it.
 func (m *Manager) prepare(id, path string, worktree bool) (string, string) {
 	linked := false
@@ -477,7 +553,7 @@ func (m *Manager) emit(t *thread, entry Entry) {
 			entry.Error = &line
 		}
 	case KindPrompt:
-		if entry.Text == "" {
+		if entry.Text == "" && len(entry.Images) == 0 {
 			return
 		}
 	}

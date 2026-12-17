@@ -2,6 +2,15 @@
 
 What each `mima` release changes in what leaves the machine, and how it behaves.
 
+## Unreleased (0.1.17)
+
+- **Images in driven threads (MIM-90, decision 0073).** Nothing new leaves the machine but the ids and types of the
+  images a prompt came with. How it behaves: a prompt may carry up to five images (PNG, JPEG, WebP, GIF; 5 MB each),
+  with or without text. `mima serve` downloads them from Mimamori with the runner token, follows no redirect, keeps
+  them in memory only, and gives them to Claude Code with `--input-format stream-json`, still one process per turn. A
+  turn without images runs as before. Stop cancels a download; one that fails ends the turn failed with the reason.
+  Mimamori refuses an image for an older `mima`.
+
 ## 0.1.16 (2026-12-16)
 
 - **Driven threads (MIM-79, decisions 0065 and 0072).** What now leaves a driving machine: the content of a thread

@@ -22,6 +22,8 @@ const (
 	MaxOutput     = 16_000
 	MaxTurnError  = 1_000
 	MaxEntries    = 100_000
+	MaxImages     = 5
+	MaxImageBytes = 5 << 20
 	maxModelID    = 100
 	maxToolID     = 200
 	maxToolName   = 100
@@ -32,6 +34,7 @@ const (
 	notInstalled  = "Claude Code is not installed on this machine"
 	serveStopped  = "mima serve stopped during the turn"
 	noResultError = "Claude Code ended without a result"
+	noImage       = "Could not get an image from Mimamori"
 )
 
 // Entry kinds and turn statuses (packages/protocol ThreadEntry, TurnStatus).
@@ -51,7 +54,18 @@ const (
 var (
 	Models = []string{"default", "opus", "sonnet", "haiku"}
 	Modes  = []string{"plan", "accept-all"}
+	// ImageTypes are the images a prompt may carry (packages/protocol ThreadImageType).
+	ImageTypes = []string{"image/png", "image/jpeg", "image/webp", "image/gif"}
 )
+
+// Image is an image of a prompt, by reference (decision 0073): the daemon downloads it from Mimamori for its turn.
+type Image struct {
+	ID   string `json:"id"`
+	Type string `json:"type"`
+}
+
+// ValidImage checks a reference: an id the server made, and a type Claude Code reads.
+func ValidImage(image Image) bool { return ValidID(image.ID) && oneOf(image.Type, ImageTypes) }
 
 // Entry is one entry of a driven thread. Kind says which fields it carries; it marshals exactly as packages/protocol's
 // ThreadEntry, fields in its order.
@@ -63,8 +77,9 @@ type Entry struct {
 	Text string
 	// Model is a prompt's model code, or the model id a reply reports.
 	Model string
-	// Mode is a prompt's.
-	Mode string
+	// Mode and Images are a prompt's.
+	Mode   string
+	Images []Image
 	// ID names a tool call, and its result.
 	ID      string
 	Name    string
@@ -83,12 +98,13 @@ func (e Entry) MarshalJSON() ([]byte, error) {
 	switch e.Kind {
 	case KindPrompt:
 		return json.Marshal(struct {
-			Kind  string `json:"kind"`
-			At    string `json:"at"`
-			Text  string `json:"text"`
-			Model string `json:"model"`
-			Mode  string `json:"mode"`
-		}{e.Kind, e.At, e.Text, e.Model, e.Mode})
+			Kind   string  `json:"kind"`
+			At     string  `json:"at"`
+			Text   string  `json:"text"`
+			Model  string  `json:"model"`
+			Mode   string  `json:"mode"`
+			Images []Image `json:"images,omitempty"`
+		}{e.Kind, e.At, e.Text, e.Model, e.Mode, e.Images})
 	case KindText:
 		return json.Marshal(struct {
 			Kind  string `json:"kind"`
@@ -132,6 +148,7 @@ func (e *Entry) UnmarshalJSON(raw []byte) error {
 		Text    string          `json:"text"`
 		Model   string          `json:"model"`
 		Mode    string          `json:"mode"`
+		Images  []Image         `json:"images"`
 		ID      string          `json:"id"`
 		Name    string          `json:"name"`
 		Summary string          `json:"summary"`
@@ -143,7 +160,7 @@ func (e *Entry) UnmarshalJSON(raw []byte) error {
 	if err := json.Unmarshal(raw, &v); err != nil {
 		return err
 	}
-	*e = Entry{Kind: v.Kind, At: v.At, Text: v.Text, Model: v.Model, Mode: v.Mode, ID: v.ID, Name: v.Name,
+	*e = Entry{Kind: v.Kind, At: v.At, Text: v.Text, Model: v.Model, Mode: v.Mode, Images: v.Images, ID: v.ID, Name: v.Name,
 		Summary: v.Summary, Input: v.Input, Output: v.Output, Status: v.Status}
 	switch v.Kind {
 	case KindToolResult:

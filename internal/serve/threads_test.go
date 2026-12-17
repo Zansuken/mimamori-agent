@@ -19,7 +19,9 @@ const threadID = "0b9d6c1e-2f4a-4f0e-9a51-7f3c2d1e8a90"
 func TestThreadEntriesMatchTheContract(t *testing.T) {
 	failure := "claude exited with status 1"
 	for name, n := range map[string]drive.Numbered{
-		"prompt":      {Seq: 0, Entry: drive.Entry{Kind: "prompt", At: "2026-12-16T14:02:00.000Z", Text: "Fix the flaky login test", Model: "sonnet", Mode: "accept-all"}},
+		"prompt": {Seq: 0, Entry: drive.Entry{Kind: "prompt", At: "2026-12-16T14:02:00.000Z", Text: "Fix the flaky login test", Model: "sonnet", Mode: "accept-all"}},
+		"prompt-images": {Seq: 0, Entry: drive.Entry{Kind: "prompt", At: "2026-12-16T14:02:00.000Z", Model: "sonnet", Mode: "plan", Images: []drive.Image{
+			{ID: "3f1c9a52-6d1e-4b7a-8c20-5e9d4a7b1c36", Type: "image/png"}, {ID: "c81d4e2e-bcf2-4e1a-9d3b-2b7f0a6c5d18", Type: "image/jpeg"}}}},
 		"tool":        {Seq: 1, Entry: drive.Entry{Kind: "tool", At: "2026-12-16T14:02:03.000Z", ID: "toolu_01", Name: "Bash", Summary: "pnpm test --filter auth", Input: `{"command":"pnpm test --filter auth"}`}},
 		"tool-result": {Seq: 2, Entry: drive.Entry{Kind: "tool-result", At: "2026-12-16T14:02:09.000Z", ID: "toolu_01", Output: "Tests  12 passed (12)"}},
 		"text":        {Seq: 3, Entry: drive.Entry{Kind: "text", At: "2026-12-16T14:02:12.000Z", Text: "The test passes now.", Model: "claude-sonnet-5-5"}},

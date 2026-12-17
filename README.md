@@ -20,8 +20,9 @@ every fixture hides content in strings containing `SECRET`, and none may reach a
 where you enabled it, sends its content: prompts, replies, tool calls with their input and output (and, as they come,
 questions and approvals, and its diff). Mimamori keeps it encrypted with a key per team for 90 days.
 `mima` never sends a credential or your environment of its own accord; when the agent itself reads or prints a secret
-(a `.env` file, a key), `mima` masks the ones it recognizes before sending, as best it can. Agents you start yourself
-stay as above. See decisions 0065 and 0066.
+(a `.env` file, a key), `mima` masks the ones it recognizes before sending, as best it can. Images you attach to a
+prompt come from Mimamori to this machine and are not masked; `mima` sends back only their ids. Agents you start
+yourself stay as above. See decisions 0065, 0066 and 0073.
 
 **Shared chat, off by default.** When the team's owner allows agent chats and you turn on "Share my
 agents' chat" in the app, `mima` also sends your Claude Code, grok, Cursor, Codex, Gemini CLI and Antigravity sessions' prompts, the agent's text
@@ -127,6 +128,11 @@ replies, tool calls with their input and output, and how it ended; it drops thin
 hook output, masks the secrets it recognizes, numbers each entry and keeps it in `~/.mimamori/threads/` until Mimamori
 has stored it, so nothing is lost while the connection is down. Stop kills the turn's whole process tree; a message sent
 during a turn waits for it.
+
+A prompt may carry up to five images (decision 0073). `mima serve` downloads them from Mimamori with the runner token,
+which reads the images of this machine's own threads only, and gives them to `claude` on its standard input. `mima`
+keeps them in memory and writes none to disk; Claude Code keeps them in its own session transcript, as it does the
+rest of the conversation. If one can't be downloaded, the turn fails and says so.
 
 ## How events travel
 

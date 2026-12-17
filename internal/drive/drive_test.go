@@ -1,6 +1,7 @@
 package drive
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -56,6 +57,15 @@ func fakeClaude(record string) int {
 		_, _ = f.Write(append(raw, '\n'))
 		_ = f.Close()
 	}
+	// With images, the prompt is the text of a stream-json message.
+	if strings.Contains(strings.Join(os.Args, " "), "--input-format stream-json") {
+		var sent userMessage
+		_ = json.Unmarshal(prompt, &sent)
+		prompt = nil
+		for _, block := range sent.Message.Content {
+			prompt = append(prompt, block.Text...)
+		}
+	}
 	envPath := filepath.Join(dir, ".env")
 	say := func(v string) { fmt.Println(v) }
 	switch strings.Fields(string(prompt) + " reply")[0] {
@@ -106,6 +116,7 @@ type setup struct {
 	folder string
 	record string
 	links  []string
+	fetch  func(ctx context.Context, thread, image string) ([]byte, error)
 	m      *Manager
 }
 
@@ -128,6 +139,7 @@ func (s *setup) open() {
 		Home:   s.home,
 		Links:  func() []string { return s.links },
 		Claude: os.Executable,
+		Image:  s.fetch,
 		Now:    func() time.Time { return time.Date(2026, 12, 16, 14, 2, 0, 0, time.UTC) },
 	})
 	if err != nil {

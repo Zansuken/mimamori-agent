@@ -44,6 +44,8 @@ type Command struct {
 	Text  string
 	Model string
 	Mode  string
+	// Images are the prompt's or the text's, by reference; nil for none.
+	Images []drive.Image
 	// Seq is a thread-ack's.
 	Seq int
 }
@@ -134,15 +136,16 @@ func NewThreadEntry(n drive.Numbered) ThreadEntry {
 func parseThreadCommand(kind, text string) (Command, error) {
 	// Pointers tell a field left out from its zero value: zod requires each.
 	var v struct {
-		Type     string  `json:"type"`
-		Thread   *string `json:"thread"`
-		Path     *string `json:"path"`
-		Worktree *bool   `json:"worktree"`
-		Prompt   *string `json:"prompt"`
-		Text     *string `json:"text"`
-		Model    *string `json:"model"`
-		Mode     *string `json:"mode"`
-		Seq      *int    `json:"seq"`
+		Type     string         `json:"type"`
+		Thread   *string        `json:"thread"`
+		Path     *string        `json:"path"`
+		Worktree *bool          `json:"worktree"`
+		Prompt   *string        `json:"prompt"`
+		Text     *string        `json:"text"`
+		Model    *string        `json:"model"`
+		Mode     *string        `json:"mode"`
+		Seq      *int           `json:"seq"`
+		Images   *[]drive.Image `json:"images"`
 	}
 	if err := strict(text, &v); err != nil {
 		return Command{}, err
@@ -160,6 +163,9 @@ func parseThreadCommand(kind, text string) (Command, error) {
 		"thread-stop":  {},
 		"thread-ack":   {"seq"},
 	}[kind]
+	if v.Images != nil && kind != "thread-start" && kind != "thread-send" {
+		return Command{}, errors.New("a field of another command")
+	}
 	count := 0
 	for _, field := range want {
 		if !has[field] {
@@ -192,7 +198,18 @@ func parseThreadCommand(kind, text string) (Command, error) {
 	case "thread-stop":
 		return cmd, nil
 	}
-	if n := drive.Length(cmd.Text); n == 0 || n > drive.MaxText {
+	if v.Images != nil {
+		if n := len(*v.Images); n == 0 || n > drive.MaxImages {
+			return Command{}, fmt.Errorf("%d images", n)
+		}
+		for _, image := range *v.Images {
+			if !drive.ValidImage(image) {
+				return Command{}, errors.New("not an image reference")
+			}
+		}
+		cmd.Images = *v.Images
+	}
+	if n := drive.Length(cmd.Text); (n == 0 && cmd.Images == nil) || n > drive.MaxText {
 		return Command{}, errors.New("empty or too long")
 	}
 	if !drive.ValidModel(*v.Model) || !drive.ValidMode(*v.Mode) {

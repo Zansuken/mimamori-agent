@@ -81,6 +81,9 @@ func Run(ctx context.Context, opts Options) error {
 	threads, err := drive.Open(drive.Options{
 		Home:   home,
 		Claude: opts.Claude,
+		Image: func(ctx context.Context, thread, image string) ([]byte, error) {
+			return downloadImage(ctx, home, thread, image)
+		},
 		Links: func() []string {
 			var paths []string
 			for _, link := range LoadLinks(home) {
@@ -369,10 +372,10 @@ func runThreadCommand(opts Options, threads *drive.Manager, command Command) {
 	switch command.Type {
 	case "thread-start":
 		opts.Log("thread %s: start", command.Thread)
-		threads.Start(command.Thread, command.Path, command.Worktree, command.Text, command.Model, command.Mode)
+		threads.Start(command.Thread, command.Path, command.Worktree, command.Text, command.Model, command.Mode, command.Images...)
 	case "thread-send":
 		opts.Log("thread %s: send", command.Thread)
-		threads.Send(command.Thread, command.Text, command.Model, command.Mode)
+		threads.Send(command.Thread, command.Text, command.Model, command.Mode, command.Images...)
 	case "thread-stop":
 		opts.Log("thread %s: stop", command.Thread)
 		threads.Stop(command.Thread)
