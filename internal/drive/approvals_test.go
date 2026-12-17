@@ -90,6 +90,16 @@ func playAsks(prompt string, stdin *bufio.Reader) int {
 			text("mode " + change.Request.Mode)
 		}
 		text(heard(stdin))
+	case "ask-mode-refused":
+		say(askLine("req-1", "Bash", command, "", false))
+		line, _ := stdin.ReadString('\n')
+		var change struct {
+			RequestID string `json:"request_id"`
+		}
+		_ = json.Unmarshal([]byte(line), &change)
+		say(`{"type":"control_response","response":{"subtype":"error","request_id":` + quote(change.RequestID) + `,"error":"not allowed"}}`)
+		text("It goes on.")
+		text(heard(stdin))
 	case "ask-withdrawn":
 		say(askLine("req-1", "Bash", command, "", false))
 		say(`{"type":"control_cancel_request","request_id":"req-1"}`)
@@ -361,6 +371,35 @@ func TestTheModeChangesDuringATurn(t *testing.T) {
 	s.waitTurns(id, 1)
 	// Nothing runs: the next message brings its own mode.
 	s.m.Mode(id, "plan")
+}
+
+// Claude Code refuses a stricter mode: the turn stops rather than go on with fewer questions than the thread shows.
+func TestARefusedStricterModeStopsTheTurn(t *testing.T) {
+	for _, change := range [][2]string{{"accept-all", "ask"}, {"accept-all", "accept-edits"}, {"accept-edits", "plan"}} {
+		s := newSetup(t)
+		s.m.Start(id, "~/code/api", false, "ask-mode-refused", "default", change[0])
+		s.waitEntry(KindApproval, 1)
+		s.m.Mode(id, change[1])
+		entries := s.waitTurns(id, 1)
+		last := entries[len(entries)-1]
+		if last.Status != StatusFailed || last.Error == nil || *last.Error != modeRefused {
+			t.Errorf("%s to %s: the turn ended %+v", change[0], change[1], last)
+		}
+	}
+}
+
+// Refusing a looser mode leaves more questions, not fewer: the turn goes on.
+func TestARefusedLooserModeChangesNothing(t *testing.T) {
+	s := newSetup(t)
+	s.m.Start(id, "~/code/api", false, "ask-mode-refused", "default", "ask")
+	s.waitEntry(KindApproval, 1)
+	s.m.Mode(id, "accept-all")
+	s.waitEntry(KindText, 1)
+	s.m.Answer(id, "req-1", true, false)
+	entries := s.waitTurns(id, 1)
+	if last := entries[len(entries)-1]; last.Status != StatusDone {
+		t.Errorf("the turn ended %+v", last)
+	}
 }
 
 // A change that comes before the turn's goroutine has done anything is the mode it starts in.

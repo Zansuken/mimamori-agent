@@ -44,7 +44,8 @@ type control struct {
 		NeedsPerson bool `json:"requires_user_interaction"`
 	} `json:"request"`
 	Response struct {
-		Subtype string `json:"subtype"`
+		Subtype   string `json:"subtype"`
+		RequestID string `json:"request_id"`
 	} `json:"response"`
 }
 
@@ -130,9 +131,23 @@ func (m *Manager) control(t *thread, raw []byte) bool {
 		}
 		return true
 	case "control_response":
-		// Its answer to a change of mode (Mode): a refusal, as a policy of the machine's may give, leaves the mode as it was.
-		if line.Response.Subtype == "error" {
-			m.opts.Log("thread %s: Claude Code refused the new mode", t.id)
+		// Its answer to a change of mode (Mode). A refusal, as a policy of the machine's may give, leaves the mode as it was.
+		mode, ok := strings.CutPrefix(line.Response.RequestID, modeRequest)
+		if !ok {
+			return true
+		}
+		m.mu.Lock()
+		defer m.mu.Unlock()
+		if line.Response.Subtype != "error" {
+			t.live = mode
+			return true
+		}
+		m.opts.Log("thread %s: Claude Code refused the mode %s", t.id, mode)
+		// The thread shows a stricter mode than the agent runs in: it must not go on unasked. A looser one refused only
+		// means more questions.
+		if mode == t.mode && looser(t.live, mode) && !t.stopping && !m.closing && t.cmd != nil {
+			t.refused = true
+			go killTree(t.cmd, t.done)
 		}
 		return true
 	}
@@ -181,6 +196,7 @@ func (m *Manager) Answer(id, approval string, approve, always bool) {
 				t.queue[i].mode = t.mode
 			}
 		}
+		t.live = t.mode
 		keep = append(keep, map[string]string{"type": "setMode", "mode": claudeMode(t.mode), "destination": "session"})
 	case always && a.rule != "":
 		if err := m.allow(t.state.Path, a.tool, a.rule); err != nil {
@@ -257,8 +273,19 @@ func (m *Manager) Mode(id, mode string) {
 	}
 }
 
+// modeRequest starts the id of a change of mode, which ends with the mode, so that its answer says which.
+const modeRequest = "mimamori-mode-"
+
+const modeRefused = "Claude Code refused the stricter permission mode, so the turn was stopped. Your next message runs in that mode."
+
+// looser says whether mode a lets the agent do more unasked than mode b. Plan and Ask each time both ask.
+func looser(a, b string) bool {
+	rank := map[string]int{"accept-edits": 1, "accept-all": 2}
+	return rank[a] > rank[b]
+}
+
 func modeLine(mode string) []byte {
-	raw, _ := json.Marshal(map[string]any{"type": "control_request", "request_id": "mimamori-mode",
+	raw, _ := json.Marshal(map[string]any{"type": "control_request", "request_id": modeRequest + mode,
 		"request": map[string]string{"subtype": "set_permission_mode", "mode": claudeMode(mode)}})
 	return append(raw, '\n')
 }

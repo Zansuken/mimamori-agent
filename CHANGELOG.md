@@ -19,7 +19,8 @@ What each `mima` release changes in what leaves the machine, and how it behaves.
   declined before. "Don't ask again" keeps Claude Code's own rule for that command in `~/.mimamori/permissions/`, one file
   per linked folder, given to each later turn there with `--settings`; your deny and ask rules still win. A thread can also
   run in "Ask each time" and "Accept edits", and its mode can change while a turn runs: every turn now starts with
-  `--allow-dangerously-skip-permissions` (not as root), which allows that change and turns nothing on by itself.
+  `--allow-dangerously-skip-permissions` (not as root), which allows that change and turns nothing on by itself. Should Claude Code refuse a
+  stricter mode, the turn stops and says why.
 
 ## 0.1.18 (2026-12-17)
 

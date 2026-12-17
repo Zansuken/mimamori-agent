@@ -77,8 +77,10 @@ type thread struct {
 	stopping bool
 	cmd      *exec.Cmd
 	done     chan struct{}
-	// mode is the running turn's permission mode, as the member last set it.
-	mode string
+	// mode is the running turn's permission mode, as the member last set it. live is the one Claude Code is known to be
+	// in, and refused a turn stopped because it would not take a stricter one.
+	mode, live string
+	refused    bool
 	// stdin is the running turn's, and asks the requests it waits on, the first one shown (approvals.go).
 	stdin *feeder
 	asks  []ask
@@ -335,6 +337,10 @@ func (m *Manager) run(t *thread, msg message) {
 		status, failure := m.turn(t, msg)
 		m.mu.Lock()
 		t.cmd, t.done, t.stdin, t.asks = nil, nil, nil, nil
+		if t.refused {
+			t.refused = false
+			status, failure = StatusFailed, modeRefused
+		}
 		if m.closing {
 			// Left running: the next daemon ends it failed.
 			m.mu.Unlock()
@@ -428,7 +434,7 @@ func (m *Manager) turn(t *thread, msg message) (string, string) {
 	}
 	afterStart(cmd)
 	done := make(chan struct{})
-	t.cmd, t.done, t.stdin = cmd, done, feed(stdin)
+	t.cmd, t.done, t.stdin, t.live = cmd, done, feed(stdin), msg.mode
 	t.stdin.send(prompt)
 	if t.mode != msg.mode {
 		// Changed while the turn was being set up.

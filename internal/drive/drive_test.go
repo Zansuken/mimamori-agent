@@ -79,7 +79,7 @@ func playClaude(dir, prompt string, stdin *bufio.Reader) int {
 	envPath := filepath.Join(dir, ".env")
 	say := func(v string) { fmt.Println(v) }
 	switch strings.Fields(prompt + " reply")[0] {
-	case "ask", "ask-two", "ask-question", "ask-withdrawn", "ask-late", "ask-plan", "ask-odd", "ask-lasting", "ask-mode":
+	case "ask", "ask-two", "ask-question", "ask-withdrawn", "ask-late", "ask-plan", "ask-odd", "ask-lasting", "ask-mode", "ask-mode-refused":
 		return playAsks(prompt, stdin)
 	case "reply":
 		say(`{"type":"system","subtype":"init","session_id":"x","tools":["Read"]}`)
