@@ -2,7 +2,7 @@
 
 What each `mima` release changes in what leaves the machine, and how it behaves.
 
-## 0.1.20 (not released)
+## 0.1.20 (2026-12-17)
 
 - **Antigravity threads (MIM-77, decision 0078).** What leaves the machine: for a thread you start with Antigravity, the
   same content as a Claude Code thread, masked and kept the same way: prompts, replies, tool calls with their input and
