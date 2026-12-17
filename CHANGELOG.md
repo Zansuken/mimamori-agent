@@ -4,6 +4,12 @@ What each `mima` release changes in what leaves the machine, and how it behaves.
 
 ## 0.1.18 (2026-12-17)
 
+- **Approvals in driven threads (MIM-93, decision 0075).** What leaves the machine: when Claude Code asks for your
+  go-ahead on a tool call, the thread gets the tool's name, the command or the tool's input (up to 16,000 characters)
+  and the reason given, then your answer; masked and kept like the rest of the thread. How it behaves: the request waits
+  for your Approve or Deny in the thread, with no timeout, where it was refused at once before. Every turn now runs with
+  `--input-format stream-json --permission-prompt-tool stdio`. Claude Code's own questions are declined, and it writes
+  them in its reply.
 - **`mima serve` follows an update (MIM-91, decision 0074).** Nothing new leaves the machine. How it behaves: the
   service looks at its own binary, and once an update replaced it and no turn runs or waits, it ends and starts again
   on the new version, through systemd, launchd or the Task Scheduler (there with a short `mima serve resume`). Turning

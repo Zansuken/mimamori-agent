@@ -1,6 +1,7 @@
 package drive
 
 import (
+	"bufio"
 	"context"
 	"encoding/json"
 	"errors"
@@ -44,31 +45,42 @@ const (
 )
 
 type invocation struct {
-	Args   []string `json:"args"`
-	Dir    string   `json:"dir"`
-	Prompt string   `json:"prompt"`
+	Args []string `json:"args"`
+	Dir  string   `json:"dir"`
+	// Prompt is the first line on stdin; Text, the text of its message.
+	Prompt string `json:"prompt"`
+	Text   string `json:"text"`
 }
 
 func fakeClaude(record string) int {
-	prompt, _ := io.ReadAll(os.Stdin)
+	stdin := bufio.NewReader(os.Stdin)
+	line, _ := stdin.ReadString('\n')
+	var sent userMessage
+	_ = json.Unmarshal([]byte(line), &sent)
+	prompt := ""
+	for _, block := range sent.Message.Content {
+		prompt += block.Text
+	}
 	dir, _ := os.Getwd()
-	raw, _ := json.Marshal(invocation{Args: os.Args[1:], Dir: dir, Prompt: string(prompt)})
+	raw, _ := json.Marshal(invocation{Args: os.Args[1:], Dir: dir, Prompt: line, Text: prompt})
 	if f, err := os.OpenFile(record, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o600); err == nil {
 		_, _ = f.Write(append(raw, '\n'))
 		_ = f.Close()
 	}
-	// With images, the prompt is the text of a stream-json message.
-	if strings.Contains(strings.Join(os.Args, " "), "--input-format stream-json") {
-		var sent userMessage
-		_ = json.Unmarshal(prompt, &sent)
-		prompt = nil
-		for _, block := range sent.Message.Content {
-			prompt = append(prompt, block.Text...)
-		}
+	code := playClaude(dir, prompt, stdin)
+	if code == 0 {
+		// As the real one: it ends once its stdin is closed.
+		_, _ = io.Copy(io.Discard, stdin)
 	}
+	return code
+}
+
+func playClaude(dir, prompt string, stdin *bufio.Reader) int {
 	envPath := filepath.Join(dir, ".env")
 	say := func(v string) { fmt.Println(v) }
-	switch strings.Fields(string(prompt) + " reply")[0] {
+	switch strings.Fields(prompt + " reply")[0] {
+	case "ask", "ask-two", "ask-question", "ask-withdrawn", "ask-late":
+		return playAsks(prompt, stdin)
 	case "reply":
 		say(`{"type":"system","subtype":"init","session_id":"x","tools":["Read"]}`)
 		say(`{"type":"system","subtype":"hook_response","output":"HOOK SAYS SECRET-HOOK"}`)
@@ -232,11 +244,12 @@ func TestATurnBecomesEntries(t *testing.T) {
 	if len(calls) != 1 {
 		t.Fatalf("calls %+v", calls)
 	}
-	want := []string{"--print", "--output-format", "stream-json", "--verbose", "--model", "sonnet", "--permission-mode", "bypassPermissions", "--session-id", id}
+	want := []string{"--print", "--output-format", "stream-json", "--verbose", "--model", "sonnet", "--permission-mode", "bypassPermissions",
+		"--input-format", "stream-json", "--permission-prompt-tool", "stdio", "--session-id", id}
 	if strings.Join(calls[0].Args, " ") != strings.Join(want, " ") {
 		t.Errorf("args %q", calls[0].Args)
 	}
-	if calls[0].Prompt != "reply please" || !sameDir(calls[0].Dir, s.folder) {
+	if calls[0].Text != "reply please" || !sameDir(calls[0].Dir, s.folder) {
 		t.Errorf("prompt %q in %s", calls[0].Prompt, calls[0].Dir)
 	}
 }
@@ -258,7 +271,8 @@ func TestTheNextTurnResumes(t *testing.T) {
 	if len(calls) != 2 {
 		t.Fatalf("calls %d", len(calls))
 	}
-	want := []string{"--print", "--output-format", "stream-json", "--verbose", "--permission-mode", "plan", "--resume", id}
+	want := []string{"--print", "--output-format", "stream-json", "--verbose", "--permission-mode", "plan",
+		"--input-format", "stream-json", "--permission-prompt-tool", "stdio", "--resume", id}
 	if strings.Join(calls[1].Args, " ") != strings.Join(want, " ") {
 		t.Errorf("args %q", calls[1].Args)
 	}

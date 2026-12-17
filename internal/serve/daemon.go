@@ -427,6 +427,9 @@ func runThreadCommand(opts Options, threads *drive.Manager, command Command) {
 	case "thread-stop":
 		opts.Log("thread %s: stop", command.Thread)
 		threads.Stop(command.Thread)
+	case "thread-answer":
+		opts.Log("thread %s: answer", command.Thread)
+		threads.Answer(command.Thread, command.Approval, command.Approve)
 	case "thread-ack":
 		threads.Ack(command.Thread, command.Seq)
 	}

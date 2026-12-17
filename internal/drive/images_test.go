@@ -96,15 +96,14 @@ func TestAnImageWithoutText(t *testing.T) {
 	}
 }
 
-func TestATurnWithoutImagesIsUnchanged(t *testing.T) {
+func TestATurnWithoutImagesDownloadsNothing(t *testing.T) {
 	s := withImages(t, func(context.Context, string, string) ([]byte, error) {
 		t.Error("nothing to download")
 		return nil, errors.New("no")
 	})
 	s.m.Start(id, "~/code/api", false, "reply to this", "default", "plan")
 	s.waitTurns(id, 1)
-	call := s.calls()[0]
-	if call.Prompt != "reply to this" || strings.Contains(strings.Join(call.Args, " "), "--input-format") {
+	if call := s.calls()[0]; call.Text != "reply to this" || strings.Contains(call.Prompt, "image") {
 		t.Errorf("call %+v", call)
 	}
 }

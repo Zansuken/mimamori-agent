@@ -21,12 +21,15 @@ const (
 	MaxInput      = 4_000
 	MaxOutput     = 16_000
 	MaxTurnError  = 1_000
+	MaxRequest    = 16_000
+	MaxReason     = 1_000
 	MaxEntries    = 100_000
 	MaxImages     = 5
 	MaxImageBytes = 5 << 20
 	maxModelID    = 100
 	maxToolID     = 200
 	maxToolName   = 100
+	maxApprovalID = 200
 	cutMarker     = "\n… (cut)"
 	timeLayout    = "2006-01-02T15:04:05.000Z"
 	notLinked     = "This project's folder is not linked on this machine"
@@ -44,6 +47,13 @@ const (
 	KindTool       = "tool"
 	KindToolResult = "tool-result"
 	KindTurn       = "turn"
+	// A tool call waiting for the member's go-ahead, and what became of it (MIM-93).
+	KindApproval = "approval"
+	KindAnswer   = "approval-answer"
+
+	AnswerApproved  = "approved"
+	AnswerDenied    = "denied"
+	AnswerWithdrawn = "withdrawn"
 
 	StatusDone    = "done"
 	StatusFailed  = "failed"
@@ -80,12 +90,19 @@ type Entry struct {
 	// Mode and Images are a prompt's.
 	Mode   string
 	Images []Image
-	// ID names a tool call, and its result.
-	ID      string
+	// ID names a tool call, and its result; or an approval, and its answer.
+	ID string
+	// Name is the tool a call, or an approval, is for.
 	Name    string
 	Summary string
 	Input   string
 	Output  string
+	// Request, Cut and Reason are an approval's: what it asks for, whether that is only its start, and why it asks, or nil.
+	Request string
+	Cut     bool
+	Reason  *string
+	// Answer is an approval's answer.
+	Answer string
 	// IsError is a tool result's `error`.
 	IsError bool
 	// Status and Error are a turn's: Error is nil unless it failed.
@@ -129,6 +146,23 @@ func (e Entry) MarshalJSON() ([]byte, error) {
 			Output string `json:"output"`
 			Error  bool   `json:"error"`
 		}{e.Kind, e.At, e.ID, e.Output, e.IsError})
+	case KindApproval:
+		return json.Marshal(struct {
+			Kind    string  `json:"kind"`
+			At      string  `json:"at"`
+			ID      string  `json:"id"`
+			Name    string  `json:"name"`
+			Request string  `json:"request"`
+			Cut     bool    `json:"cut"`
+			Reason  *string `json:"reason"`
+		}{e.Kind, e.At, e.ID, e.Name, e.Request, e.Cut, e.Reason})
+	case KindAnswer:
+		return json.Marshal(struct {
+			Kind   string `json:"kind"`
+			At     string `json:"at"`
+			ID     string `json:"id"`
+			Answer string `json:"answer"`
+		}{e.Kind, e.At, e.ID, e.Answer})
 	case KindTurn:
 		return json.Marshal(struct {
 			Kind   string  `json:"kind"`
@@ -154,6 +188,10 @@ func (e *Entry) UnmarshalJSON(raw []byte) error {
 		Summary string          `json:"summary"`
 		Input   string          `json:"input"`
 		Output  string          `json:"output"`
+		Request string          `json:"request"`
+		Cut     bool            `json:"cut"`
+		Reason  *string         `json:"reason"`
+		Answer  string          `json:"answer"`
 		Status  string          `json:"status"`
 		Error   json.RawMessage `json:"error"`
 	}
@@ -161,7 +199,8 @@ func (e *Entry) UnmarshalJSON(raw []byte) error {
 		return err
 	}
 	*e = Entry{Kind: v.Kind, At: v.At, Text: v.Text, Model: v.Model, Mode: v.Mode, Images: v.Images, ID: v.ID, Name: v.Name,
-		Summary: v.Summary, Input: v.Input, Output: v.Output, Status: v.Status}
+		Summary: v.Summary, Input: v.Input, Output: v.Output, Request: v.Request, Cut: v.Cut, Reason: v.Reason,
+		Answer: v.Answer, Status: v.Status}
 	switch v.Kind {
 	case KindToolResult:
 		return json.Unmarshal(v.Error, &e.IsError)
@@ -183,6 +222,9 @@ var uuid = regexp.MustCompile(`^(?:[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F
 
 // ValidID tells whether id is a thread id as the server makes them.
 func ValidID(id string) bool { return uuid.MatchString(id) }
+
+// ValidApproval tells whether id can be an approval's.
+func ValidApproval(id string) bool { return id != "" && Length(id) <= maxApprovalID }
 
 // ValidModel and ValidMode check a turn's model and mode.
 func ValidModel(model string) bool { return oneOf(model, Models) }

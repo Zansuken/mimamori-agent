@@ -77,6 +77,9 @@ type thread struct {
 	stopping bool
 	cmd      *exec.Cmd
 	done     chan struct{}
+	// stdin is the running turn's, and asks the requests it waits on, the first one shown (approvals.go).
+	stdin *feeder
+	asks  []ask
 	// cancel ends the download of the turn's images, while one runs.
 	cancel context.CancelFunc
 	// masker remembers what was masked in the thread, so a value masked once never leaves later (kept in memory only).
@@ -328,7 +331,7 @@ func (m *Manager) run(t *thread, msg message) {
 	for {
 		status, failure := m.turn(t, msg)
 		m.mu.Lock()
-		t.cmd, t.done = nil, nil
+		t.cmd, t.done, t.stdin, t.asks = nil, nil, nil, nil
 		if m.closing {
 			// Left running: the next daemon ends it failed.
 			m.mu.Unlock()
@@ -384,25 +387,23 @@ func (m *Manager) turn(t *thread, msg message) (string, string) {
 	if msg.mode == "accept-all" {
 		permission = "bypassPermissions"
 	}
-	args = append(args, "--permission-mode", permission)
+	args = append(args, "--permission-mode", permission, "--input-format", "stream-json", "--permission-prompt-tool", "stdio")
 	if st.Started {
 		args = append(args, "--resume", t.id)
 	} else {
 		args = append(args, "--session-id", t.id)
 	}
-	var stdin io.Reader = strings.NewReader(msg.text)
-	if len(msg.images) > 0 {
-		line, err := m.withImages(t, msg)
-		if err != nil {
-			m.opts.Log("thread %s: an image was not downloaded: %v", t.id, err)
-			return StatusFailed, noImage
-		}
-		stdin = bytes.NewReader(line)
-		args = append(args, "--input-format", "stream-json")
+	prompt, err := m.userLine(t, msg)
+	if err != nil {
+		m.opts.Log("thread %s: an image was not downloaded: %v", t.id, err)
+		return StatusFailed, noImage
 	}
 	cmd := exec.Command(claude, args...)
 	cmd.Dir = dir
-	cmd.Stdin = stdin
+	stdin, err := cmd.StdinPipe()
+	if err != nil {
+		return StatusFailed, "could not start Claude Code: " + err.Error()
+	}
 	out, in := io.Pipe()
 	cmd.Stdout = in
 	cmd.WaitDelay = 5 * time.Second
@@ -419,8 +420,11 @@ func (m *Manager) turn(t *thread, msg message) (string, string) {
 	}
 	afterStart(cmd)
 	done := make(chan struct{})
-	t.cmd, t.done = cmd, done
+	t.cmd, t.done, t.stdin = cmd, done, feed(stdin)
+	t.stdin.send(prompt)
+	listen := &listener{stdin: t.stdin, linger: lingerAfterTasks}
 	m.mu.Unlock()
+	defer listen.end()
 
 	exited := make(chan error, 1)
 	go func() {
@@ -436,7 +440,11 @@ func (m *Manager) turn(t *thread, msg message) (string, string) {
 	for {
 		line, err := reader.ReadBytes('\n')
 		if len(bytes.TrimSpace(line)) > 0 {
-			entries := s.read(line)
+			listen.line(line)
+			var entries []Entry
+			if !m.control(t, line) {
+				entries = s.read(line)
+			}
 			m.mu.Lock()
 			if !seen {
 				seen = true
@@ -468,9 +476,9 @@ func (m *Manager) turn(t *thread, msg message) (string, string) {
 	return StatusFailed, noResultError
 }
 
-// withImages downloads the message's images and makes the one line Claude Code reads with --input-format stream-json:
-// a user message with the images, then the text if any. Stop and Close end the download.
-func (m *Manager) withImages(t *thread, msg message) ([]byte, error) {
+// userLine makes the line Claude Code reads its prompt from (--input-format stream-json): a user message with its
+// images, downloaded now, then the text if any. Stop and Close end the download.
+func (m *Manager) userLine(t *thread, msg message) ([]byte, error) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	m.mu.Lock()

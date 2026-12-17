@@ -18,6 +18,7 @@ const threadID = "0b9d6c1e-2f4a-4f0e-9a51-7f3c2d1e8a90"
 // Ironclad rule 5: each thread entry the daemon sends is byte for byte the fixture packages/protocol checks.
 func TestThreadEntriesMatchTheContract(t *testing.T) {
 	failure := "claude exited with status 1"
+	reason := "The release needs the person's go-ahead."
 	for name, n := range map[string]drive.Numbered{
 		"prompt": {Seq: 0, Entry: drive.Entry{Kind: "prompt", At: "2026-12-16T14:02:00.000Z", Text: "Fix the flaky login test", Model: "sonnet", Mode: "accept-all"}},
 		"prompt-images": {Seq: 0, Entry: drive.Entry{Kind: "prompt", At: "2026-12-16T14:02:00.000Z", Model: "sonnet", Mode: "plan", Images: []drive.Image{
@@ -25,7 +26,10 @@ func TestThreadEntriesMatchTheContract(t *testing.T) {
 		"tool":        {Seq: 1, Entry: drive.Entry{Kind: "tool", At: "2026-12-16T14:02:03.000Z", ID: "toolu_01", Name: "Bash", Summary: "pnpm test --filter auth", Input: `{"command":"pnpm test --filter auth"}`}},
 		"tool-result": {Seq: 2, Entry: drive.Entry{Kind: "tool-result", At: "2026-12-16T14:02:09.000Z", ID: "toolu_01", Output: "Tests  12 passed (12)"}},
 		"text":        {Seq: 3, Entry: drive.Entry{Kind: "text", At: "2026-12-16T14:02:12.000Z", Text: "The test passes now.", Model: "claude-sonnet-5-5"}},
-		"turn":        {Seq: 4, Entry: drive.Entry{Kind: "turn", At: "2026-12-16T14:02:13.000Z", Status: "failed", Error: &failure}},
+		"approval": {Seq: 2, Entry: drive.Entry{Kind: "approval", At: "2026-12-16T14:02:03.000Z", ID: "82eae301-6c29-4b42-9faf-b7b2d248aa4e", Name: "Bash",
+			Request: "gh pr create --head dev --base main", Reason: &reason}},
+		"approval-answer": {Seq: 3, Entry: drive.Entry{Kind: "approval-answer", At: "2026-12-16T14:03:00.000Z", ID: "82eae301-6c29-4b42-9faf-b7b2d248aa4e", Answer: "approved"}},
+		"turn":            {Seq: 4, Entry: drive.Entry{Kind: "turn", At: "2026-12-16T14:02:13.000Z", Status: "failed", Error: &failure}},
 	} {
 		n.Thread = threadID
 		got, err := json.Marshal(NewThreadEntry(n))
@@ -58,6 +62,10 @@ func TestParseThreadCommands(t *testing.T) {
 	cmd, err = ParseCommand(`{"type":"thread-ack","thread":"` + threadID + `","seq":7}`)
 	if err != nil || cmd.Seq != 7 || cmd.Thread != threadID {
 		t.Errorf("ack %+v %v", cmd, err)
+	}
+	cmd, err = ParseCommand(`{"type":"thread-answer","thread":"` + threadID + `","approval":"req-1","approve":true}`)
+	if err != nil || !reflect.DeepEqual(cmd, Command{Type: "thread-answer", Thread: threadID, Approval: "req-1", Approve: true}) {
+		t.Errorf("answer %+v %v", cmd, err)
 	}
 	for _, bad := range []string{
 		`{"type":"thread-start","thread":"` + threadID + `","path":"~/code/api","prompt":"Go","model":"opus","mode":"plan"}`,

@@ -17,12 +17,12 @@ every fixture hides content in strings containing `SECRET`, and none may reach a
 (`internal/event/event_test.go`).
 
 **Driven threads, the one exception.** A thread you start and drive from Mimamori, through `mima serve` on a machine
-where you enabled it, sends its content: prompts, replies, tool calls with their input and output (and, as they come,
-questions and approvals, and its diff). Mimamori keeps it encrypted with a key per team for 90 days.
+where you enabled it, sends its content: prompts, replies, tool calls with their input and output, the approvals it asks
+you for and your answers (and, as they come, questions and its diff). Mimamori keeps it encrypted with a key per team for 90 days.
 `mima` never sends a credential or your environment of its own accord; when the agent itself reads or prints a secret
 (a `.env` file, a key), `mima` masks the ones it recognizes before sending, as best it can. Images you attach to a
 prompt come from Mimamori to this machine and are not masked; `mima` sends back only their ids. Agents you start
-yourself stay as above. See decisions 0065, 0066 and 0073.
+yourself stay as above. See decisions 0065, 0066, 0073 and 0075.
 
 **Shared chat, off by default.** When the team's owner allows agent chats and you turn on "Share my
 agents' chat" in the app, `mima` also sends your Claude Code, grok, Cursor, Codex, Gemini CLI and Antigravity sessions' prompts, the agent's text
@@ -113,6 +113,10 @@ machine. It reconnects with backoff (1 second, doubling to 5 minutes) and logs t
 token. `mima serve disable` stops and removes the service and the token. Turning driving off on the Machines page
 revokes the token at once: the service deletes it and stops. Neither `mima install` nor an update ever enables it, and
 the hook neither knows nor waits on it.
+
+When Claude Code needs your go-ahead in a driven thread (a hook or a rule that asks, a command in Plan mode), the
+request shows in the thread with Approve and Deny, and waits: only your answer lets it go ahead (decision 0075). Its own
+questions are declined for now, and it writes them in its reply.
 
 After an update of `mima`, the service starts again by itself on the new version, within a minute, once no thread works
 on this machine (decision 0074). A service started by 0.1.16 or 0.1.17 does not: run `mima serve enable` once.
