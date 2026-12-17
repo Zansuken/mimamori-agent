@@ -2,6 +2,20 @@
 
 What each `mima` release changes in what leaves the machine, and how it behaves.
 
+## 0.1.20 (not released)
+
+- **Antigravity threads (MIM-77, decision 0078).** What leaves the machine: for a thread you start with Antigravity, the
+  same content as a Claude Code thread, masked and kept the same way: prompts, replies, tool calls with their input and
+  output, what it asks you and your answers, and its plans. How it behaves: `mima serve` runs your own `agy acp`, one
+  process per turn, signed in as you, and never reads a Google credential. It drives agy in Accept edits (files in the
+  project and the temporary folder change unasked; commands wait for you) and Plan, never in its Auto mode. Only your
+  answer lets what it asks go ahead, once. `agy` starts with `MIMAMORI_THREAD`, and the hook reports that id as the session.
+- **What the machine can drive (MIM-77, decision 0079).** What leaves a driving machine: for Claude Code and
+  Antigravity, whether it is installed, its version, whether someone is signed in (Antigravity only) and its models (20
+  at most). Never the account, its plan or a path. How it behaves: `mima serve` asks them on each connection and when
+  you open New thread, once a minute at most; it opens an `agy acp` session in `~/.mimamori/agents` and closes it with no
+  prompt. The hook does none of this.
+
 ## 0.1.19 (2026-12-17)
 
 - **A project's logo (MIM-87, decision 0077).** What leaves a driving machine: for each folder linked to a project, at

@@ -1,22 +1,19 @@
 package drive
 
 import (
-	"bufio"
 	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
-	"fmt"
-	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
-	"runtime"
 	"sort"
 	"strings"
 	"sync"
 	"time"
 
+	"github.com/Zansuken/mimamori-agent/internal/acp"
 	"github.com/Zansuken/mimamori-agent/internal/credentials"
 	"github.com/Zansuken/mimamori-agent/internal/mask"
 )
@@ -27,8 +24,8 @@ const stopGrace = 2 * time.Second
 // waitTurns bounds how long StopAll and Close wait for the turns to end.
 const waitTurns = 10 * time.Second
 
-// Options are the manager's inputs. Links, Claude, Git, Now and Log are seams for the tests; zero values mean the
-// real ones, except Links.
+// Options are the manager's inputs. Links, Claude, Antigravity, Git, Now and Log are seams for the tests; zero values
+// mean the real ones, except Links.
 type Options struct {
 	Home string
 	// Links are the home-relative folders linked to a project on this machine (serve.LoadLinks): a thread starts in
@@ -36,6 +33,8 @@ type Options struct {
 	Links func() []string
 	// Claude finds the `claude` executable. Default: on the PATH, else where its installers put it.
 	Claude func() (string, error)
+	// Antigravity finds `agy`, the same way (decision 0078).
+	Antigravity func() (string, error)
 	// Image downloads an image of a thread's prompt (decision 0073), until ctx ends. Nil: no image can be had.
 	Image func(ctx context.Context, thread, image string) ([]byte, error)
 	// Git runs git with args; its error is git's first line on stderr.
@@ -58,6 +57,9 @@ type state struct {
 	Running bool `json:"running"`
 	// Started says Claude Code's session exists: the next turn resumes it.
 	Started bool `json:"started"`
+	// Agent is the thread's, empty for Claude Code; Session is the id Antigravity gave its session (decision 0078).
+	Agent   string `json:"agent,omitempty"`
+	Session string `json:"session,omitempty"`
 	// Lost is a thread this machine did not know when a message came for it.
 	Lost bool `json:"lost,omitempty"`
 }
@@ -84,6 +86,9 @@ type thread struct {
 	// stdin is the running turn's, and asks the requests it waits on, the first one shown (approvals.go).
 	stdin *feeder
 	asks  []ask
+	// acp is an Antigravity turn's connection, and prompting says its prompt was sent and has not ended.
+	acp       *acp.Client
+	prompting bool
 	// cancel ends the download of the turn's images, while one runs.
 	cancel context.CancelFunc
 	// masker remembers what was masked in the thread, so a value masked once never leaves later (kept in memory only).
@@ -108,7 +113,11 @@ func Open(opts Options) (*Manager, error) {
 	}
 	if opts.Claude == nil {
 		home := opts.Home
-		opts.Claude = func() (string, error) { return findClaude(home) }
+		opts.Claude = func() (string, error) { return FindClaude(home) }
+	}
+	if opts.Antigravity == nil {
+		home := opts.Home
+		opts.Antigravity = func() (string, error) { return FindAntigravity(home) }
 	}
 	if opts.Image == nil {
 		opts.Image = func(context.Context, string, string) ([]byte, error) { return nil, errors.New("no download") }
@@ -189,6 +198,14 @@ func (m *Manager) Idle() bool {
 // Start begins a thread in the folder linked at path (home-relative), or in a new worktree made from it, with its
 // first prompt. A thread already on this machine is left as it is.
 func (m *Manager) Start(id, path string, worktree bool, prompt, model, mode string, images ...Image) {
+	m.StartAgent("", id, path, worktree, prompt, model, mode, images...)
+}
+
+// StartAgent is Start with the thread's agent, "" being Claude Code.
+func (m *Manager) StartAgent(agent, id, path string, worktree bool, prompt, model, mode string, images ...Image) {
+	if agent == AgentClaude {
+		agent = ""
+	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	if m.closing {
@@ -198,7 +215,7 @@ func (m *Manager) Start(id, path string, worktree bool, prompt, model, mode stri
 		m.opts.Log("thread %s: already started", id)
 		return
 	}
-	t := &thread{id: id, state: state{Path: path, Worktree: worktree}}
+	t := &thread{id: id, state: state{Agent: agent, Path: path, Worktree: worktree}}
 	m.threads[id] = t
 	m.begin(t, message{prompt, model, mode, images})
 }
@@ -253,7 +270,7 @@ func (m *Manager) stop(t *thread) {
 		t.cancel()
 	}
 	if t.cmd != nil {
-		go killTree(t.cmd, t.done)
+		m.driver(t).interrupt(t)
 	}
 }
 
@@ -336,7 +353,7 @@ func (m *Manager) run(t *thread, msg message) {
 	for {
 		status, failure := m.turn(t, msg)
 		m.mu.Lock()
-		t.cmd, t.done, t.stdin, t.asks = nil, nil, nil, nil
+		t.cmd, t.done, t.stdin, t.asks, t.acp, t.prompting = nil, nil, nil, nil, nil, false
 		if t.refused {
 			t.refused = false
 			status, failure = StatusFailed, modeRefused
@@ -364,8 +381,8 @@ func (m *Manager) run(t *thread, msg message) {
 	}
 }
 
-// turn runs one turn: its prompt entry, its folder made ready if need be, then one claude process. It says how the
-// turn ended, and why if it failed.
+// turn runs one turn: its prompt entry, its folder made ready if need be, then its agent's process. It
+// says how the turn ended, and why if it failed.
 func (m *Manager) turn(t *thread, msg message) (string, string) {
 	m.mu.Lock()
 	// The member may have changed it since the message was taken.
@@ -375,6 +392,10 @@ func (m *Manager) turn(t *thread, msg message) (string, string) {
 	m.mu.Unlock()
 	if st.Lost {
 		return StatusFailed, notHere
+	}
+	if st.Agent != "" && !ValidAgent(st.Agent) {
+		// A newer mima's thread, after this one was put back.
+		return StatusFailed, unknownAgent
 	}
 	dir := st.Dir
 	if dir == "" {
@@ -387,160 +408,7 @@ func (m *Manager) turn(t *thread, msg message) (string, string) {
 		m.save(t)
 		m.mu.Unlock()
 	}
-	claude, err := m.opts.Claude()
-	if err != nil {
-		return StatusFailed, notInstalled
-	}
-	args := []string{"--print", "--output-format", "stream-json", "--verbose"}
-	if msg.model != "default" {
-		args = append(args, "--model", msg.model)
-	}
-	args = append(args, "--permission-mode", claudeMode(msg.mode), "--input-format", "stream-json", "--permission-prompt-tool", "stdio")
-	if os.Geteuid() != 0 {
-		// Allows a later change to "Accept everything" during the turn, and turns nothing on by itself. Claude Code refuses
-		// to start with it as root.
-		args = append(args, "--allow-dangerously-skip-permissions")
-	}
-	args = append(args, m.lastingArgs(st.Path)...)
-	if st.Started {
-		args = append(args, "--resume", t.id)
-	} else {
-		args = append(args, "--session-id", t.id)
-	}
-	prompt, err := m.userLine(t, msg)
-	if err != nil {
-		m.opts.Log("thread %s: an image was not downloaded: %v", t.id, err)
-		return StatusFailed, noImage
-	}
-	cmd := exec.Command(claude, args...)
-	cmd.Dir = dir
-	stdin, err := cmd.StdinPipe()
-	if err != nil {
-		return StatusFailed, "could not start Claude Code: " + err.Error()
-	}
-	out, in := io.Pipe()
-	cmd.Stdout = in
-	cmd.WaitDelay = 5 * time.Second
-	detach(cmd)
-
-	m.mu.Lock()
-	if t.stopping || m.closing {
-		m.mu.Unlock()
-		return StatusStopped, ""
-	}
-	if err := cmd.Start(); err != nil {
-		m.mu.Unlock()
-		return StatusFailed, "could not start Claude Code: " + err.Error()
-	}
-	afterStart(cmd)
-	done := make(chan struct{})
-	t.cmd, t.done, t.stdin, t.live = cmd, done, feed(stdin), msg.mode
-	t.stdin.send(prompt)
-	if t.mode != msg.mode {
-		// Changed while the turn was being set up.
-		t.stdin.send(modeLine(t.mode))
-	}
-	listen := &listener{stdin: t.stdin, linger: lingerAfterTasks}
-	m.mu.Unlock()
-	defer listen.end()
-
-	exited := make(chan error, 1)
-	go func() {
-		err := cmd.Wait()
-		release(cmd)
-		close(done)
-		_ = in.Close()
-		exited <- err
-	}()
-	s := newStream(dir, m.opts.Now, &t.masker)
-	reader := bufio.NewReader(out)
-	seen := false
-	for {
-		line, err := reader.ReadBytes('\n')
-		if len(bytes.TrimSpace(line)) > 0 {
-			listen.line(line)
-			var entries []Entry
-			if !m.control(t, line) {
-				entries = s.read(line)
-			}
-			m.mu.Lock()
-			if !seen {
-				seen = true
-				t.state.Started = true
-				m.save(t)
-			}
-			for _, entry := range entries {
-				m.emit(t, entry)
-			}
-			m.mu.Unlock()
-		}
-		if err != nil {
-			break
-		}
-	}
-	waitErr := <-exited
-	switch {
-	case s.result != nil && s.result.ok && waitErr == nil:
-		return StatusDone, ""
-	case s.result != nil && !s.result.ok && s.result.error != "":
-		return StatusFailed, s.result.error
-	case waitErr != nil:
-		var exit *exec.ExitError
-		if errors.As(waitErr, &exit) {
-			return StatusFailed, fmt.Sprintf("claude exited with status %d", exit.ExitCode())
-		}
-		return StatusFailed, waitErr.Error()
-	}
-	return StatusFailed, noResultError
-}
-
-// userLine makes the line Claude Code reads its prompt from (--input-format stream-json): a user message with its
-// images, downloaded now, then the text if any. Stop and Close end the download.
-func (m *Manager) userLine(t *thread, msg message) ([]byte, error) {
-	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
-	m.mu.Lock()
-	if t.stopping || m.closing {
-		m.mu.Unlock()
-		return nil, context.Canceled
-	}
-	t.cancel = cancel
-	m.mu.Unlock()
-	defer func() {
-		m.mu.Lock()
-		t.cancel = nil
-		m.mu.Unlock()
-	}()
-	type source struct {
-		Type      string `json:"type"`
-		MediaType string `json:"media_type"`
-		Data      []byte `json:"data"`
-	}
-	type block struct {
-		Type   string  `json:"type"`
-		Text   string  `json:"text,omitempty"`
-		Source *source `json:"source,omitempty"`
-	}
-	type content struct {
-		Role    string  `json:"role"`
-		Content []block `json:"content"`
-	}
-	blocks := make([]block, 0, len(msg.images)+1)
-	for _, image := range msg.images {
-		raw, err := m.opts.Image(ctx, t.id, image.ID)
-		if err != nil {
-			return nil, err
-		}
-		blocks = append(blocks, block{Type: "image", Source: &source{"base64", image.Type, raw}})
-	}
-	if msg.text != "" {
-		blocks = append(blocks, block{Type: "text", Text: msg.text})
-	}
-	line, err := json.Marshal(struct {
-		Type    string  `json:"type"`
-		Message content `json:"message"`
-	}{"user", content{"user", blocks}})
-	return append(line, '\n'), err
+	return m.driver(t).turn(t, msg, dir)
 }
 
 // prepare finds the thread's folder: the one linked at path, or a new worktree made from it.
@@ -586,7 +454,7 @@ func (m *Manager) emit(t *thread, entry Entry) {
 		if entry.Error != nil {
 			line := cut(t.masker.Text(firstLine(*entry.Error)), MaxTurnError)
 			if line == "" {
-				line = noResultError
+				line = m.driver(t).noResult()
 			}
 			entry.Error = &line
 		}
@@ -713,28 +581,6 @@ func writeAtomic(dir, path string, raw []byte) error {
 		time.Sleep(20 * time.Millisecond)
 	}
 	return os.WriteFile(path, raw, 0o600)
-}
-
-// findClaude is the member's own `claude`: on the PATH, else where its installers put it (a service's PATH is short).
-func findClaude(home string) (string, error) {
-	if path, err := exec.LookPath("claude"); err == nil {
-		return path, nil
-	}
-	candidates := []string{
-		filepath.Join(home, ".local", "bin", "claude"),
-		filepath.Join(home, ".claude", "local", "claude"),
-	}
-	if runtime.GOOS != "windows" {
-		candidates = append(candidates, "/opt/homebrew/bin/claude", "/usr/local/bin/claude")
-	} else {
-		candidates = append(candidates, filepath.Join(home, "AppData", "Roaming", "npm", "claude"))
-	}
-	for _, candidate := range candidates {
-		if path, err := exec.LookPath(candidate); err == nil {
-			return path, nil
-		}
-	}
-	return "", errors.New("claude not found")
 }
 
 func runGit(args ...string) error {

@@ -36,6 +36,7 @@ func TestThreadEntriesMatchTheContract(t *testing.T) {
 				{Label: "Settings and billing", Description: "Most used by team admins"}, {Label: "Everything under /app"}}}}}},
 		"question-answer": {Seq: 6, Entry: drive.Entry{Kind: "question-answer", At: "2026-12-16T14:02:07.000Z", ID: "5d1f7a52-9f0e-4a3e-8f8e-2f1c6b7a9d10",
 			Answers: []string{"Settings and billing"}}},
+		"plan": {Seq: 3, Entry: drive.Entry{Kind: "plan", At: "2026-12-16T14:02:03.000Z", Text: "# Add goodbye.txt\n\n1. Create the file."}},
 		"turn": {Seq: 4, Entry: drive.Entry{Kind: "turn", At: "2026-12-16T14:02:13.000Z", Status: "failed", Error: &failure}},
 	} {
 		n.Thread = threadID
@@ -63,7 +64,7 @@ func TestThreadEntriesMatchTheContract(t *testing.T) {
 
 func TestParseThreadCommands(t *testing.T) {
 	cmd, err := ParseCommand(`{"type":"thread-start","thread":"` + threadID + `","path":"~/code/api","worktree":true,"prompt":"Go","model":"opus","mode":"accept-all"}`)
-	if err != nil || !reflect.DeepEqual(cmd, Command{Type: "thread-start", Thread: threadID, Path: "~/code/api", Worktree: true, Text: "Go", Model: "opus", Mode: "accept-all"}) {
+	if err != nil || !reflect.DeepEqual(cmd, Command{Type: "thread-start", Agent: "claude-code", Thread: threadID, Path: "~/code/api", Worktree: true, Text: "Go", Model: "opus", Mode: "accept-all"}) {
 		t.Errorf("start %+v %v", cmd, err)
 	}
 	cmd, err = ParseCommand(`{"type":"thread-ack","thread":"` + threadID + `","seq":7}`)

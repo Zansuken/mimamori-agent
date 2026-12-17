@@ -1,6 +1,7 @@
-// Package drive is how `mima serve` drives Claude Code (MIM-79, decisions 0065, 0071 and 0072): one `claude --print`
-// process per turn, run in the thread's folder on the member's own sign-in, whose stream is read into entries, masked,
-// numbered and journaled in ~/.mimamori/threads until the room acks them.
+// Package drive is how `mima serve` drives Claude Code (MIM-79, decisions 0065, 0071 and 0072) and Antigravity (MIM-77,
+// decision 0078): one `claude --print` or `agy acp` process per turn, run in the thread's folder on the member's own
+// sign-in, whose stream is read into entries, masked, numbered and journaled in ~/.mimamori/threads until the room acks
+// them.
 //
 // Neither `mima hook` nor `mima flush` imports this package (CLAUDE.md, rule 2). It never logs a prompt, a reply or a
 // token: only thread ids and codes.
@@ -45,12 +46,15 @@ const (
 	serveStopped  = "mima serve stopped during the turn"
 	noResultError = "Claude Code ended without a result"
 	noImage       = "Could not get an image from Mimamori"
+	unknownAgent  = "This version of mima can't drive this thread's agent"
 )
 
 // Entry kinds and turn statuses (packages/protocol ThreadEntry, TurnStatus).
 const (
-	KindPrompt     = "prompt"
-	KindText       = "text"
+	KindPrompt = "prompt"
+	KindText   = "text"
+	// A plan handed over without a request to answer (MIM-77).
+	KindPlan       = "plan"
 	KindTool       = "tool"
 	KindToolResult = "tool-result"
 	KindTurn       = "turn"
@@ -70,10 +74,9 @@ const (
 	StatusStopped = "stopped"
 )
 
-// Models and modes a turn may use (packages/protocol ThreadModel, ThreadMode).
+// Modes a turn may use (packages/protocol ThreadMode).
 var (
-	Models = []string{"default", "opus", "sonnet", "haiku"}
-	Modes  = []string{"ask", "accept-edits", "plan", "accept-all"}
+	Modes = []string{"ask", "accept-edits", "plan", "accept-all"}
 	// ImageTypes are the images a prompt may carry (packages/protocol ThreadImageType).
 	ImageTypes = []string{"image/png", "image/jpeg", "image/webp", "image/gif"}
 )
@@ -125,7 +128,7 @@ type Entry struct {
 	Kind string
 	// At is the ISO time, in milliseconds and UTC.
 	At string
-	// Text is a prompt's or a reply's.
+	// Text is a prompt's, a reply's or a plan's.
 	Text string
 	// Model is a prompt's model code, or the model id a reply reports.
 	Model string
@@ -176,6 +179,12 @@ func (e Entry) MarshalJSON() ([]byte, error) {
 			Text  string `json:"text"`
 			Model string `json:"model"`
 		}{e.Kind, e.At, e.Text, e.Model})
+	case KindPlan:
+		return json.Marshal(struct {
+			Kind string `json:"kind"`
+			At   string `json:"at"`
+			Text string `json:"text"`
+		}{e.Kind, e.At, e.Text})
 	case KindTool:
 		return json.Marshal(struct {
 			Kind    string `json:"kind"`
@@ -295,8 +304,11 @@ func ValidID(id string) bool { return uuid.MatchString(id) }
 // ValidApproval tells whether id can be an approval's.
 func ValidApproval(id string) bool { return id != "" && Length(id) <= maxApprovalID }
 
+// modelID is packages/protocol ThreadModel: an id its agent gave it, never an option of a command line.
+var modelID = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]{0,99}$`)
+
 // ValidModel and ValidMode check a turn's model and mode.
-func ValidModel(model string) bool { return oneOf(model, Models) }
+func ValidModel(model string) bool { return modelID.MatchString(model) }
 func ValidMode(mode string) bool   { return oneOf(mode, Modes) }
 
 func oneOf(s string, list []string) bool {

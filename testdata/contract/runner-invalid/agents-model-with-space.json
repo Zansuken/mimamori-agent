@@ -1,0 +1,17 @@
+{
+  "type": "agents",
+  "agents": [
+    {
+      "agent": "antigravity",
+      "installed": true,
+      "version": "1.6.0",
+      "signedIn": true,
+      "models": [
+        {
+          "id": "gemini 4",
+          "name": "Gemini 4"
+        }
+      ]
+    }
+  ]
+}

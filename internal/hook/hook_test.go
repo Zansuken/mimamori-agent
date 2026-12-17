@@ -663,3 +663,42 @@ func TestTheAntigravityHookNotesItsChatAndUsage(t *testing.T) {
 		t.Errorf("usage note %s", raw)
 	}
 }
+
+// A thread driven from Mimamori is known by its own id, for its activity, chat and usage (MIM-77, decision 0078): only
+// Antigravity's, and only by an id as the server makes them.
+func TestADrivenAntigravityThreadIsKnownByItsID(t *testing.T) {
+	const thread, own = "0b9d6c1e-2f4a-4f0e-9a51-7f3c2d1e8a90", "3b6f1d2e-9a4c-4f7e-8b1d-5c2e7a9f0d41"
+	for _, tc := range []struct{ via, input, thread, want string }{
+		{event.ViaAntigravity, agyPrompt, thread, thread},
+		{event.ViaAntigravity, agyPrompt, "", own},
+		{event.ViaAntigravity, agyPrompt, "../" + thread, own},
+		{event.ViaAntigravity, agyPrompt, "not an id", own},
+		{event.ViaClaude, claudeStop, thread, "sess-1"},
+	} {
+		home := linkedHome(t)
+		if err := state.Save(home, state.State{Chat: true, Scope: &state.Scope{Activity: true, Usage: true, Chat: true}}); err != nil {
+			t.Fatal(err)
+		}
+		var out bytes.Buffer
+		// A path that is absolute on this system too.
+		input := strings.Replace(tc.input, "/Users/ada/.gemini", filepath.ToSlash(t.TempDir()), 1)
+		Run(Options{Via: tc.via, Stdin: strings.NewReader(input), Stdout: &out, Home: home, Now: func() time.Time { return t0 },
+			NewID: func() string { return "evt_test" }, StartSender: (&starter{}).start, Thread: tc.thread})
+		events := queued(t, home)
+		if len(events) != 1 || events[0].Session != tc.want {
+			t.Errorf("%s with %q: queued %+v, want session %q", tc.via, tc.thread, events, tc.want)
+		}
+		if tc.via != event.ViaAntigravity {
+			continue
+		}
+		for _, dir := range []string{chat.Dir(home), usage.Dir(home)} {
+			notes, _ := filepath.Glob(filepath.Join(dir, "*.json"))
+			if len(notes) != 1 {
+				t.Fatalf("notes %v", notes)
+			}
+			if raw, _ := os.ReadFile(notes[0]); !strings.Contains(string(raw), `"session":"`+tc.want+`"`) {
+				t.Errorf("%q: note %s", tc.thread, raw)
+			}
+		}
+	}
+}

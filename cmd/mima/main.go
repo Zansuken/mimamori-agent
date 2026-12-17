@@ -254,6 +254,8 @@ func runHook(args []string) {
 		RemoteSession: os.Getenv("CLAUDE_CODE_REMOTE_SESSION_ID"),
 		// A Claude Code cloud session, whose chat comes from its hooks (MIM-58).
 		Remote: os.Getenv("CLAUDE_CODE_REMOTE") != "",
+		// An Antigravity turn driven from Mimamori (MIM-77).
+		Thread: os.Getenv("MIMAMORI_THREAD"),
 		StartSender: func() error {
 			exe, err := os.Executable()
 			if err != nil {

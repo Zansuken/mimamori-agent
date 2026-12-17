@@ -75,6 +75,14 @@ type ask struct {
 	questions []Question
 	// rule is what "Don't ask again" keeps, as a permission rule's content, and always the start of commands it covers.
 	rule, always string
+
+	// Antigravity's (antigravity.go): the request to answer, the call it is about, what to answer to allow or deny it,
+	// agy's title for it, how to show it, and where its questions' answers go.
+	rpc               json.RawMessage
+	call, allow, deny string
+	title             string
+	request           func(masker *mask.Masker) string
+	fields            []field
 }
 
 // control takes a line of the control channel, and says whether the line was one.
@@ -119,16 +127,7 @@ func (m *Manager) control(t *thread, raw []byte) bool {
 	case "control_cancel_request":
 		m.mu.Lock()
 		defer m.mu.Unlock()
-		for i, a := range t.asks {
-			if a.id == line.RequestID {
-				if i == 0 {
-					m.endAsk(t, withdrawn(t.asks[0]))
-				} else {
-					t.asks = append(t.asks[:i:i], t.asks[i+1:]...)
-				}
-				break
-			}
-		}
+		m.withdraw(t, func(a ask) bool { return a.id == line.RequestID })
 		return true
 	case "control_response":
 		// Its answer to a change of mode (Mode). A refusal, as a policy of the machine's may give, leaves the mode as it was.
@@ -175,38 +174,7 @@ func (m *Manager) Answer(id, approval string, approve, always bool) {
 		return
 	}
 	a := t.asks[0]
-	if !approve {
-		words := deniedByMember
-		if a.plan != "" {
-			words = planDenied
-		}
-		t.stdin.send(controlAnswer(approval, nil, words))
-		m.endAsk(t, Entry{Kind: KindAnswer, ID: a.id, Answer: AnswerDenied})
-		return
-	}
-	var keep []any
-	switch {
-	case a.plan != "":
-		// The plan goes ahead, one approval at a time, unless the member already picked another mode.
-		if t.mode == "plan" {
-			t.mode = "ask"
-		}
-		for i := range t.queue {
-			if t.queue[i].mode == "plan" {
-				t.queue[i].mode = t.mode
-			}
-		}
-		t.live = t.mode
-		keep = append(keep, map[string]string{"type": "setMode", "mode": claudeMode(t.mode), "destination": "session"})
-	case always && a.rule != "":
-		if err := m.allow(t.state.Path, a.tool, a.rule); err != nil {
-			m.opts.Log("thread %s: could not keep a lasting approval: %v", id, err)
-		}
-		keep = append(keep, map[string]any{"type": "addRules", "behavior": "allow", "destination": "session",
-			"rules": []map[string]string{{"toolName": a.tool, "ruleContent": a.rule}}})
-	}
-	t.stdin.send(controlAnswer(approval, a.input, "", keep...))
-	m.endAsk(t, Entry{Kind: KindAnswer, ID: a.id, Answer: AnswerApproved})
+	m.endAsk(t, Entry{Kind: KindAnswer, ID: a.id, Answer: m.driver(t).answer(t, a, approve, always)})
 }
 
 // Reply is the member's answers to the questions the thread waits on, one per question.
@@ -222,41 +190,28 @@ func (m *Manager) Reply(id, question string, replies []Reply) {
 		m.opts.Log("thread %s: answers that do not match its questions", id)
 		return
 	}
-	answers := map[string]string{}
-	var shown []string
+	var answers, shown []string
 	for i, reply := range replies {
 		q := a.questions[i]
-		if !ValidReply(reply) || (!q.Multiple && len(reply.Choices) > 1) {
+		offered := ValidReply(reply) && (q.Multiple || len(reply.Choices) <= 1)
+		for _, choice := range reply.Choices {
+			offered = offered && choice < len(q.Options)
+		}
+		if !offered {
 			m.opts.Log("thread %s: an answer its question does not offer", id)
 			return
 		}
-		var parts []string
-		for _, choice := range reply.Choices {
-			if choice >= len(q.Options) {
-				m.opts.Log("thread %s: an answer its question does not offer", id)
-				return
-			}
-			parts = append(parts, q.Options[choice].Label)
-		}
-		if reply.Text != "" {
-			parts = append(parts, reply.Text)
-		}
-		answer := strings.Join(parts, ", ")
-		answers[q.Question] = answer
+		answer := joinAnswer(q, reply)
+		answers = append(answers, answer)
 		shown = append(shown, cut(t.masker.Text(answer), MaxAnswer))
 	}
-	var input map[string]any
-	if json.Unmarshal(a.input, &input) != nil {
-		return
+	if m.driver(t).reply(t, a, replies, answers) {
+		m.endAsk(t, Entry{Kind: KindQuestionAnswer, ID: a.id, Answers: shown})
 	}
-	input["answers"] = answers
-	raw, _ := json.Marshal(input)
-	t.stdin.send(controlAnswer(question, raw, ""))
-	m.endAsk(t, Entry{Kind: KindQuestionAnswer, ID: a.id, Answers: shown})
 }
 
-// Mode changes the thread's permission mode: the running turn's from its next action, and the waiting messages'. What
-// already waits for the member still does. With no turn running there is nothing to change: each message brings its mode.
+// Mode changes the thread's permission mode while it works: each agent says from when (driver.mode). What already waits
+// for the member still does. With no turn running there is nothing to change: each message brings its mode.
 func (m *Manager) Mode(id, mode string) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -264,12 +219,21 @@ func (m *Manager) Mode(id, mode string) {
 	if !ok || !t.busy || m.closing {
 		return
 	}
-	t.mode = mode
-	for i := range t.queue {
-		t.queue[i].mode = mode
-	}
-	if t.stdin != nil {
-		t.stdin.send(modeLine(mode))
+	m.driver(t).mode(t, mode)
+}
+
+// withdraw ends the first waiting request that matches: its agent no longer needs an answer. Called with the lock held.
+func (m *Manager) withdraw(t *thread, matches func(a ask) bool) {
+	for i, a := range t.asks {
+		if !matches(a) {
+			continue
+		}
+		if i == 0 {
+			m.endAsk(t, withdrawn(a))
+		} else {
+			t.asks = append(t.asks[:i:i], t.asks[i+1:]...)
+		}
+		return
 	}
 }
 
@@ -332,7 +296,10 @@ func (m *Manager) showAsk(t *thread) {
 		return
 	}
 	text := a.plan
-	if text == "" {
+	switch {
+	case a.request != nil:
+		text = a.request(&t.masker)
+	case text == "":
 		text = requestText(a.tool, a.input)
 	}
 	request := t.masker.Text(text)

@@ -23,7 +23,7 @@ questions it asks you, its plans and your answers (and, as it comes, its diff). 
 (a `.env` file, a key), `mima` masks the ones it recognizes before sending, as best it can. Images you attach to a
 prompt come from Mimamori to this machine and are not masked; `mima` sends back only their ids. Agents you start
 yourself stay as above. See decisions 0065, 0066, 0073, 0075 and 0076. The same service also sends the logo of a project
-linked on the machine, one small image (see Driving, decision 0077).
+linked on the machine, one small image (see Driving, decision 0077), and which agents it can drive (decision 0079).
 
 "Don't ask again" in a thread keeps the rule on this machine, in `~/.mimamori/permissions/`, one file per linked folder, for
 the turns you drive there. Your own deny and ask rules win over it. Delete the file, or a line of it, to be asked again.
@@ -122,6 +122,12 @@ When Claude Code needs your go-ahead in a driven thread (a hook or a rule that a
 request shows in the thread with Approve and Deny, and waits: only your answer lets it go ahead (decision 0075). Its own
 questions and its plans wait there for your answer too (decision 0076).
 
+On each connection, and when you open New thread, at most once a minute, the service tells Mimamori which agents this machine
+can drive (decision 0079): for Claude Code and Antigravity, whether it is installed, its version, whether someone is
+signed in (Antigravity only), and the models it offers. Never the account, its plan, a credential, a path or any other
+program. To learn Antigravity's, it opens a session of `agy acp` in `~/.mimamori/agents` and closes it, with no prompt: it
+spends none of your quota. Only you see the list, and turning driving off deletes it.
+
 After an update of `mima`, the service starts again by itself on the new version, within a minute, once no thread works
 on this machine (decision 0074). A service started by 0.1.16 or 0.1.17 does not: run `mima serve enable` once.
 
@@ -147,10 +153,18 @@ hook output, masks the secrets it recognizes, numbers each entry and keeps it in
 has stored it, so nothing is lost while the connection is down. Stop kills the turn's whole process tree; a message sent
 during a turn waits for it.
 
+An Antigravity thread runs your own `agy`, signed in as you, through its ACP server: one `agy acp` process per turn
+(decision 0078). `mima` never reads or relays your Google credential; sign in with `agy acp --login`. It drives agy in
+two modes: Accept edits, where agy changes files in the project and the system's temporary folder without asking and asks before a
+command or a change elsewhere, and Plan. What agy asks shows in the thread with Approve and Deny, for that one time; your own
+agy permission rules still apply, so a command you allowed there does not ask. A denial ends its turn. A mode you change
+during a turn applies from your next message. Stop asks agy to cancel, then kills its process tree after 2 seconds. The
+service starts agy with `MIMAMORI_THREAD`, the thread's id, so the hook reports the thread and not a second session.
+
 A prompt may carry up to five images (decision 0073). `mima serve` downloads them from Mimamori with the runner token,
-which reads the images of this machine's own threads only, and gives them to `claude` on its standard input. `mima`
-keeps them in memory and writes none to disk; Claude Code keeps them in its own session transcript, as it does the
-rest of the conversation. If one can't be downloaded, the turn fails and says so.
+which reads the images of this machine's own threads only, and gives them to the agent on its standard input. `mima`
+keeps them in memory and writes none to disk; the agent keeps them in its own session, as it does the rest of the
+conversation. If one can't be downloaded, the turn fails and says so.
 
 ## How events travel
 

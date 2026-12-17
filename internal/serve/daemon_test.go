@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/Zansuken/mimamori-agent/internal/credentials"
+	"github.com/Zansuken/mimamori-agent/internal/drive"
 	"github.com/Zansuken/mimamori-agent/internal/gitfolders"
 	"github.com/coder/websocket"
 )
@@ -95,6 +96,7 @@ type harness struct {
 	scan func() gitfolders.Report
 	// claude and replaced stand for the options of the same name.
 	claude   func() (string, error)
+	agents   func(ctx context.Context) []drive.MachineAgent
 	replaced func() bool
 	// sleep stands for a wait that lasts; nil lasts no time.
 	sleep func(ctx context.Context, d time.Duration) bool
@@ -117,6 +119,11 @@ func (h *harness) run() error {
 	if claude == nil {
 		// Never the machine's own claude.
 		claude = func() (string, error) { return "", errors.New("no claude in the tests") }
+	}
+	agents := h.agents
+	if agents == nil {
+		// Nor any of its agents.
+		agents = func(context.Context) []drive.MachineAgent { return nil }
 	}
 	return Run(ctx, Options{
 		Home:    h.home,
@@ -143,13 +150,15 @@ func (h *harness) run() error {
 			}
 			return ctx.Err() == nil
 		},
-		Now:       func() time.Time { return h.now() },
-		Jitter:    func(d time.Duration) time.Duration { return d },
-		PingEvery: 20 * time.Millisecond,
-		PongWait:  20 * time.Millisecond,
-		Scan:      h.scan,
-		Claude:    claude,
-		Replaced:  h.replaced,
+		Now:         func() time.Time { return h.now() },
+		Jitter:      func(d time.Duration) time.Duration { return d },
+		PingEvery:   20 * time.Millisecond,
+		PongWait:    20 * time.Millisecond,
+		Scan:        h.scan,
+		Claude:      claude,
+		Antigravity: claude,
+		Agents:      agents,
+		Replaced:    h.replaced,
 	})
 }
 

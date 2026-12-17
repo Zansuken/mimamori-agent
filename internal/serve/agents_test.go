@@ -1,0 +1,71 @@
+package serve
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"os"
+	"path/filepath"
+	"reflect"
+	"sync/atomic"
+	"testing"
+
+	"github.com/Zansuken/mimamori-agent/internal/drive"
+)
+
+func TestAgentsMatchTheContract(t *testing.T) {
+	claude, agy, yes := "2.1.50", "1.6.0", true
+	first := drive.MachineAgent{Agent: "claude-code", Installed: true, Version: &claude,
+		Models: []drive.AgentModel{{ID: "default", Name: "Default"}, {ID: "opus", Name: "Opus"}, {ID: "sonnet", Name: "Sonnet"}, {ID: "haiku", Name: "Haiku"}}}
+	for file, second := range map[string]drive.MachineAgent{
+		"agents-missing": {Agent: "antigravity", Models: []drive.AgentModel{}},
+		"agents": {Agent: "antigravity", Installed: true, Version: &agy, SignedIn: &yes, Models: []drive.AgentModel{
+			{ID: "gemini-4-hydrogen-low", Name: "Gemini 4 Hydrogen (Low)"}, {ID: "gemini-4-hydrogen-medium", Name: "Gemini 4 Hydrogen (Medium)"},
+			{ID: "gemini-4-hydrogen-high", Name: "Gemini 4 Hydrogen (High)"}, {ID: "gemini-4-hydrogen-xhigh", Name: "Gemini 4 Hydrogen (Extra)"}}},
+	} {
+		got, err := json.Marshal(NewAgents([]drive.MachineAgent{first, second}))
+		if err != nil {
+			t.Fatal(err)
+		}
+		want, err := os.ReadFile(filepath.Join(contract, "runner", file+".expected.json"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		var a, b any
+		_ = json.Unmarshal(got, &a)
+		_ = json.Unmarshal(want, &b)
+		if !reflect.DeepEqual(a, b) {
+			t.Errorf("%s: %s\nwant %s", file, got, want)
+		}
+	}
+}
+
+// The agents go after the hello, and again when the room asks.
+func TestTheAgentsAreReported(t *testing.T) {
+	h := newHarness(t, "mimr_one")
+	h.stopAfter = 1
+	var probes atomic.Int32
+	h.agents = func(context.Context) []drive.MachineAgent {
+		probes.Add(1)
+		return []drive.MachineAgent{{Agent: "antigravity", Models: []drive.AgentModel{}}}
+	}
+	conn := newFakeConn()
+	h.next = func(int) (Conn, int, error) {
+		go func() {
+			reports := func(n int) func() bool {
+				return func() bool { return countPrefix(conn.wrote(), `{"type":"agents"`) == n }
+			}
+			waitFor(t, reports(1))
+			conn.reads <- readResult{text: `{"type":"agents-ask"}`}
+			waitFor(t, reports(2))
+			conn.reads <- readResult{err: errors.New("network gone")}
+		}()
+		return conn, 0, nil
+	}
+	if err := h.run(); err != nil {
+		t.Fatal(err)
+	}
+	if n := probes.Load(); n != 2 {
+		t.Errorf("%d probes", n)
+	}
+}

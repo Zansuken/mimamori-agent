@@ -1,0 +1,29 @@
+{
+  "type": "agents",
+  "agents": [
+    {
+      "agent": "antigravity",
+      "installed": true,
+      "version": "/usr/local/bin/agy",
+      "signedIn": true,
+      "models": [
+        {
+          "id": "gemini-4-hydrogen-low",
+          "name": "Gemini 4 Hydrogen (Low)"
+        },
+        {
+          "id": "gemini-4-hydrogen-medium",
+          "name": "Gemini 4 Hydrogen (Medium)"
+        },
+        {
+          "id": "gemini-4-hydrogen-high",
+          "name": "Gemini 4 Hydrogen (High)"
+        },
+        {
+          "id": "gemini-4-hydrogen-xhigh",
+          "name": "Gemini 4 Hydrogen (Extra)"
+        }
+      ]
+    }
+  ]
+}

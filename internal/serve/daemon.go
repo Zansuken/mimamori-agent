@@ -42,8 +42,8 @@ type CloseError struct{ Code int }
 
 func (e CloseError) Error() string { return fmt.Sprintf("closed by the server (%d)", e.Code) }
 
-// Options are the daemon's inputs. Dial, Sleep, Now, Jitter, Scan and Claude are seams for the tests; zero values mean
-// the real ones.
+// Options are the daemon's inputs. Dial, Sleep, Now, Jitter, Scan, Claude, Antigravity and Agents are seams for the
+// tests; zero values mean the real ones.
 type Options struct {
 	Home    string
 	Version string
@@ -59,6 +59,10 @@ type Options struct {
 	Scan func() gitfolders.Report
 	// Claude finds the member's `claude` for driven threads (decision 0072).
 	Claude func() (string, error)
+	// Antigravity finds the member's `agy`, the same way (decision 0078).
+	Antigravity func() (string, error)
+	// Agents asks the machine's agents what they are, until ctx ends (decision 0079).
+	Agents func(ctx context.Context) []drive.MachineAgent
 	// Replaced tells whether mima's binary is not the one this daemon runs anymore (MIM-91). Nil: never.
 	Replaced func() bool
 	// Log says what happened, never with a token. Nil: nothing.
@@ -82,8 +86,9 @@ func Run(ctx context.Context, opts Options) error {
 	opts = withDefaults(opts)
 	home := opts.Home
 	threads, err := drive.Open(drive.Options{
-		Home:   home,
-		Claude: opts.Claude,
+		Home:        home,
+		Claude:      opts.Claude,
+		Antigravity: opts.Antigravity,
 		Image: func(ctx context.Context, thread, image string) ([]byte, error) {
 			return downloadImage(ctx, home, thread, image)
 		},
@@ -214,6 +219,10 @@ func withDefaults(opts Options) Options {
 	if opts.Log == nil {
 		opts.Log = func(string, ...any) {}
 	}
+	if opts.Agents == nil {
+		home, claude, antigravity := opts.Home, opts.Claude, opts.Antigravity
+		opts.Agents = func(ctx context.Context) []drive.MachineAgent { return drive.Probe(ctx, home, claude, antigravity) }
+	}
 	if opts.Scan == nil {
 		home := opts.Home
 		opts.Scan = func() gitfolders.Report { return gitfolders.Scan(home, folders.Load(home)) }
@@ -321,23 +330,11 @@ func session(ctx context.Context, opts Options, api, token string, threads *driv
 
 	// The Git folders are scanned off the loop, so a slow disk never delays a ping; a scan asked for while one runs
 	// starts again once it ends, so the report sent last is never older than the request.
-	scans := make(chan gitfolders.Report, 1)
-	scanning, again := false, false
-	startScan := func() {
-		if scanning {
-			again = true
-			return
-		}
-		scanning = true
-		go func() {
-			report := opts.Scan()
-			select {
-			case scans <- report:
-			case <-ctx.Done():
-			}
-		}()
-	}
-	startScan()
+	scan := newReport(ctx, func() gitfolders.Report { return opts.Scan() })
+	scan.ask()
+	// So are the agents: each is started to say what it is.
+	agents := newReport(ctx, func() []drive.MachineAgent { return opts.Agents(ctx) })
+	agents.ask()
 
 	// The logos asked for are read off the loop too, one at a time (decision 0077). Asks past the buffer are dropped:
 	// the room asks again on a later connection.
@@ -389,7 +386,9 @@ func session(ctx context.Context, opts Options, api, token string, threads *driv
 			case err != nil:
 				opts.Log("a message from the server was refused: %v", err)
 			case command.Type == "scan":
-				startScan()
+				scan.ask()
+			case command.Type == "agents-ask":
+				agents.ask()
 			case command.Type == "links":
 				if err := SaveLinks(opts.Home, command.Links); err != nil {
 					opts.Log("could not keep the links: %v", err)
@@ -414,17 +413,22 @@ func session(ctx context.Context, opts Options, api, token string, threads *driv
 			if err := conn.Write(ctx, string(message)); err != nil {
 				return err
 			}
-		case report := <-scans:
-			scanning = false
+		case report := <-agents.ready:
+			agents.done()
+			if len(report) == 0 {
+				continue
+			}
+			message, _ := json.Marshal(NewAgents(report))
+			if err := conn.Write(ctx, string(message)); err != nil {
+				return err
+			}
+		case report := <-scan.ready:
+			scan.done()
 			message, _ := json.Marshal(NewGitFolders(report))
 			if err := conn.Write(ctx, string(message)); err != nil {
 				return err
 			}
 			opts.Log("git folders reported: %d", len(report.Folders))
-			if again {
-				again = false
-				startScan()
-			}
 		case <-ticker.C:
 			// `mima serve disable` or a new `enable` changed the token: this connection is not the machine's anymore.
 			if creds, err := credentials.Load(opts.Home); err != nil || creds.RunnerToken != token {
@@ -449,12 +453,49 @@ func session(ctx context.Context, opts Options, api, token string, threads *driv
 	}
 }
 
+// report is something slow the daemon reads off its loop, one at a time: asked for while one is read, it is read again
+// after, so the one sent last is never older than the request. ask and done are the loop's.
+type report[T any] struct {
+	ctx            context.Context
+	read           func() T
+	ready          chan T
+	reading, again bool
+}
+
+func newReport[T any](ctx context.Context, read func() T) *report[T] {
+	return &report[T]{ctx: ctx, read: read, ready: make(chan T, 1)}
+}
+
+func (r *report[T]) ask() {
+	if r.reading {
+		r.again = true
+		return
+	}
+	r.reading = true
+	go func() {
+		value := r.read()
+		select {
+		case r.ready <- value:
+		case <-r.ctx.Done():
+		}
+	}()
+}
+
+// done follows a value taken from ready.
+func (r *report[T]) done() {
+	r.reading = false
+	if r.again {
+		r.again = false
+		r.ask()
+	}
+}
+
 // runThreadCommand hands a driven thread's command to the manager, logging only its type and thread.
 func runThreadCommand(opts Options, threads *drive.Manager, command Command) {
 	switch command.Type {
 	case "thread-start":
 		opts.Log("thread %s: start", command.Thread)
-		threads.Start(command.Thread, command.Path, command.Worktree, command.Text, command.Model, command.Mode, command.Images...)
+		threads.StartAgent(command.Agent, command.Thread, command.Path, command.Worktree, command.Text, command.Model, command.Mode, command.Images...)
 	case "thread-send":
 		opts.Log("thread %s: send", command.Thread)
 		threads.Send(command.Thread, command.Text, command.Model, command.Mode, command.Images...)

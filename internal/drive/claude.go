@@ -1,0 +1,198 @@
+package drive
+
+import (
+	"bytes"
+	"encoding/json"
+	"os"
+	"os/exec"
+)
+
+// claude drives Claude Code (decision 0072): one `claude --print` process per turn, on the thread's id as its session.
+type claude struct{ m *Manager }
+
+func (d claude) noResult() string { return noResultError }
+
+func (d claude) interrupt(t *thread) { go killTree(t.cmd, t.done) }
+
+func (d claude) turn(t *thread, msg message, dir string) (string, string) {
+	m := d.m
+	path, err := m.opts.Claude()
+	if err != nil {
+		return StatusFailed, notInstalled
+	}
+	m.mu.Lock()
+	st := t.state
+	m.mu.Unlock()
+	args := []string{"--print", "--output-format", "stream-json", "--verbose"}
+	if msg.model != "default" {
+		args = append(args, "--model", msg.model)
+	}
+	args = append(args, "--permission-mode", claudeMode(msg.mode), "--input-format", "stream-json", "--permission-prompt-tool", "stdio")
+	if os.Geteuid() != 0 {
+		// Allows a later change to "Accept everything" during the turn, and turns nothing on by itself. Claude Code refuses
+		// to start with it as root.
+		args = append(args, "--allow-dangerously-skip-permissions")
+	}
+	args = append(args, m.lastingArgs(st.Path)...)
+	if st.Started {
+		args = append(args, "--resume", t.id)
+	} else {
+		args = append(args, "--session-id", t.id)
+	}
+	prompt, err := m.userLine(t, msg)
+	if err != nil {
+		m.opts.Log("thread %s: an image was not downloaded: %v", t.id, err)
+		return StatusFailed, noImage
+	}
+	cmd := exec.Command(path, args...)
+	cmd.Dir = dir
+	var listen *listener
+	out, exited, status, failure := m.launch(t, cmd, "Claude Code", func() {
+		t.live = msg.mode
+		t.stdin.send(prompt)
+		if t.mode != msg.mode {
+			// Changed while the turn was being set up.
+			t.stdin.send(modeLine(t.mode))
+		}
+		listen = &listener{stdin: t.stdin, linger: lingerAfterTasks}
+	})
+	if status != "" {
+		return status, failure
+	}
+	defer listen.end()
+
+	s := newStream(dir, m.opts.Now, &t.masker)
+	seen := false
+	for {
+		line, err := out.ReadBytes('\n')
+		if len(bytes.TrimSpace(line)) > 0 {
+			listen.line(line)
+			var entries []Entry
+			if !m.control(t, line) {
+				entries = s.read(line)
+			}
+			m.mu.Lock()
+			if !seen {
+				seen = true
+				t.state.Started = true
+				m.save(t)
+			}
+			for _, entry := range entries {
+				m.emit(t, entry)
+			}
+			m.mu.Unlock()
+		}
+		if err != nil {
+			break
+		}
+	}
+	waitErr := <-exited
+	switch {
+	case s.result != nil && s.result.ok && waitErr == nil:
+		return StatusDone, ""
+	case s.result != nil && !s.result.ok && s.result.error != "":
+		return StatusFailed, s.result.error
+	case waitErr != nil:
+		return StatusFailed, exitFailure("claude", waitErr)
+	}
+	return StatusFailed, noResultError
+}
+
+// userLine makes the line Claude Code reads its prompt from (--input-format stream-json): a user message with its
+// images, downloaded now, then the text if any.
+func (m *Manager) userLine(t *thread, msg message) ([]byte, error) {
+	images, err := m.download(t, msg)
+	if err != nil {
+		return nil, err
+	}
+	type source struct {
+		Type      string `json:"type"`
+		MediaType string `json:"media_type"`
+		Data      []byte `json:"data"`
+	}
+	type block struct {
+		Type   string  `json:"type"`
+		Text   string  `json:"text,omitempty"`
+		Source *source `json:"source,omitempty"`
+	}
+	type content struct {
+		Role    string  `json:"role"`
+		Content []block `json:"content"`
+	}
+	blocks := make([]block, 0, len(images)+1)
+	for i, raw := range images {
+		blocks = append(blocks, block{Type: "image", Source: &source{"base64", msg.images[i].Type, raw}})
+	}
+	if msg.text != "" {
+		blocks = append(blocks, block{Type: "text", Text: msg.text})
+	}
+	line, err := json.Marshal(struct {
+		Type    string  `json:"type"`
+		Message content `json:"message"`
+	}{"user", content{"user", blocks}})
+	return append(line, '\n'), err
+}
+
+// answer sends the member's answer to the approval. `always` approves the commands it covers too, for the turn and for
+// every later one in the project's folder.
+func (d claude) answer(t *thread, a ask, approve, always bool) string {
+	m := d.m
+	if !approve {
+		words := deniedByMember
+		if a.plan != "" {
+			words = planDenied
+		}
+		t.stdin.send(controlAnswer(a.id, nil, words))
+		return AnswerDenied
+	}
+	var keep []any
+	switch {
+	case a.plan != "":
+		// The plan goes ahead, one approval at a time, unless the member already picked another mode.
+		if t.mode == "plan" {
+			t.mode = "ask"
+		}
+		for i := range t.queue {
+			if t.queue[i].mode == "plan" {
+				t.queue[i].mode = t.mode
+			}
+		}
+		t.live = t.mode
+		keep = append(keep, map[string]string{"type": "setMode", "mode": claudeMode(t.mode), "destination": "session"})
+	case always && a.rule != "":
+		if err := m.allow(t.state.Path, a.tool, a.rule); err != nil {
+			m.opts.Log("thread %s: could not keep a lasting approval: %v", t.id, err)
+		}
+		keep = append(keep, map[string]any{"type": "addRules", "behavior": "allow", "destination": "session",
+			"rules": []map[string]string{{"toolName": a.tool, "ruleContent": a.rule}}})
+	}
+	t.stdin.send(controlAnswer(a.id, a.input, "", keep...))
+	return AnswerApproved
+}
+
+// reply gives the questions back with their answers, each named by its question's text.
+func (d claude) reply(t *thread, a ask, _ []Reply, answers []string) bool {
+	var input map[string]any
+	if json.Unmarshal(a.input, &input) != nil {
+		return false
+	}
+	named := map[string]string{}
+	for i, answer := range answers {
+		named[a.questions[i].Question] = answer
+	}
+	input["answers"] = named
+	raw, _ := json.Marshal(input)
+	t.stdin.send(controlAnswer(a.id, raw, ""))
+	return true
+}
+
+// mode changes the running turn's mode from its next action, and the waiting messages'.
+func (d claude) mode(t *thread, mode string) {
+	t.mode = mode
+	for i := range t.queue {
+		t.queue[i].mode = mode
+	}
+	if t.stdin != nil {
+		t.stdin.send(modeLine(mode))
+	}
+}

@@ -30,9 +30,9 @@ type Link struct {
 	Path    string `json:"path"`
 }
 
-// Command is a message from the room: `scan`, `links` with the machine's whole list, `logo` (decision 0077), or a driven thread's
-// `thread-start`, `thread-send`, `thread-stop`, `thread-answer`, `thread-reply`, `thread-mode` or `thread-ack` (MIM-79,
-// MIM-93, MIM-75).
+// Command is a message from the room: `scan`, `agents-ask` (decision 0079), `links` with the machine's whole list,
+// `logo` (decision 0077), or a driven thread's `thread-start`, `thread-send`, `thread-stop`, `thread-answer`,
+// `thread-reply`, `thread-mode` or `thread-ack` (MIM-79, MIM-93, MIM-75).
 type Command struct {
 	Type  string
 	Links []Link
@@ -41,7 +41,8 @@ type Command struct {
 	Hash    string
 	// Thread is a thread command's thread.
 	Thread string
-	// Path and Worktree are a thread-start's.
+	// Agent, Path and Worktree are a thread-start's. An absent agent is Claude Code.
+	Agent    string
 	Path     string
 	Worktree bool
 	// Text is a thread-start's prompt or a thread-send's text; Model and Mode are theirs.
@@ -77,14 +78,14 @@ func ParseCommand(text string) (Command, error) {
 		return Command{}, err
 	}
 	switch head.Type {
-	case "scan":
-		var scan struct {
+	case "scan", "agents-ask":
+		var ask struct {
 			Type string `json:"type"`
 		}
-		if err := strict(text, &scan); err != nil {
+		if err := strict(text, &ask); err != nil {
 			return Command{}, err
 		}
-		return Command{Type: "scan"}, nil
+		return Command{Type: head.Type}, nil
 	case "links":
 		var links struct {
 			Type  string `json:"type"`
@@ -168,6 +169,7 @@ func parseThreadCommand(kind, text string) (Command, error) {
 			Text    *string `json:"text"`
 		} `json:"answers"`
 		Images *[]drive.Image `json:"images"`
+		Agent  *string        `json:"agent"`
 	}
 	if err := strict(text, &v); err != nil {
 		return Command{}, err
@@ -193,6 +195,9 @@ func parseThreadCommand(kind, text string) (Command, error) {
 	if v.Images != nil && kind != "thread-start" && kind != "thread-send" {
 		return Command{}, errors.New("a field of another command")
 	}
+	if v.Agent != nil && kind != "thread-start" {
+		return Command{}, errors.New("a field of another command")
+	}
 	if v.Always != nil && kind != "thread-answer" {
 		return Command{}, errors.New("a field of another command")
 	}
@@ -215,6 +220,13 @@ func parseThreadCommand(kind, text string) (Command, error) {
 	case "thread-start":
 		if !gitfolders.ValidPath(*v.Path) {
 			return Command{}, errors.New("the path is not a home-relative folder")
+		}
+		cmd.Agent = drive.AgentClaude
+		if v.Agent != nil {
+			if !drive.ValidAgent(*v.Agent) {
+				return Command{}, errors.New("unknown agent")
+			}
+			cmd.Agent = *v.Agent
 		}
 		cmd.Path, cmd.Worktree, cmd.Text = *v.Path, *v.Worktree, *v.Prompt
 	case "thread-send":

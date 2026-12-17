@@ -25,6 +25,9 @@ import (
 // remoteSessionID is a Claude Code cloud session's id, as the environment gives it.
 var remoteSessionID = regexp.MustCompile(`^cse_[A-Za-z0-9]{8,120}$`)
 
+// driveThread is a driven thread's id, as the server makes them.
+var driveThread = regexp.MustCompile(`^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$`)
+
 // RefreshAfter: a machine that sends nothing because the team wants declared folders and it has none still asks the
 // server for the team's choices this often, through flush, so it starts sending once the owner changes them.
 const RefreshAfter = 10 * time.Minute
@@ -47,6 +50,9 @@ type Options struct {
 	// Remote: CLAUDE_CODE_REMOTE is set, a Claude Code cloud session. It keeps no transcript on disk, so its chat comes
 	// from its hooks (MIM-58, decision 0056).
 	Remote bool
+	// Thread is MIMAMORI_THREAD, which `mima serve` sets on the Antigravity turns it drives (decision 0078): the session
+	// is known by its thread's id, so the live view shows it once.
+	Thread string
 }
 
 // Run handles one hook call. It never returns an error: the agent must not notice Mimamori.
@@ -81,6 +87,9 @@ func queue(opts Options) {
 	}
 	if ev.Tool == "claude-code" && remoteSessionID.MatchString(opts.RemoteSession) {
 		ev.Session = opts.RemoteSession
+	}
+	if ev.Tool == "antigravity" && driveThread.MatchString(opts.Thread) {
+		ev.Session = opts.Thread
 	}
 	creds, err := credentials.Load(opts.Home)
 	st := state.Load(opts.Home)

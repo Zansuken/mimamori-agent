@@ -32,6 +32,9 @@ func TestMain(m *testing.M) {
 		time.Sleep(60 * time.Second)
 		os.Exit(0)
 	}
+	if record := os.Getenv("MIMA_FAKE_AGY"); record != "" {
+		os.Exit(playAgy(record))
+	}
 	if record := os.Getenv("MIMA_FAKE_CLAUDE"); record != "" {
 		os.Exit(fakeClaude(record))
 	}
@@ -148,11 +151,12 @@ func newSetup(t *testing.T) *setup {
 func (s *setup) open() {
 	s.t.Helper()
 	m, err := Open(Options{
-		Home:   s.home,
-		Links:  func() []string { return s.links },
-		Claude: os.Executable,
-		Image:  s.fetch,
-		Now:    func() time.Time { return time.Date(2026, 12, 16, 14, 2, 0, 0, time.UTC) },
+		Home:        s.home,
+		Links:       func() []string { return s.links },
+		Claude:      os.Executable,
+		Antigravity: os.Executable,
+		Image:       s.fetch,
+		Now:         func() time.Time { return time.Date(2026, 12, 16, 14, 2, 0, 0, time.UTC) },
 	})
 	if err != nil {
 		s.t.Fatal(err)

@@ -1,0 +1,97 @@
+{
+  "type": "agents",
+  "agents": [
+    {
+      "agent": "antigravity",
+      "installed": true,
+      "version": "1.6.0",
+      "signedIn": true,
+      "models": [
+        {
+          "id": "model-0",
+          "name": "Model 0"
+        },
+        {
+          "id": "model-1",
+          "name": "Model 1"
+        },
+        {
+          "id": "model-2",
+          "name": "Model 2"
+        },
+        {
+          "id": "model-3",
+          "name": "Model 3"
+        },
+        {
+          "id": "model-4",
+          "name": "Model 4"
+        },
+        {
+          "id": "model-5",
+          "name": "Model 5"
+        },
+        {
+          "id": "model-6",
+          "name": "Model 6"
+        },
+        {
+          "id": "model-7",
+          "name": "Model 7"
+        },
+        {
+          "id": "model-8",
+          "name": "Model 8"
+        },
+        {
+          "id": "model-9",
+          "name": "Model 9"
+        },
+        {
+          "id": "model-10",
+          "name": "Model 10"
+        },
+        {
+          "id": "model-11",
+          "name": "Model 11"
+        },
+        {
+          "id": "model-12",
+          "name": "Model 12"
+        },
+        {
+          "id": "model-13",
+          "name": "Model 13"
+        },
+        {
+          "id": "model-14",
+          "name": "Model 14"
+        },
+        {
+          "id": "model-15",
+          "name": "Model 15"
+        },
+        {
+          "id": "model-16",
+          "name": "Model 16"
+        },
+        {
+          "id": "model-17",
+          "name": "Model 17"
+        },
+        {
+          "id": "model-18",
+          "name": "Model 18"
+        },
+        {
+          "id": "model-19",
+          "name": "Model 19"
+        },
+        {
+          "id": "model-20",
+          "name": "Model 20"
+        }
+      ]
+    }
+  ]
+}
