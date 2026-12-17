@@ -2,7 +2,7 @@
 
 What each `mima` release changes in what leaves the machine, and how it behaves.
 
-## Unreleased (0.1.17)
+## 0.1.17 (2026-12-17)
 
 - **Images in driven threads (MIM-90, decision 0073).** Nothing new leaves the machine but the ids and types of the
   images a prompt came with. How it behaves: a prompt may carry up to five images (PNG, JPEG, WebP, GIF; 5 MB each),
