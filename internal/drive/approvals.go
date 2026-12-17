@@ -133,9 +133,11 @@ func requestText(tool string, input json.RawMessage) string {
 		var fields map[string]any
 		if json.Unmarshal(input, &fields) == nil {
 			command, plain := fields["command"].(string)
-			for name := range fields {
-				switch name {
-				case "command", "description", "timeout", "run_in_background":
+			for name, value := range fields {
+				switch {
+				// How long it may take changes nothing of what it does; the description is the agent's own words.
+				case name == "command" || name == "description" || name == "timeout":
+				case name == "run_in_background" && value == false:
 				default:
 					plain = false
 				}

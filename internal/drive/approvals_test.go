@@ -271,8 +271,10 @@ func TestStdinStaysOpenWhileTheAgentThinksAfterATask(t *testing.T) {
 func TestRequestText(t *testing.T) {
 	for input, want := range map[string]string{
 		`{"command":"ls -la","description":"List","timeout":5}`: "ls -la",
+		`{"command":"ls","run_in_background":false}`:            "ls",
+		`{"command":"ls","run_in_background":true}`:             "{\n  \"command\": \"ls\",\n  \"run_in_background\": true\n}",
 		`{"command":"ls","dangerouslyDisableSandbox":true}`:     "{\n  \"command\": \"ls\",\n  \"dangerouslyDisableSandbox\": true\n}",
-		`{"command":["ls"]}`: "{\n  \"command\": [\n    \"ls\"\n  ]\n}",
+		`{"command":["ls"]}`:                                    "{\n  \"command\": [\n    \"ls\"\n  ]\n}",
 	} {
 		if got := requestText("Bash", json.RawMessage(input)); got != want {
 			t.Errorf("%s: %q", input, got)
