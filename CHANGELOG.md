@@ -2,6 +2,17 @@
 
 What each `mima` release changes in what leaves the machine, and how it behaves.
 
+## Unreleased
+
+- **Questions, plans, lasting approvals and modes in driven threads (MIM-75, decision 0076).** What leaves the machine:
+  when Claude Code asks you something, the thread gets its questions and their options, then your answers; when it hands over a
+  plan, the plan (up to 16,000 characters). Masked and kept like the rest of the thread. An approval also says which
+  commands "Don't ask again" would cover. How it behaves: questions and plans wait for you in the thread, where they were
+  declined before. "Don't ask again" keeps Claude Code's own rule for that command in `~/.mimamori/permissions/`, one file
+  per linked folder, given to each later turn there with `--settings`; your deny and ask rules still win. A thread can also
+  run in "Ask each time" and "Accept edits", and its mode can change while a turn runs: every turn now starts with
+  `--allow-dangerously-skip-permissions` (not as root), which allows that change and turns nothing on by itself.
+
 ## 0.1.18 (2026-12-17)
 
 - **Approvals in driven threads (MIM-93, decision 0075).** What leaves the machine: when Claude Code asks for your

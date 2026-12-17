@@ -11,9 +11,10 @@ import (
 	"github.com/Zansuken/mimamori-agent/internal/mask"
 )
 
-// Approvals (MIM-93, decision 0075), questions and plans (MIM-75): with `--permission-prompt-tool stdio`, Claude Code writes a `can_use_tool` request
-// on stdout when a tool call needs its person, and waits for the answer on stdin. Each becomes an `approval` entry, one
-// at a time per thread, and only the member's answer lets the call go ahead: nothing here approves by itself.
+// Approvals (MIM-93, decision 0075), questions and plans (MIM-75, decision 0076): with `--permission-prompt-tool stdio`,
+// Claude Code writes a `can_use_tool` request on stdout when a tool call needs its person, and waits for the answer on
+// stdin. Each becomes an entry, one at a time per thread, and only the member's answer lets the call go ahead: nothing
+// here approves by itself.
 
 // lingerAfterTasks is how long stdin stays open once the last background task ended past a result, for the agent to
 // take its turn on it: it may ask then.
