@@ -2,7 +2,7 @@
 
 What each `mima` release changes in what leaves the machine, and how it behaves.
 
-## Unreleased (0.1.18)
+## 0.1.18 (2026-12-17)
 
 - **`mima serve` follows an update (MIM-91, decision 0074).** Nothing new leaves the machine. How it behaves: the
   service looks at its own binary, and once an update replaced it and no turn runs or waits, it ends and starts again
