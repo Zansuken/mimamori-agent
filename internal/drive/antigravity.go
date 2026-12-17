@@ -219,9 +219,14 @@ func (d antigravity) turn(t *thread, msg message, dir string) (string, string) {
 	return StatusFailed, "Antigravity stopped: " + reason
 }
 
+// shownError is an error whose words the thread shows as they are, so they start as a sentence does.
+type shownError string
+
+func (e shownError) Error() string { return string(e) }
+
 var (
-	errSignedOut = errors.New("signed out")
-	errProtocol  = errors.New(antigravityProtocol)
+	errSignedOut       = errors.New("signed out")
+	errProtocol  error = shownError(antigravityProtocol)
 )
 
 // openAntigravity says hello to an agy just started, and returns its version.
@@ -309,7 +314,7 @@ func (p *antigravityTurn) converse(dir, mode string, msg message, images [][]byt
 			return "", sessionError(err)
 		}
 		if opened.ID == "" {
-			return "", errors.New(antigravityNoResult)
+			return "", shownError(antigravityNoResult)
 		}
 		session = opened.ID
 	} else if err := setupCall(ctx, p.client, "session/resume", map[string]any{"sessionId": session, "cwd": dir, "mcpServers": []any{}}, nil); err != nil {
