@@ -307,12 +307,9 @@ func autoUpdate() bool {
 }
 
 func updateOptions() (update.Options, error) {
-	exe, err := os.Executable()
+	exe, err := executable()
 	if err != nil {
 		return update.Options{}, err
-	}
-	if resolved, err := filepath.EvalSymlinks(exe); err == nil {
-		exe = resolved
 	}
 	return update.Options{
 		Current: version, Exe: exe, OS: runtime.GOOS, Arch: runtime.GOARCH,
@@ -400,6 +397,16 @@ func runServe(args []string) int {
 		return 0
 	case "run":
 		return runDaemon(ctx, home)
+	case "resume":
+		// Started by a daemon that ends for an update, on Windows; not for a person to run, so not in the usage.
+		opts, err := serveOptions(home)
+		if err != nil {
+			return 1
+		}
+		if err := opts.Service.Resume(ctx, func() bool { return serve.Running(home) }, serve.Sleep); err != nil {
+			return 1
+		}
+		return 0
 	default:
 		fmt.Fprintln(os.Stderr, `Usage:
   mima serve enable   let Mimamori start and steer your agents on this machine, for you only: a background service
@@ -409,13 +416,22 @@ func runServe(args []string) int {
 	}
 }
 
-func serveOptions(home string) (serve.EnableOptions, error) {
+// executable is mima's own path, links followed.
+func executable() (string, error) {
 	exe, err := os.Executable()
 	if err != nil {
-		return serve.EnableOptions{}, err
+		return "", err
 	}
 	if resolved, err := filepath.EvalSymlinks(exe); err == nil {
 		exe = resolved
+	}
+	return exe, nil
+}
+
+func serveOptions(home string) (serve.EnableOptions, error) {
+	exe, err := executable()
+	if err != nil {
+		return serve.EnableOptions{}, err
 	}
 	return serve.EnableOptions{
 		Home:   home,
@@ -437,7 +453,8 @@ func serveOptions(home string) (serve.EnableOptions, error) {
 }
 
 // runDaemon is `mima serve run`, which the service starts. It logs to ~/.mimamori/serve.log, never a token, and exits 0
-// when driving is off, so the service manager does not start it again.
+// when driving is off, so the service manager does not start it again, and 1 once mima was updated, so it does: on
+// Windows, whose Task Scheduler does not, a `mima serve resume` left behind asks for it (decision 0074).
 func runDaemon(ctx context.Context, home string) int {
 	release, err := serve.Lock(home)
 	if errors.Is(err, serve.ErrRunning) {
@@ -453,13 +470,26 @@ func runDaemon(ctx context.Context, home string) int {
 		defer func() { _ = file.Close() }()
 		logger.SetOutput(file)
 	}
-	_ = serve.Run(ctx, serve.Options{
-		Home:    home,
-		Version: version,
-		OS:      runtime.GOOS,
-		Log:     logger.Printf,
-	})
-	return 0
+	// Read before anything can replace the binary: an update leaves this process running from mima.bak.
+	exe, err := executable()
+	if err != nil {
+		logger.Printf("updates are not followed: %v", err)
+	}
+	if err := serve.Run(ctx, serve.Options{
+		Home:     home,
+		Version:  version,
+		OS:       runtime.GOOS,
+		Replaced: serve.Replaced(exe),
+		Log:      logger.Printf,
+	}); !errors.Is(err, serve.ErrReplaced) {
+		return 0
+	}
+	if runtime.GOOS == "windows" {
+		if err := detach.Start(exe, "serve", "resume"); err != nil {
+			logger.Printf("could not start the service again: %v", err)
+		}
+	}
+	return 1
 }
 
 // openServeLog opens ~/.mimamori/serve.log for appending, starting it over past 1 MB.

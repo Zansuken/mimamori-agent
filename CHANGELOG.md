@@ -2,6 +2,13 @@
 
 What each `mima` release changes in what leaves the machine, and how it behaves.
 
+## Unreleased (0.1.18)
+
+- **`mima serve` follows an update (MIM-91, decision 0074).** Nothing new leaves the machine. How it behaves: the
+  service looks at its own binary, and once an update replaced it and no turn runs or waits, it ends and starts again
+  on the new version, through systemd, launchd or the Task Scheduler (there with a short `mima serve resume`). Turning
+  driving off still starts nothing again. A service started by 0.1.16 or 0.1.17 needs `mima serve enable` once.
+
 ## 0.1.17 (2026-12-17)
 
 - **Images in driven threads (MIM-90, decision 0073).** Nothing new leaves the machine but the ids and types of the

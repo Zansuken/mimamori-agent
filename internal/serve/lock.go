@@ -20,3 +20,13 @@ func Lock(home string) (release func(), err error) {
 	}
 	return lockFile(filepath.Join(dir, "serve.lock"))
 }
+
+// Running tells whether a daemon holds the lock.
+func Running(home string) bool {
+	release, err := Lock(home)
+	if err != nil {
+		return errors.Is(err, ErrRunning)
+	}
+	release()
+	return false
+}

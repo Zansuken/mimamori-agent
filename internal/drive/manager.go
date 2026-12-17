@@ -167,6 +167,18 @@ func (m *Manager) Pending() []Numbered {
 	return all
 }
 
+// Idle tells whether no turn runs and no message waits for one, in any thread.
+func (m *Manager) Idle() bool {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	for _, t := range m.threads {
+		if t.busy {
+			return false
+		}
+	}
+	return true
+}
+
 // Start begins a thread in the folder linked at path (home-relative), or in a new worktree made from it, with its
 // first prompt. A thread already on this machine is left as it is.
 func (m *Manager) Start(id, path string, worktree bool, prompt, model, mode string, images ...Image) {

@@ -114,6 +114,9 @@ token. `mima serve disable` stops and removes the service and the token. Turning
 revokes the token at once: the service deletes it and stops. Neither `mima install` nor an update ever enables it, and
 the hook neither knows nor waits on it.
 
+After an update of `mima`, the service starts again by itself on the new version, within a minute, once no thread works
+on this machine (decision 0074). A service started by 0.1.16 or 0.1.17 does not: run `mima serve enable` once.
+
 On each connection, and when you open New project, the service lists your Git folders so you can make projects of them
 (decision 0071): the folders you declared with `mima scope` if you declared any, else your home folder, four levels
 down. It reads `.git` and the Git config as files, never runs `git`, and skips hidden folders, `node_modules` and the

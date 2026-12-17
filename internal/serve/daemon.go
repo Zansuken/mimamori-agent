@@ -59,6 +59,8 @@ type Options struct {
 	Scan func() gitfolders.Report
 	// Claude finds the member's `claude` for driven threads (decision 0072).
 	Claude func() (string, error)
+	// Replaced tells whether mima's binary is not the one this daemon runs anymore (MIM-91). Nil: never.
+	Replaced func() bool
 	// Log says what happened, never with a token. Nil: nothing.
 	Log func(format string, args ...any)
 }
@@ -71,6 +73,7 @@ var (
 
 // Run is `mima serve run`: it keeps the channel open until ctx ends, the runner token is revoked, or it is gone from
 // this machine. Each of those returns nil, so the service manager, which restarts only a failed daemon, leaves it be.
+// Once mima's binary was replaced and no turn runs, it returns ErrReplaced: the new one takes over (decision 0074).
 //
 // The driven threads live across connections: their entries wait in the journal while the channel is down. When
 // driving goes off (no token, or revoked) the daemon stops their turns before it returns; when ctx ends it only kills
@@ -98,6 +101,9 @@ func Run(ctx context.Context, opts Options) error {
 	}
 	attempt := 0
 	for {
+		if opts.Replaced() && threads.Idle() {
+			return replaced(opts, threads)
+		}
 		creds, err := credentials.Load(opts.Home)
 		if err != nil || creds.RunnerToken == "" {
 			opts.Log("no runner token on this machine: driving is off")
@@ -112,6 +118,8 @@ func Run(ctx context.Context, opts Options) error {
 			return nil
 		}
 		switch {
+		case errors.Is(err, ErrReplaced):
+			return replaced(opts, threads)
 		case errors.Is(err, errRevoked):
 			current, loadErr := credentials.Load(opts.Home)
 			if loadErr != nil || current.RunnerToken == token {
@@ -151,12 +159,19 @@ func Run(ctx context.Context, opts Options) error {
 	}
 }
 
+// replaced ends the daemon for the new binary. Entries not yet acked wait in the journal for the next one.
+func replaced(opts Options, threads *drive.Manager) error {
+	opts.Log("mima was updated: starting again on the new version")
+	threads.Close()
+	return ErrReplaced
+}
+
 func withDefaults(opts Options) Options {
 	if opts.Dial == nil {
 		opts.Dial = Dial
 	}
 	if opts.Sleep == nil {
-		opts.Sleep = sleep
+		opts.Sleep = Sleep
 	}
 	if opts.Now == nil {
 		opts.Now = time.Now
@@ -170,6 +185,9 @@ func withDefaults(opts Options) Options {
 	}
 	if opts.PongWait == 0 {
 		opts.PongWait = PongWait
+	}
+	if opts.Replaced == nil {
+		opts.Replaced = func() bool { return false }
 	}
 	if opts.Log == nil {
 		opts.Log = func(string, ...any) {}
@@ -189,7 +207,8 @@ func backoff(attempt int) time.Duration {
 	return min(MinDelay<<attempt, MaxDelay)
 }
 
-func sleep(ctx context.Context, d time.Duration) bool {
+// Sleep waits for d, or says false as soon as ctx ends.
+func Sleep(ctx context.Context, d time.Duration) bool {
 	timer := time.NewTimer(d)
 	defer timer.Stop()
 	select {
@@ -354,6 +373,13 @@ func session(ctx context.Context, opts Options, api, token string, threads *driv
 			// `mima serve disable` or a new `enable` changed the token: this connection is not the machine's anymore.
 			if creds, err := credentials.Load(opts.Home); err != nil || creds.RunnerToken != token {
 				return errTokenChanged
+			}
+			// A message already read waits its turn: it may start one.
+			if opts.Replaced() && threads.Idle() && len(reads) == 0 {
+				if err := sendEntries(); err != nil {
+					return err
+				}
+				return ErrReplaced
 			}
 			if err := conn.Write(ctx, ping); err != nil {
 				return err

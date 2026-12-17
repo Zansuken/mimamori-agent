@@ -93,6 +93,9 @@ type harness struct {
 	stopAfter int
 	// scan stands for the Git folders scan; nil scans the test's empty home.
 	scan func() gitfolders.Report
+	// claude and replaced stand for the options of the same name.
+	claude   func() (string, error)
+	replaced func() bool
 }
 
 func newHarness(t *testing.T, runner string) *harness {
@@ -108,6 +111,11 @@ func (h *harness) run() error {
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	h.cancel = cancel
 	defer cancel()
+	claude := h.claude
+	if claude == nil {
+		// Never the machine's own claude.
+		claude = func() (string, error) { return "", errors.New("no claude in the tests") }
+	}
 	return Run(ctx, Options{
 		Home:    h.home,
 		Version: "0.1.6",
@@ -135,8 +143,8 @@ func (h *harness) run() error {
 		PingEvery: 20 * time.Millisecond,
 		PongWait:  20 * time.Millisecond,
 		Scan:      h.scan,
-		// Never the machine's own claude.
-		Claude: func() (string, error) { return "", errors.New("no claude in the tests") },
+		Claude:    claude,
+		Replaced:  h.replaced,
 	})
 }
 
