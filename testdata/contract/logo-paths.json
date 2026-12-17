@@ -1,0 +1,44 @@
+{
+	"names": [
+		"favicon.svg",
+		"icon.svg",
+		"logo.svg",
+		"apple-touch-icon.png",
+		"icon.png",
+		"logo.png",
+		"favicon.png",
+		"favicon.ico"
+	],
+	"folders": [
+		"",
+		"public",
+		"static",
+		"assets",
+		"app",
+		"src/app",
+		"src/assets",
+		"apps/*/public"
+	],
+	"valid": [
+		"favicon.svg",
+		"public/favicon.svg",
+		"src/app/icon.svg",
+		"apps/web/public/logo.png",
+		"apps/my-app.2/public/favicon.ico"
+	],
+	"invalid": [
+		"",
+		"/favicon.svg",
+		"../favicon.svg",
+		"src/favicon.svg",
+		"public/img/logo.png",
+		"apps/../public/logo.png",
+		"apps/a/b/public/logo.png",
+		"apps/.git/public/logo.png",
+		"apps/*/public/logo.png",
+		"public/secret.svg",
+		"PUBLIC/favicon.svg",
+		"favicon.svg/",
+		"public\\favicon.svg"
+	]
+}

@@ -339,6 +339,30 @@ func session(ctx context.Context, opts Options, api, token string, threads *driv
 	}
 	startScan()
 
+	// The logos asked for are read off the loop too, one at a time (decision 0077). Asks past the buffer are dropped:
+	// the room asks again on a later connection.
+	logoAsks := make(chan Command, gitfolders.MaxFolders)
+	logos := make(chan ProjectLogo)
+	go func() {
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case ask := <-logoAsks:
+				answer, err := logoOf(opts.Home, ask)
+				if err != nil {
+					opts.Log("a project's logo could not be read: %v", err)
+					continue
+				}
+				select {
+				case logos <- answer:
+				case <-ctx.Done():
+					return
+				}
+			}
+		}
+	}()
+
 	ticker := time.NewTicker(opts.PingEvery)
 	defer ticker.Stop()
 	var pongDue <-chan time.Time
@@ -372,12 +396,22 @@ func session(ctx context.Context, opts Options, api, token string, threads *driv
 				} else {
 					opts.Log("links: %d", len(command.Links))
 				}
+			case command.Type == "logo":
+				select {
+				case logoAsks <- command:
+				default:
+				}
 			default:
 				// Each returns at once: the turns run off the loop, so a ping is never late.
 				runThreadCommand(opts, threads, command)
 			}
 		case <-threads.Changed():
 			if err := sendEntries(); err != nil {
+				return err
+			}
+		case answer := <-logos:
+			message, _ := json.Marshal(answer)
+			if err := conn.Write(ctx, string(message)); err != nil {
 				return err
 			}
 		case report := <-scans:

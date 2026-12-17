@@ -30,12 +30,15 @@ type Link struct {
 	Path    string `json:"path"`
 }
 
-// Command is a message from the room: `scan`, `links` with the machine's whole list, or a driven thread's
+// Command is a message from the room: `scan`, `links` with the machine's whole list, `logo` (decision 0077), or a driven thread's
 // `thread-start`, `thread-send`, `thread-stop`, `thread-answer`, `thread-reply`, `thread-mode` or `thread-ack` (MIM-79,
 // MIM-93, MIM-75).
 type Command struct {
 	Type  string
 	Links []Link
+	// Project is a logo's: which linked project; Hash is the SHA-256 of the copy the room holds, empty for none.
+	Project string
+	Hash    string
 	// Thread is a thread command's thread.
 	Thread string
 	// Path and Worktree are a thread-start's.
@@ -94,6 +97,8 @@ func ParseCommand(text string) (Command, error) {
 			return Command{}, err
 		}
 		return Command{Type: "links", Links: links.Links}, nil
+	case "logo":
+		return parseLogoAsk(text)
 	case "thread-start", "thread-send", "thread-stop", "thread-answer", "thread-reply", "thread-mode", "thread-ack":
 		return parseThreadCommand(head.Type, text)
 	}

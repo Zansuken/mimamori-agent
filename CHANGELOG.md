@@ -4,6 +4,14 @@ What each `mima` release changes in what leaves the machine, and how it behaves.
 
 ## Unreleased
 
+- **A project's logo (MIM-87, decision 0077).** What leaves a driving machine: for each folder linked to a project, at
+  most one small image, so the project's icon in Mimamori is its own logo. Only a file named `favicon.svg`, `icon.svg`,
+  `logo.svg`, `apple-touch-icon.png`, `icon.png`, `logo.png`, `favicon.png` or `favicon.ico`, in the repository's root,
+  `public`, `static`, `assets`, `app`, `src/app`, `src/assets` or `apps/*/public`, with its place in the repository;
+  64 KB at most, close to square, an SVG, PNG or ICO by its content. How it behaves: `mima serve` reads it when
+  Mimamori asks, once a day at most, and sends the file only when it changed. No other file is opened, no link is
+  followed, and the hook does none of this. The team owner turns it off with "Project logos" in Settings; choosing
+  another icon stops it for one project.
 - **Questions, plans, lasting approvals and modes in driven threads (MIM-75, decision 0076).** What leaves the machine:
   when Claude Code asks you something, the thread gets its questions and their options, then your answers; when it hands over a
   plan, the plan (up to 16,000 characters). Masked and kept like the rest of the thread. An approval also says which
