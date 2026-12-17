@@ -320,6 +320,7 @@ func (m *Manager) Ack(id string, seq int) {
 // begin starts the turns of t with msg first. Called with the lock held.
 func (m *Manager) begin(t *thread, msg message) {
 	t.busy = true
+	t.mode = msg.mode
 	t.stopping = false
 	t.state.Running = true
 	m.save(t)
@@ -352,6 +353,7 @@ func (m *Manager) run(t *thread, msg message) {
 			return
 		}
 		msg, t.queue = t.queue[0], t.queue[1:]
+		t.mode = msg.mode
 		m.mu.Unlock()
 	}
 }
@@ -360,8 +362,9 @@ func (m *Manager) run(t *thread, msg message) {
 // turn ended, and why if it failed.
 func (m *Manager) turn(t *thread, msg message) (string, string) {
 	m.mu.Lock()
+	// The member may have changed it since the message was taken.
+	msg.mode = t.mode
 	m.emit(t, Entry{Kind: KindPrompt, At: stamp(m.opts.Now()), Text: cut(t.masker.Text(msg.text), MaxText), Model: msg.model, Mode: msg.mode, Images: msg.images})
-	t.mode = msg.mode
 	st := t.state
 	m.mu.Unlock()
 	if st.Lost {

@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"encoding/json"
 	"fmt"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -360,6 +361,22 @@ func TestTheModeChangesDuringATurn(t *testing.T) {
 	s.waitTurns(id, 1)
 	// Nothing runs: the next message brings its own mode.
 	s.m.Mode(id, "plan")
+}
+
+// A change that comes before the turn's goroutine has done anything is the mode it starts in.
+func TestTheModeChangesBeforeTheTurnIsSetUp(t *testing.T) {
+	s := newSetup(t)
+	// One processor: the turn's goroutine runs only once this one waits.
+	defer runtime.GOMAXPROCS(runtime.GOMAXPROCS(1))
+	s.m.Start(id, "~/code/api", false, "hello", "default", "accept-all")
+	s.m.Mode(id, "ask")
+	entries := s.waitTurns(id, 1)
+	if entries[0].Mode != "ask" {
+		t.Errorf("the prompt says %q", entries[0].Mode)
+	}
+	if args := strings.Join(s.calls()[0].Args, " "); !strings.Contains(args, "--permission-mode "+claudeMode("ask")+" ") {
+		t.Errorf("claude started with %s", args)
+	}
 }
 
 func kindsOf(all []Numbered) string {
