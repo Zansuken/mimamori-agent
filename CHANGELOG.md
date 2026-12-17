@@ -2,7 +2,7 @@
 
 What each `mima` release changes in what leaves the machine, and how it behaves.
 
-## Unreleased
+## 0.1.19 (2026-12-17)
 
 - **A project's logo (MIM-87, decision 0077).** What leaves a driving machine: for each folder linked to a project, at
   most one small image, so the project's icon in Mimamori is its own logo. Only a file named `favicon.svg`, `icon.svg`,
