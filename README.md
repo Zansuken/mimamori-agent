@@ -22,7 +22,8 @@ questions it asks you, its plans and your answers (and, as it comes, its diff). 
 `mima` never sends a credential or your environment of its own accord; when the agent itself reads or prints a secret
 (a `.env` file, a key), `mima` masks the ones it recognizes before sending, as best it can. Images you attach to a
 prompt come from Mimamori to this machine and are not masked; `mima` sends back only their ids. Agents you start
-yourself stay as above. See decisions 0065, 0066, 0073, 0075 and 0076.
+yourself stay as above. See decisions 0065, 0066, 0073, 0075 and 0076. The same service also sends the logo of a project
+linked on the machine, one small image (see Driving, decision 0077).
 
 "Don't ask again" in a thread keeps the rule on this machine, in `~/.mimamori/permissions/`, one file per linked folder, for
 the turns you drive there. Your own deny and ask rules win over it. Delete the file, or a line of it, to be asked again.
@@ -130,6 +131,13 @@ down. It reads `.git` and the Git config as files, never runs `git`, and skips h
 system folders. For each folder it sends only its path relative to your home folder (`~/code/api`) and its normalized
 remote (`origin`, else the only remote; never a user, a credential or a port), and nothing outside your home folder.
 Mimamori sends back which project each folder is linked to, kept in `~/.mimamori/links.json`.
+
+For a linked folder, Mimamori may ask for the project's logo, once a day at most (decision 0077). The service looks for
+`favicon.svg`, `icon.svg`, `logo.svg`, `apple-touch-icon.png`, `icon.png`, `logo.png`, `favicon.png` or
+`favicon.ico`, in the repository's root, `public`, `static`, `assets`, `app`, `src/app`, `src/assets` or
+`apps/*/public`, and sends the first that is an SVG, PNG or ICO, nearly square and 64 KB at most, with its place in the
+repository. It opens no other file and follows no symbolic link. The team's owner turns it off in Settings; choosing
+another icon stops it for that project.
 
 A thread you start from Mimamori runs on this machine as your own `claude` CLI, signed in as you, one `claude --print`
 process per turn in the linked folder (or a new worktree under `~/.mimamori/worktrees/`, on a branch
