@@ -358,6 +358,7 @@ func TestPiGoesAhead(t *testing.T) {
 		want             bool
 	}{
 		{"ask", "read", "/etc/passwd", true},
+		{"ask", "TodoWrite", "", true},
 		{"ask", "write", "a.ts", false},
 		{"accept-edits", "write", "src/a.ts", true},
 		{"accept-edits", "edit", filepath.FromSlash("/home/me/code/api/b.ts"), true},

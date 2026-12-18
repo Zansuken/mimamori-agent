@@ -2,6 +2,13 @@
 
 What each `mima` release changes in what leaves the machine, and how it behaves.
 
+## 0.1.24 (2026-12-18)
+
+- **Pi keeps a to-do list (MIM-99).** Nothing new leaves the machine: the list is a tool call of the driven thread,
+  sent like any other. How it behaves: `~/.mimamori/pi/claude-compat.ts` adds a `TodoWrite` tool shaped like Claude
+  Code's, which Mimamori shows live as the turn's steps. It changes nothing in the project, so it never waits for an
+  approval, whatever the mode.
+
 ## 0.1.23 (2026-12-18)
 
 - **Pi connects the repository's MCP servers (decision 0082).** Nothing new leaves the machine through mima. How it

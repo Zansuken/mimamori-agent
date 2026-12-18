@@ -6,6 +6,7 @@
 //   with the input Claude Code gives them; a deny blocks the call, an ask asks the person;
 // - agents: a `subagent` tool runs `.claude/agents/<name>.md` (and ~/.claude/agents/) in a fresh `pi` process;
 // - questions: an `ask_user` tool asks the person, with options or as free text;
+// - a to-do list: a `TodoWrite` tool shaped like Claude Code's, which Mimamori shows as the turn's steps;
 // - MCP: the servers of the repository's `.mcp.json` (Claude Code's project MCP file) connect as Pi MCP servers.
 // It sends nothing anywhere. Changing this file changes nothing in a driven thread: mima writes it again before each
 // turn.
@@ -347,6 +348,41 @@ export default function (pi: any) {
 			const options: string[] = Array.isArray(params.options) ? params.options.filter(Boolean) : []
 			const answer = options.length > 0 ? await ctx.ui.select(params.question, options) : await ctx.ui.input(params.question)
 			return text(answer ? `The person answered: ${answer}` : "The person did not answer.")
+		},
+	})
+
+	// Claude Code's to-do list, by its name and shape (MIM-99): Mimamori shows it live as the turn's steps.
+	pi.registerTool({
+		name: "TodoWrite",
+		label: "To-do list",
+		description:
+			"Write your to-do list for the task: every step, each pending, in_progress or completed. Send the whole list each time a step starts or ends; keep one step in_progress.",
+		promptSnippet: "Keep a to-do list of the task's steps",
+		promptGuidelines: [
+			"Use TodoWrite for a task of 3 steps or more: write the plan first, then update it as each step starts and ends.",
+		],
+		parameters: {
+			type: "object",
+			properties: {
+				todos: {
+					type: "array",
+					items: {
+						type: "object",
+						properties: {
+							content: { type: "string", description: "The step, in the imperative: Run the tests." },
+							activeForm: { type: "string", description: "The step as it runs: Running the tests." },
+							status: { type: "string", enum: ["pending", "in_progress", "completed"] },
+						},
+						required: ["content", "status"],
+					},
+				},
+			},
+			required: ["todos"],
+		},
+		async execute(_id: string, params: any) {
+			const todos: any[] = Array.isArray(params.todos) ? params.todos : []
+			const done = todos.filter((todo) => todo?.status === "completed").length
+			return text(`To-do list saved: ${done} of ${todos.length} done.`)
 		},
 	})
 

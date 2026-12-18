@@ -36,8 +36,9 @@ var piExtension []byte
 //go:embed pi/claude-compat.ts
 var piCompat []byte
 
-// piReadOnly are Pi's own tools that change nothing: they never wait for the member.
-var piReadOnly = map[string]bool{"read": true, "grep": true, "find": true, "ls": true}
+// piReadOnly are Pi's tools that change nothing: they never wait for the member. TodoWrite is claude-compat's to-do
+// list (MIM-99): it only says where the agent is.
+var piReadOnly = map[string]bool{"read": true, "grep": true, "find": true, "ls": true, "TodoWrite": true}
 
 // piEdits are its tools that change a file: Accept edits lets them go ahead inside the thread's folder.
 var piEdits = map[string]bool{"edit": true, "write": true}
