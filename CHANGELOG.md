@@ -2,6 +2,13 @@
 
 What each `mima` release changes in what leaves the machine, and how it behaves.
 
+## 0.1.23 (2026-12-18)
+
+- **Pi connects the repository's MCP servers (decision 0082).** Nothing new leaves the machine through mima. How it
+  behaves: `~/.mimamori/pi/claude-compat.ts` registers the servers of the repository's `.mcp.json` (Claude Code's
+  project MCP file) for each Pi turn, so a thread finds them in its fresh worktree. A server of the same name in Pi's
+  own `mcp.json` wins; an OAuth server needs one `pi mcp login` on the machine.
+
 ## 0.1.22 (2026-12-18)
 
 - **Pi uses the repository's `.claude/` setup (decision 0081).** Nothing new leaves the machine. How it behaves: a

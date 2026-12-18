@@ -5,7 +5,8 @@
 // - hooks: `PreToolUse` and `SessionStart` command hooks from `.claude/settings.json` (and settings.local.json) run
 //   with the input Claude Code gives them; a deny blocks the call, an ask asks the person;
 // - agents: a `subagent` tool runs `.claude/agents/<name>.md` (and ~/.claude/agents/) in a fresh `pi` process;
-// - questions: an `ask_user` tool asks the person, with options or as free text.
+// - questions: an `ask_user` tool asks the person, with options or as free text;
+// - MCP: the servers of the repository's `.mcp.json` (Claude Code's project MCP file) connect as Pi MCP servers.
 // It sends nothing anywhere. Changing this file changes nothing in a driven thread: mima writes it again before each
 // turn.
 import { spawn, spawnSync } from "node:child_process"
@@ -131,6 +132,28 @@ export function claudeInput(tool: string, input: any): object {
 	return input
 }
 
+/** The servers of a Claude Code `.mcp.json`, as Pi's registerMcpServer takes them. */
+export function mcpServers(root: string): Record<string, object> {
+	const servers = readJson(join(root, ".mcp.json"))?.mcpServers
+	const found: Record<string, object> = {}
+	if (!servers || typeof servers !== "object") return found
+	for (const [name, server] of Object.entries<any>(servers)) {
+		if (!server || typeof server !== "object") continue
+		if (typeof server.url === "string") {
+			if (server.type === "sse") continue // Pi has no SSE transport.
+			found[name] = { url: server.url, ...(server.headers ? { headers: server.headers } : {}) }
+		} else if (typeof server.command === "string") {
+			found[name] = {
+				command: server.command,
+				...(Array.isArray(server.args) ? { args: server.args } : {}),
+				...(server.env ? { env: server.env } : {}),
+				cwd: root,
+			}
+		}
+	}
+	return found
+}
+
 type Agent = { name: string; description: string; tools: string[]; model?: string; prompt: string }
 
 /** A `.claude/agents/*.md` file: frontmatter name, description, tools and model, then its instructions. */
@@ -245,6 +268,16 @@ export default function (pi: any) {
 	loaded.__claudeCompat = true
 	let root = projectRoot(process.cwd())
 	let sessionContext = ""
+
+	// A server of the same name in Pi's own mcp.json wins. Sign-in is Pi's, by name and URL: `pi mcp login <name>`.
+	if (typeof pi.registerMcpServer === "function")
+		for (const [name, config] of Object.entries(mcpServers(root))) {
+			try {
+				pi.registerMcpServer(name, config)
+			} catch {
+				// An invalid entry is left out.
+			}
+		}
 
 	pi.on("session_start", async (event: any, ctx: any) => {
 		root = projectRoot(ctx.cwd ?? process.cwd())
