@@ -31,6 +31,11 @@ const (
 //go:embed pi/mimamori.ts
 var piExtension []byte
 
+// piCompat lets Pi use the repository's .claude/ setup: skills, hooks, agents, questions (decision 0081).
+//
+//go:embed pi/claude-compat.ts
+var piCompat []byte
+
 // piReadOnly are Pi's own tools that change nothing: they never wait for the member.
 var piReadOnly = map[string]bool{"read": true, "grep": true, "find": true, "ls": true}
 
@@ -122,14 +127,19 @@ func FindPi(home string) (string, error) {
 	return findProgram("pi", candidates...)
 }
 
-// piExtensionPath writes mima's extension where the turn loads it from, and returns its path.
-func (m *Manager) piExtensionPath() (string, error) {
+// piExtensionPaths writes mima's extensions where the turn loads them from, and returns their paths in load order:
+// the .claude/ layer first, so a project hook refuses a call before the member is asked about it.
+func (m *Manager) piExtensionPaths() ([]string, error) {
 	dir := filepath.Join(credentials.Dir(m.opts.Home), "pi")
 	if err := os.MkdirAll(dir, 0o700); err != nil {
-		return "", err
+		return nil, err
+	}
+	compat := filepath.Join(dir, "claude-compat.ts")
+	if err := writeAtomic(dir, compat, piCompat); err != nil {
+		return nil, err
 	}
 	path := filepath.Join(dir, "mimamori.ts")
-	return path, writeAtomic(dir, path, piExtension)
+	return []string{compat, path}, writeAtomic(dir, path, piExtension)
 }
 
 func (d pi) turn(t *thread, msg message, dir string) (string, string) {
@@ -141,7 +151,7 @@ func (d pi) turn(t *thread, msg message, dir string) (string, string) {
 	if !oneOf(msg.mode, piModes) {
 		return StatusFailed, piNoMode
 	}
-	extension, err := m.piExtensionPath()
+	extensions, err := m.piExtensionPaths()
 	if err != nil {
 		return StatusFailed, "could not start Pi: " + err.Error()
 	}
@@ -150,9 +160,12 @@ func (d pi) turn(t *thread, msg message, dir string) (string, string) {
 		m.opts.Log("thread %s: an image was not downloaded: %v", t.id, err)
 		return StatusFailed, noImage
 	}
-	// The member's own extensions load too: only ours is added. --session-id opens the thread's session in its folder,
+	// The member's own extensions load too: only ours are added. --session-id opens the thread's session in its folder,
 	// or makes it.
-	args := []string{"--mode", "rpc", "--session-id", t.id, "--extension", extension}
+	args := []string{"--mode", "rpc", "--session-id", t.id}
+	for _, extension := range extensions {
+		args = append(args, "--extension", extension)
+	}
 	if msg.model != "default" {
 		args = append(args, "--model", msg.model)
 	}

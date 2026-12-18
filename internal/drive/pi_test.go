@@ -223,13 +223,17 @@ func TestAPiTurnBecomesEntries(t *testing.T) {
 	}
 	args, _ := os.ReadFile(s.record + ".args")
 	lines := strings.Split(string(args), "\n")
-	extension := filepath.Join(s.home, ".mimamori", "pi", "mimamori.ts")
-	want := "--mode rpc --session-id " + id + " --extension " + extension + " --model laptop/qwen4"
+	dir := filepath.Join(s.home, ".mimamori", "pi")
+	want := "--mode rpc --session-id " + id + " --extension " + filepath.Join(dir, "claude-compat.ts") + " --extension " +
+		filepath.Join(dir, "mimamori.ts") + " --model laptop/qwen4"
 	if len(lines) != 3 || lines[0] != id || !sameDir(lines[1], s.folder) || lines[2] != want {
 		t.Errorf("pi ran as %q", args)
 	}
-	if raw, err := os.ReadFile(extension); err != nil || !strings.Contains(string(raw), "mimamori:approval") {
+	if raw, err := os.ReadFile(filepath.Join(dir, "mimamori.ts")); err != nil || !strings.Contains(string(raw), "mimamori:approval") {
 		t.Errorf("extension %q %v", raw, err)
+	}
+	if raw, err := os.ReadFile(filepath.Join(dir, "claude-compat.ts")); err != nil || !strings.Contains(string(raw), "PreToolUse") {
+		t.Errorf("claude-compat %q %v", raw, err)
 	}
 	told := s.piTold()
 	if len(told) < 1 || told[0]["type"] != "prompt" || told[0]["message"] != "reply please" {

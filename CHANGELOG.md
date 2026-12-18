@@ -2,6 +2,14 @@
 
 What each `mima` release changes in what leaves the machine, and how it behaves.
 
+## 0.1.22 (2026-12-18)
+
+- **Pi uses the repository's `.claude/` setup (decision 0081).** Nothing new leaves the machine. How it behaves: a
+  second extension of mima's, `~/.mimamori/pi/claude-compat.ts`, loads first in each Pi turn. It offers
+  `.claude/skills/` as Pi skills, runs the project's `PreToolUse` and `SessionStart` command hooks as Claude Code does
+  (a deny blocks the call, an ask asks you), adds a `subagent` tool that runs `.claude/agents/` in a fresh `pi`
+  process with only the tools they list, and an `ask_user` tool that asks you a question.
+
 ## 0.1.21 (2026-12-18)
 
 - **Pi threads (decision 0080).** What leaves the machine: for a thread you start with Pi, the same content as a Claude
