@@ -17,10 +17,11 @@ import (
 const (
 	AgentClaude      = "claude-code"
 	AgentAntigravity = "antigravity"
+	AgentPi          = "pi"
 )
 
 // Agents are those this mima drives.
-var Agents = []string{AgentClaude, AgentAntigravity}
+var Agents = []string{AgentClaude, AgentAntigravity, AgentPi}
 
 // ValidAgent checks a thread's agent.
 func ValidAgent(agent string) bool { return oneOf(agent, Agents) }
@@ -46,8 +47,11 @@ type driver interface {
 }
 
 func (m *Manager) driver(t *thread) driver {
-	if t.state.Agent == AgentAntigravity {
+	switch t.state.Agent {
+	case AgentAntigravity:
 		return antigravity{m}
+	case AgentPi:
+		return pi{m}
 	}
 	return claude{m}
 }

@@ -2,6 +2,19 @@
 
 What each `mima` release changes in what leaves the machine, and how it behaves.
 
+## 0.1.21 (2026-12-18)
+
+- **Pi threads (decision 0080).** What leaves the machine: for a thread you start with Pi, the same content as a Claude
+  Code thread, masked and kept the same way: prompts, replies, tool calls with their input and output, what is asked
+  and your answers; never Pi's thinking. How it behaves: `mima serve` runs your own `pi --mode rpc`, one process per
+  turn, on the thread's id as Pi's session, with an extension of mima's, `~/.mimamori/pi/mimamori.ts`, written before
+  each turn. Pi asks before nothing by itself: the extension holds each call until mima answers. Reads go ahead; edits in
+  the project go ahead in Accept edits; everything goes ahead in Accept everything; the rest waits for you, once.
+  Another extension's dialog comes to you as a question.
+- **What the machine can drive** now includes Pi: whether it is installed, its version, and its models as
+  `provider/id` (20 at most, the default first, then those served on your machine or network). mima starts
+  `pi --mode rpc --no-session` in `~/.mimamori/agents` to ask, with no prompt, and reads no Pi config or key.
+
 ## 0.1.20 (2026-12-17)
 
 - **Antigravity threads (MIM-77, decision 0078).** What leaves the machine: for a thread you start with Antigravity, the

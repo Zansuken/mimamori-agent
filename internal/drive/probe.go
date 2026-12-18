@@ -5,6 +5,8 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"net"
+	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -17,7 +19,7 @@ import (
 	"github.com/Zansuken/mimamori-agent/internal/credentials"
 )
 
-// What the machine can drive (MIM-77, decision 0079): for each agent, whether it is installed, its version, whether it
+// What the machine can drive (MIM-77, decisions 0079 and 0080): for each agent, whether it is installed, its version, whether it
 // is signed in, and its models. Never the account, its plan, a credential or a path.
 
 // MaxAgentModels is the most models an agent reports, and maxModelName the longest name (packages/protocol agents.ts).
@@ -57,22 +59,26 @@ func version(text string) *string {
 	return &text
 }
 
-// Probe asks the machine's agents what they are, until ctx ends. findClaude and findAntigravity are nil for the real
-// ones.
-func Probe(ctx context.Context, home string, findClaude, findAntigravity func() (string, error)) []MachineAgent {
+// Probe asks the machine's agents what they are, until ctx ends. findClaude, findAntigravity and findPi are nil for the
+// real ones.
+func Probe(ctx context.Context, home string, findClaude, findAntigravity, findPi func() (string, error)) []MachineAgent {
 	if findClaude == nil {
 		findClaude = func() (string, error) { return FindClaude(home) }
 	}
 	if findAntigravity == nil {
 		findAntigravity = func() (string, error) { return FindAntigravity(home) }
 	}
+	if findPi == nil {
+		findPi = func() (string, error) { return FindPi(home) }
+	}
 	ctx, cancel := context.WithTimeout(ctx, probeWait)
 	defer cancel()
-	agents := make([]MachineAgent, 2)
-	var both sync.WaitGroup
-	both.Go(func() { agents[0] = probeClaude(ctx, findClaude) })
-	both.Go(func() { agents[1] = probeAntigravity(ctx, home, findAntigravity) })
-	both.Wait()
+	agents := make([]MachineAgent, 3)
+	var all sync.WaitGroup
+	all.Go(func() { agents[0] = probeClaude(ctx, findClaude) })
+	all.Go(func() { agents[1] = probeAntigravity(ctx, home, findAntigravity) })
+	all.Go(func() { agents[2] = probePi(ctx, home, findPi) })
+	all.Wait()
 	return agents
 }
 
@@ -191,6 +197,122 @@ func antigravityModels(session agySession) []AgentModel {
 	}
 	for _, model := range session.Models.Available {
 		add(model.ID, model.Name)
+	}
+	return models
+}
+
+// probePi asks a `pi --mode rpc` with no session for its version and models, and closes it: no prompt, no model called,
+// nothing kept. Pi has no sign-in of its own to tell: its models are those it has a key or a local server for.
+func probePi(ctx context.Context, home string, find func() (string, error)) MachineAgent {
+	agent := MachineAgent{Agent: AgentPi, Models: []AgentModel{}}
+	path, err := find()
+	if err != nil {
+		return agent
+	}
+	agent.Installed = true
+	dir := filepath.Join(credentials.Dir(home), "agents")
+	if os.MkdirAll(dir, 0o700) != nil {
+		return agent
+	}
+	cmd := exec.CommandContext(ctx, path, "--version")
+	cmd.Dir = dir
+	cmd.WaitDelay = time.Second
+	detach(cmd)
+	if out, err := cmd.Output(); err == nil {
+		agent.Version = version(strings.TrimSpace(string(out)))
+	}
+	cmd = exec.CommandContext(ctx, path, "--mode", "rpc", "--no-session")
+	cmd.Dir = dir
+	cmd.WaitDelay = time.Second
+	// Both asks at once, then the end of its input: Pi answers them and exits.
+	cmd.Stdin = strings.NewReader(`{"id":"state","type":"get_state"}` + "\n" + `{"id":"models","type":"get_available_models"}` + "\n")
+	detach(cmd)
+	out, err := cmd.Output()
+	if err != nil && len(out) == 0 {
+		return agent
+	}
+	agent.Models = piModels(out)
+	return agent
+}
+
+// piModel is a model as Pi describes it.
+type piModel struct {
+	ID       string `json:"id"`
+	Name     string `json:"name"`
+	Provider string `json:"provider"`
+	BaseURL  string `json:"baseUrl"`
+}
+
+// local says whether a model is served on this machine or its network, as a model the member set up is: those come
+// before a provider's catalog, which may hold hundreds.
+func (m piModel) local() bool {
+	u, err := url.Parse(m.BaseURL)
+	if err != nil {
+		return false
+	}
+	host := u.Hostname()
+	if host == "localhost" || strings.HasSuffix(host, ".local") {
+		return true
+	}
+	ip := net.ParseIP(host)
+	return ip != nil && (ip.IsLoopback() || ip.IsPrivate())
+}
+
+// piModels reads Pi's answers: the model a new session starts on first, then local ones, then the others, each as
+// provider/id.
+func piModels(out []byte) []AgentModel {
+	var current piModel
+	var available []piModel
+	for line := range strings.SplitSeq(string(out), "\n") {
+		var r struct {
+			ID      string          `json:"id"`
+			Success bool            `json:"success"`
+			Data    json.RawMessage `json:"data"`
+		}
+		if json.Unmarshal([]byte(line), &r) != nil || !r.Success {
+			continue
+		}
+		switch r.ID {
+		case "state":
+			var state struct {
+				Model *piModel `json:"model"`
+			}
+			if json.Unmarshal(r.Data, &state) == nil && state.Model != nil {
+				current = *state.Model
+			}
+		case "models":
+			var list struct {
+				Models []piModel `json:"models"`
+			}
+			if json.Unmarshal(r.Data, &list) == nil {
+				available = list.Models
+			}
+		}
+	}
+	models := []AgentModel{}
+	seen := map[string]bool{}
+	add := func(m piModel) {
+		id := m.Provider + "/" + m.ID
+		name := cut(strings.TrimSpace(m.Name), maxModelName)
+		if name == "" {
+			name = cut(m.ID, maxModelName)
+		}
+		if m.Provider == "" || seen[id] || !ValidModel(id) || len(models) == MaxAgentModels {
+			return
+		}
+		seen[id] = true
+		models = append(models, AgentModel{id, name})
+	}
+	if current.ID != "" {
+		add(current)
+	}
+	for _, m := range available {
+		if m.local() {
+			add(m)
+		}
+	}
+	for _, m := range available {
+		add(m)
 	}
 	return models
 }

@@ -1,0 +1,570 @@
+package drive
+
+import (
+	"bytes"
+	_ "embed"
+	"encoding/json"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"runtime"
+	"strings"
+	"time"
+
+	"github.com/Zansuken/mimamori-agent/internal/credentials"
+	"github.com/Zansuken/mimamori-agent/internal/mask"
+)
+
+// Pi (decision 0080), driven through the RPC mode of the member's own `pi`: one `pi --mode rpc` process per turn, on
+// the thread's id as its session, as Claude Code. Pi asks before nothing by itself: mima loads its own extension, which
+// holds every call of a tool until mima answers. mima lets it go ahead by the thread's mode, or asks the member.
+
+const (
+	piMissing  = "Pi is not installed on this machine"
+	piNoResult = "Pi ended without a result"
+	piNoMode   = "Pi has no such permission mode"
+	// piAsk starts the title of the select our extension opens for a call.
+	piAsk   = "mimamori:approval "
+	piAllow = "allow"
+)
+
+//go:embed pi/mimamori.ts
+var piExtension []byte
+
+// piReadOnly are Pi's own tools that change nothing: they never wait for the member.
+var piReadOnly = map[string]bool{"read": true, "grep": true, "find": true, "ls": true}
+
+// piEdits are its tools that change a file: Accept edits lets them go ahead inside the thread's folder.
+var piEdits = map[string]bool{"edit": true, "write": true}
+
+// piModes are the modes Pi is driven in. It has no plan mode of its own.
+var piModes = []string{"ask", "accept-edits", "accept-all"}
+
+type pi struct{ m *Manager }
+
+func (d pi) noResult() string { return piNoResult }
+
+// mode takes effect at once: mima answers each call by the mode as it is when the call comes.
+func (d pi) mode(t *thread, mode string) {
+	t.mode = mode
+	for i := range t.queue {
+		t.queue[i].mode = mode
+	}
+}
+
+// interrupt answers what waits, asks Pi to abort the run, then kills what is left of it. Pi's abort waits for a dialog
+// still open, so the answers go first.
+func (d pi) interrupt(t *thread) {
+	cmd, done := t.cmd, t.done
+	if t.stdin == nil || !t.prompting {
+		go killTree(cmd, done)
+		return
+	}
+	for _, a := range t.asks {
+		t.stdin.send(piCancel(a.rpc))
+	}
+	t.stdin.send(piLine(map[string]string{"type": "abort"}))
+	go func() {
+		select {
+		case <-done:
+		case <-time.After(stopGrace):
+			killTree(cmd, done)
+		}
+	}()
+}
+
+func (d pi) answer(t *thread, a ask, approve, _ bool) string {
+	if approve {
+		t.stdin.send(piLine(map[string]any{"type": "extension_ui_response", "id": json.RawMessage(a.rpc), "value": piAllow}))
+		return AnswerApproved
+	}
+	t.stdin.send(piCancel(a.rpc))
+	return AnswerDenied
+}
+
+// reply answers another extension's dialog: a choice by its label, a confirmation by yes, else the member's words.
+func (d pi) reply(t *thread, a ask, replies []Reply, answers []string) bool {
+	response := map[string]any{"type": "extension_ui_response", "id": json.RawMessage(a.rpc)}
+	reply := replies[0]
+	switch {
+	case a.dialog == "confirm":
+		response["confirmed"] = len(reply.Choices) == 1 && reply.Choices[0] == 0
+	case a.dialog == "select" && len(reply.Choices) == 1 && reply.Text == "":
+		response["value"] = a.questions[0].Options[reply.Choices[0]].Label
+	default:
+		response["value"] = answers[0]
+	}
+	t.stdin.send(piLine(response))
+	return true
+}
+
+func piLine(v any) []byte {
+	raw, _ := json.Marshal(v)
+	return append(raw, '\n')
+}
+
+func piCancel(id json.RawMessage) []byte {
+	return piLine(map[string]any{"type": "extension_ui_response", "id": id, "cancelled": true})
+}
+
+// FindPi is the member's own `pi`, which npm puts beside node.
+func FindPi(home string) (string, error) {
+	var candidates []string
+	if runtime.GOOS != "windows" {
+		candidates = []string{
+			filepath.Join(home, ".local", "bin", "pi"),
+			filepath.Join(home, ".npm-global", "bin", "pi"),
+			"/opt/homebrew/bin/pi", "/usr/local/bin/pi", "/usr/bin/pi",
+		}
+	} else {
+		candidates = []string{filepath.Join(home, "AppData", "Roaming", "npm", "pi.cmd")}
+	}
+	return findProgram("pi", candidates...)
+}
+
+// piExtensionPath writes mima's extension where the turn loads it from, and returns its path.
+func (m *Manager) piExtensionPath() (string, error) {
+	dir := filepath.Join(credentials.Dir(m.opts.Home), "pi")
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return "", err
+	}
+	path := filepath.Join(dir, "mimamori.ts")
+	return path, writeAtomic(dir, path, piExtension)
+}
+
+func (d pi) turn(t *thread, msg message, dir string) (string, string) {
+	m := d.m
+	path, err := m.opts.Pi()
+	if err != nil {
+		return StatusFailed, piMissing
+	}
+	if !oneOf(msg.mode, piModes) {
+		return StatusFailed, piNoMode
+	}
+	extension, err := m.piExtensionPath()
+	if err != nil {
+		return StatusFailed, "could not start Pi: " + err.Error()
+	}
+	images, err := m.download(t, msg)
+	if err != nil {
+		m.opts.Log("thread %s: an image was not downloaded: %v", t.id, err)
+		return StatusFailed, noImage
+	}
+	// The member's own extensions load too: only ours is added. --session-id opens the thread's session in its folder,
+	// or makes it.
+	args := []string{"--mode", "rpc", "--session-id", t.id, "--extension", extension}
+	if msg.model != "default" {
+		args = append(args, "--model", msg.model)
+	}
+	type image struct {
+		Type     string `json:"type"`
+		Data     []byte `json:"data"`
+		MimeType string `json:"mimeType"`
+	}
+	prompt := map[string]any{"id": "prompt", "type": "prompt", "message": msg.text}
+	if len(images) > 0 {
+		var list []image
+		for i, raw := range images {
+			list = append(list, image{Type: "image", Data: raw, MimeType: msg.images[i].Type})
+		}
+		prompt["images"] = list
+	}
+	cmd := exec.Command(path, args...)
+	cmd.Dir = dir
+	cmd.Env = append(os.Environ(), ThreadEnv+"="+t.id)
+	play := &piTurn{m: m, t: t, dir: dir, calls: map[string]*piCall{}}
+	out, exited, status, failure := m.launch(t, cmd, "Pi", func() {
+		t.live = msg.mode
+		t.prompting = true
+		t.stdin.send(piLine(prompt))
+	})
+	if status != "" {
+		return status, failure
+	}
+	defer t.stdin.close()
+	for {
+		line, err := out.ReadBytes('\n')
+		if len(bytes.TrimSpace(line)) > 0 && play.line(line) {
+			// Pi will not go on by itself: closing its stdin ends it.
+			t.stdin.close()
+		}
+		if err != nil {
+			break
+		}
+	}
+	ended := <-exited
+	m.mu.Lock()
+	t.prompting = false
+	stopping := t.stopping || m.closing
+	m.mu.Unlock()
+
+	switch {
+	case play.refused != "":
+		return StatusFailed, play.refused
+	case play.settled && (play.aborted || stopping):
+		return StatusStopped, ""
+	case play.settled && play.failure != "":
+		return StatusFailed, play.failure
+	case play.settled:
+		return StatusDone, ""
+	case stopping:
+		return StatusStopped, ""
+	case ended != nil:
+		return StatusFailed, exitFailure("pi", ended)
+	}
+	return StatusFailed, piNoResult
+}
+
+// piTurn reads one turn's records into entries, and holds what Pi asks for the member.
+type piTurn struct {
+	m     *Manager
+	t     *thread
+	dir   string
+	calls map[string]*piCall
+	// settled: Pi will not go on by itself; aborted: because it was stopped. failure is why its last reply failed,
+	// refused why it did not take the prompt.
+	settled, aborted bool
+	failure, refused string
+}
+
+type piCall struct {
+	name string
+	path string
+}
+
+// piRecord is a line Pi writes, of any kind: the fields of those mima reads.
+type piRecord struct {
+	Type    string          `json:"type"`
+	ID      json.RawMessage `json:"-"`
+	Command string          `json:"command"`
+	Success bool            `json:"success"`
+	Error   string          `json:"error"`
+	Data    struct {
+		Disposition string `json:"disposition"`
+	} `json:"data"`
+	Aborted bool      `json:"aborted"`
+	Message piMessage `json:"-"`
+	// A tool's execution.
+	Call    string          `json:"toolCallId"`
+	Tool    string          `json:"toolName"`
+	Args    json.RawMessage `json:"args"`
+	Result  json.RawMessage `json:"result"`
+	IsError bool            `json:"isError"`
+	// An extension's dialog.
+	Method  string   `json:"method"`
+	Title   string   `json:"title"`
+	Text    string   `json:"-"`
+	Options []string `json:"options"`
+}
+
+func (r *piRecord) UnmarshalJSON(raw []byte) error {
+	type plain piRecord
+	var v struct {
+		ID      json.RawMessage `json:"id"`
+		Message json.RawMessage `json:"message"`
+	}
+	if err := json.Unmarshal(raw, (*plain)(r)); err != nil {
+		return err
+	}
+	if err := json.Unmarshal(raw, &v); err != nil {
+		return err
+	}
+	r.ID = v.ID
+	// `message` is a message in session events, and a dialog's text in an extension's.
+	if len(v.Message) > 0 && v.Message[0] == '"' {
+		_ = json.Unmarshal(v.Message, &r.Text)
+	} else if len(v.Message) > 0 {
+		_ = json.Unmarshal(v.Message, &r.Message)
+	}
+	return nil
+}
+
+type piMessage struct {
+	Role    string `json:"role"`
+	Content []struct {
+		Type string `json:"type"`
+		Text string `json:"text"`
+	} `json:"content"`
+	Provider string `json:"provider"`
+	Model    string `json:"model"`
+	Stop     string `json:"stopReason"`
+	Error    string `json:"errorMessage"`
+}
+
+// line reads one record, and says whether Pi is done.
+func (p *piTurn) line(raw []byte) bool {
+	var r piRecord
+	if json.Unmarshal(raw, &r) != nil {
+		return false
+	}
+	m, t := p.m, p.t
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	switch r.Type {
+	case "response":
+		if r.Command != "prompt" {
+			return false
+		}
+		if !r.Success {
+			p.refused = cut(t.masker.Text(strings.TrimSpace(r.Error)), MaxTurnError)
+			if p.refused == "" {
+				p.refused = piNoResult
+			}
+			return true
+		}
+		if r.Data.Disposition == "handled" {
+			// An extension's command took it: no run follows.
+			p.settled = true
+			return true
+		}
+	case "message_end":
+		p.message(r.Message)
+	case "tool_execution_start":
+		p.start(r)
+	case "tool_execution_end":
+		p.end(r)
+	case "extension_ui_request":
+		p.dialog(r)
+	case "agent_settled":
+		p.settled, p.aborted = true, r.Aborted
+		return true
+	}
+	return false
+}
+
+// message is a reply of Pi's, once ended: its text, and why it failed if it did. Called with the lock held.
+func (p *piTurn) message(msg piMessage) {
+	if msg.Role != "assistant" {
+		return
+	}
+	var texts []string
+	for _, part := range msg.Content {
+		if part.Type == "text" && strings.TrimSpace(part.Text) != "" {
+			texts = append(texts, part.Text)
+		}
+	}
+	model := msg.Model
+	if msg.Provider != "" && msg.Model != "" {
+		model = msg.Provider + "/" + msg.Model
+	}
+	if model = cut(model, maxModelID); model == "" {
+		model = "unknown"
+	}
+	if text := strings.Trim(strings.Join(texts, "\n\n"), "\r\n"); text != "" {
+		p.m.emit(p.t, Entry{Kind: KindText, At: stamp(p.m.opts.Now()), Text: cut(p.t.masker.Text(text), MaxText), Model: model})
+	}
+	p.failure = ""
+	if msg.Stop == "error" {
+		p.failure = cut(p.t.masker.Text(strings.TrimSpace(msg.Error)), MaxTurnError)
+		if p.failure == "" {
+			p.failure = piNoResult
+		}
+	}
+}
+
+// start shows a call as it begins: before Pi asks about it. Called with the lock held.
+func (p *piTurn) start(r piRecord) {
+	if r.Call == "" || r.Tool == "" || len(r.Call) > maxToolID || len(r.Tool) > maxToolName || p.calls[r.Call] != nil {
+		return
+	}
+	path := piArgPath(r.Args)
+	p.calls[r.Call] = &piCall{name: r.Tool, path: path}
+	masker := &p.t.masker
+	p.m.emit(p.t, Entry{
+		Kind:    KindTool,
+		At:      stamp(p.m.opts.Now()),
+		ID:      r.Call,
+		Name:    r.Tool,
+		Summary: cut(masker.Text(firstLine(piSummary(r.Tool, r.Args, p.dir))), MaxSummary),
+		Input:   cut(piInput(r.Args, path, masker), MaxInput),
+	})
+}
+
+// end shows a call's result, once. Called with the lock held.
+func (p *piTurn) end(r piRecord) {
+	c := p.calls[r.Call]
+	if c == nil {
+		return
+	}
+	delete(p.calls, r.Call)
+	// Pi no longer waits for an answer about it.
+	p.m.withdraw(p.t, func(a ask) bool { return a.call == r.Call })
+	var result struct {
+		Content json.RawMessage `json:"content"`
+	}
+	_ = json.Unmarshal(r.Result, &result)
+	output := resultText(result.Content)
+	masker := &p.t.masker
+	if isEnvFile(c.path) && c.name == "read" && !r.IsError {
+		output = masker.EnvFile(output)
+	}
+	p.m.emit(p.t, Entry{Kind: KindToolResult, At: stamp(p.m.opts.Now()), ID: r.Call, Output: cutMarked(masker.Text(output), MaxOutput), IsError: r.IsError})
+}
+
+// dialog is an extension asking: ours about a call, which the mode may answer, or another's, which becomes a question.
+// Called with the lock held.
+func (p *piTurn) dialog(r piRecord) {
+	if len(r.ID) == 0 || !oneOf(r.Method, []string{"select", "confirm", "input", "editor"}) {
+		// Fire-and-forget: a notification, a status, a title.
+		return
+	}
+	t := p.t
+	a := ask{rpc: append(json.RawMessage(nil), r.ID...), dialog: r.Method}
+	if t.stopping || p.m.closing {
+		t.stdin.send(piCancel(a.rpc))
+		return
+	}
+	if mine, ok := strings.CutPrefix(r.Title, piAsk); ok && r.Method == "select" {
+		var call struct {
+			Tool  string          `json:"tool"`
+			Call  string          `json:"call"`
+			Input json.RawMessage `json:"input"`
+		}
+		if json.Unmarshal([]byte(mine), &call) != nil || call.Tool == "" || len(call.Tool) > maxToolName {
+			t.stdin.send(piCancel(a.rpc))
+			return
+		}
+		if piGoesAhead(t.mode, call.Tool, piArgPath(call.Input), p.dir, p.m.opts.Home) {
+			t.stdin.send(piLine(map[string]any{"type": "extension_ui_response", "id": json.RawMessage(a.rpc), "value": piAllow}))
+			return
+		}
+		a.tool, a.call, a.input = call.Tool, call.Call, call.Input
+		path := piArgPath(call.Input)
+		a.request = func(masker *mask.Masker) string { return piRequest(call.Tool, call.Input, path, masker) }
+	} else {
+		q, ok := piQuestion(r)
+		if !ok {
+			t.stdin.send(piCancel(a.rpc))
+			return
+		}
+		a.questions = []Question{q}
+	}
+	a.id = newAskID()
+	t.asks = append(t.asks, a)
+	if len(t.asks) == 1 {
+		p.m.showAsk(t)
+	}
+}
+
+// piQuestion is another extension's dialog as a question: a choice, a yes or no, or words.
+func piQuestion(r piRecord) (Question, bool) {
+	text := strings.TrimSpace(r.Title)
+	if words := strings.TrimSpace(r.Text); words != "" {
+		text = strings.TrimSpace(text + "\n\n" + words)
+	}
+	if text == "" {
+		return Question{}, false
+	}
+	q := Question{Question: cut(text, MaxQuestion), Options: []Option{}}
+	switch r.Method {
+	case "confirm":
+		q.Options = []Option{{Label: "Yes"}, {Label: "No"}}
+	case "select":
+		if len(r.Options) == 0 || len(r.Options) > MaxOptions {
+			return Question{}, false
+		}
+		for _, label := range r.Options {
+			if strings.TrimSpace(label) == "" || Length(label) > MaxLabel {
+				return Question{}, false
+			}
+			q.Options = append(q.Options, Option{Label: label})
+		}
+	}
+	return q, true
+}
+
+// piGoesAhead says whether a call needs no answer from the member in this mode: Pi's reading tools never do, Accept
+// edits lets an edit inside the folder go, Accept everything lets anything go.
+func piGoesAhead(mode, tool, path, dir, home string) bool {
+	switch {
+	case piReadOnly[tool], mode == "accept-all":
+		return true
+	case mode == "accept-edits" && piEdits[tool]:
+		return path != "" && inside(piAbs(path, dir, home), dir)
+	}
+	return false
+}
+
+// piAbs is a path as Pi resolves it: from the folder, or the home for one that starts with ~.
+func piAbs(path, dir, home string) string {
+	if rest, ok := strings.CutPrefix(path, "~"); ok && (rest == "" || rest[0] == '/' || rest[0] == filepath.Separator) {
+		return filepath.Join(home, rest)
+	}
+	if filepath.IsAbs(path) {
+		return filepath.Clean(path)
+	}
+	return filepath.Join(dir, path)
+}
+
+// inside says whether path is dir or in it, by its name: a link inside that leads out is not followed.
+func inside(path, dir string) bool {
+	rel, err := filepath.Rel(filepath.Clean(dir), path)
+	return err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator)) && !filepath.IsAbs(rel)
+}
+
+func piArgPath(args json.RawMessage) string {
+	var fields struct {
+		Path string `json:"path"`
+	}
+	_ = json.Unmarshal(args, &fields)
+	return fields.Path
+}
+
+// piInput is a call's arguments as compact JSON, masked: what it writes in a .env file, by its values.
+func piInput(args json.RawMessage, path string, masker *mask.Masker) string {
+	if isEnvFile(path) {
+		var fields map[string]any
+		if json.Unmarshal(args, &fields) == nil {
+			for name, value := range fields {
+				if name != "path" {
+					fields[name] = maskEnvValue(value, masker)
+				}
+			}
+			if raw, err := json.Marshal(fields); err == nil {
+				args = raw
+			}
+		}
+	}
+	var compact bytes.Buffer
+	if json.Compact(&compact, args) != nil {
+		return "{}"
+	}
+	return masker.Text(compact.String())
+}
+
+// piRequest is what a call asks the member to allow: a command as it is, else its arguments.
+func piRequest(tool string, args json.RawMessage, path string, masker *mask.Masker) string {
+	var fields map[string]any
+	if json.Unmarshal(args, &fields) != nil {
+		return tool
+	}
+	if command, ok := fields["command"].(string); ok && tool == "bash" {
+		return command
+	}
+	var out bytes.Buffer
+	if json.Indent(&out, []byte(piInput(args, path, masker)), "", "  ") != nil {
+		return tool
+	}
+	return out.String()
+}
+
+// piSummary is a call in one line: the file it touches relative to the folder, a command's first line, a search.
+func piSummary(tool string, args json.RawMessage, dir string) string {
+	var input map[string]any
+	_ = json.Unmarshal(args, &input)
+	switch tool {
+	case "read", "edit", "write", "ls":
+		return relative(str(input, "path"), dir)
+	case "bash":
+		return firstLine(str(input, "command"))
+	case "grep":
+		text := `"` + str(input, "pattern") + `"`
+		if path := str(input, "path"); path != "" {
+			text += " in " + relative(path, dir)
+		}
+		return text
+	case "find":
+		return str(input, "pattern")
+	}
+	return ""
+}

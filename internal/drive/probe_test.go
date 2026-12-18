@@ -27,8 +27,8 @@ func TestProbe(t *testing.T) {
 			record := filepath.Join(t.TempDir(), "agy.jsonl")
 			t.Setenv("MIMA_FAKE_AGY", record)
 			t.Setenv("MIMA_FAKE_AGY_BROKEN", c.broken)
-			agents := Probe(context.Background(), t.TempDir(), none, c.find)
-			if len(agents) != 2 || agents[0].Agent != AgentClaude || agents[0].Installed || agents[1].Agent != AgentAntigravity {
+			agents := Probe(context.Background(), t.TempDir(), none, c.find, none)
+			if len(agents) != 3 || agents[0].Agent != AgentClaude || agents[0].Installed || agents[1].Agent != AgentAntigravity {
 				t.Fatalf("agents %+v", agents)
 			}
 			agy := agents[1]

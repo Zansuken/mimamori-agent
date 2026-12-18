@@ -35,6 +35,8 @@ type Options struct {
 	Claude func() (string, error)
 	// Antigravity finds `agy`, the same way (decision 0078).
 	Antigravity func() (string, error)
+	// Pi finds `pi`, the same way (decision 0080).
+	Pi func() (string, error)
 	// Image downloads an image of a thread's prompt (decision 0073), until ctx ends. Nil: no image can be had.
 	Image func(ctx context.Context, thread, image string) ([]byte, error)
 	// Git runs git with args; its error is git's first line on stderr.
@@ -118,6 +120,10 @@ func Open(opts Options) (*Manager, error) {
 	if opts.Antigravity == nil {
 		home := opts.Home
 		opts.Antigravity = func() (string, error) { return FindAntigravity(home) }
+	}
+	if opts.Pi == nil {
+		home := opts.Home
+		opts.Pi = func() (string, error) { return FindPi(home) }
 	}
 	if opts.Image == nil {
 		opts.Image = func(context.Context, string, string) ([]byte, error) { return nil, errors.New("no download") }

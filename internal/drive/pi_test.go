@@ -1,0 +1,393 @@
+package drive
+
+import (
+	"bufio"
+	"encoding/json"
+	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+)
+
+// The test binary stands for `pi` when MIMA_FAKE_PI names a file: it records there its arguments and what it is told,
+// then plays the scenario its prompt's first word names, in the shapes pi 1.10.0 was seen to write.
+
+type fakePi struct {
+	in     *bufio.Reader
+	record string
+	asked  int
+}
+
+func (f *fakePi) say(v string) { fmt.Println(v) }
+
+// next is the client's next line, noted in the record.
+func (f *fakePi) next() (map[string]any, bool) {
+	raw, err := f.in.ReadString('\n')
+	if err != nil {
+		return nil, false
+	}
+	if file, err := os.OpenFile(f.record, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o600); err == nil {
+		_, _ = file.WriteString(raw)
+		_ = file.Close()
+	}
+	var line map[string]any
+	_ = json.Unmarshal([]byte(raw), &line)
+	return line, true
+}
+
+func (f *fakePi) reply(text, stop, failure string) {
+	extra := ""
+	if failure != "" {
+		extra = `,"errorMessage":` + quote(failure)
+	}
+	f.say(`{"type":"message_end","message":{"role":"assistant","content":[{"type":"thinking","thinking":"SECRET thought"},{"type":"text","text":` + quote(text) + `}],"provider":"laptop","model":"qwen4","stopReason":"` + stop + `"` + extra + `}}`)
+}
+
+// call plays a tool call: its start, mimamori's dialog about it, and its end as the answer says. It returns the answer.
+func (f *fakePi) call(id, tool, args, output string) string {
+	f.say(`{"type":"tool_execution_start","toolCallId":"` + id + `","toolName":"` + tool + `","args":` + args + `}`)
+	f.asked++
+	ask := fmt.Sprintf(`{"tool":%q,"call":%q,"input":%s}`, tool, id, args)
+	f.say(fmt.Sprintf(`{"type":"extension_ui_request","id":"ui-%d","method":"select","title":%s,"options":["allow","deny"]}`, f.asked, quote(piAsk+ask)))
+	answer := "stdin closed"
+	for {
+		line, ok := f.next()
+		if !ok {
+			break
+		}
+		if line["type"] == "extension_ui_response" {
+			answer = "cancelled"
+			if v, ok := line["value"].(string); ok {
+				answer = v
+			}
+			break
+		}
+	}
+	if answer == piAllow {
+		f.say(`{"type":"tool_execution_end","toolCallId":"` + id + `","toolName":"` + tool + `","result":{"content":[{"type":"text","text":` + quote(output) + `}]},"isError":false}`)
+	} else {
+		f.say(`{"type":"tool_execution_end","toolCallId":"` + id + `","toolName":"` + tool + `","result":{"content":[{"type":"text","text":"The member did not approve this call."}]},"isError":true}`)
+	}
+	return answer
+}
+
+func (f *fakePi) settled(aborted bool) {
+	f.say(`{"type":"agent_end","messages":[]}`)
+	f.say(fmt.Sprintf(`{"type":"agent_settled","aborted":%t}`, aborted))
+}
+
+func playPi(record string) int {
+	f := &fakePi{in: bufio.NewReader(os.Stdin), record: record}
+	dir, _ := os.Getwd()
+	_ = os.WriteFile(record+".args", []byte(os.Getenv(ThreadEnv)+"\n"+dir+"\n"+strings.Join(os.Args[1:], " ")), 0o600)
+	if len(os.Args) > 1 && os.Args[1] == "--version" {
+		fmt.Println("1.10.0")
+		return 0
+	}
+	if strings.Join(os.Args[1:], " ") == "--mode rpc --no-session" {
+		// The probe: both asks, then the end of stdin.
+		for {
+			line, ok := f.next()
+			if !ok {
+				return 0
+			}
+			switch line["id"] {
+			case "state":
+				f.say(`{"id":"state","type":"response","command":"get_state","success":true,"data":{"model":{"id":"claude-sonnet-5-5","name":"Claude Sonnet 5.5","provider":"anthropic"},"sessionId":"SECRET"}}`)
+			case "models":
+				f.say(`{"id":"models","type":"response","command":"get_available_models","success":true,"data":{"models":[` +
+					`{"id":"claude-sonnet-5-5","name":"Claude Sonnet 5.5","provider":"anthropic","baseUrl":"https://api.anthropic.com"},` +
+					`{"id":"qwen4","name":"Qwen 4","provider":"laptop","baseUrl":"http://localhost:9931/v1"},` +
+					`{"id":"bad id","name":"Bad","provider":"x"},{"id":"coder","name":"","provider":"desk","baseUrl":"http://192.168.1.20:8080/v1"}]}}`)
+			}
+		}
+	}
+	prompt, ok := f.next()
+	if !ok || prompt["type"] != "prompt" {
+		return 1
+	}
+	text, _ := prompt["message"].(string)
+	scenario, _, _ := strings.Cut(text, " ")
+	if scenario == "refuse" {
+		f.say(`{"id":"prompt","type":"response","command":"prompt","success":false,"error":"No API key for laptop"}`)
+		_, _ = f.next()
+		return 0
+	}
+	f.say(`{"id":"prompt","type":"response","command":"prompt","success":true,"data":{"disposition":"started"}}`)
+	f.say(`{"type":"agent_start"}`)
+	f.say(`{"type":"message_end","message":{"role":"user","content":[{"type":"text","text":` + quote(text) + `}]}}`)
+	switch scenario {
+	case "reply":
+		f.reply("Reading the config.", "toolUse", "")
+		f.call("c1", "read", `{"path":".env"}`, "DB_HOST=SECRET\n# comment")
+		answer := f.call("c2", "bash", `{"command":"pnpm test\necho done"}`, "token "+ghToken+"\nok")
+		f.reply("Tests: "+answer+".", "stop", "")
+	case "edit":
+		inside := f.call("c1", "write", `{"path":"src/a.ts","content":"x"}`, "written")
+		outside := f.call("c2", "edit", `{"path":"../other/b.ts","edits":[]}`, "edited")
+		f.reply(inside+" "+outside, "stop", "")
+	case "stop":
+		f.call("c1", "bash", `{"command":"rm -rf build"}`, "")
+		line, _ := f.next()
+		if line["type"] == "abort" {
+			f.settled(true)
+			_, _ = f.next()
+			return 0
+		}
+	case "question":
+		f.say(`{"type":"extension_ui_request","id":"q-1","method":"confirm","title":"Trust project?","message":"/home/x/api"}`)
+		for {
+			line, ok := f.next()
+			if !ok || line["type"] == "extension_ui_response" {
+				raw, _ := json.Marshal(line)
+				f.reply("Heard "+string(raw), "stop", "")
+				break
+			}
+		}
+	case "fail":
+		f.reply("", "error", "Connection refused: http://localhost:9931/v1")
+	}
+	f.settled(false)
+	// Pi ends once its stdin is closed.
+	for {
+		if _, ok := f.next(); !ok {
+			return 0
+		}
+	}
+}
+
+// newPiSetup is a setup whose pi is the fake.
+func newPiSetup(t *testing.T) *setup {
+	t.Helper()
+	s := newSetup(t)
+	s.record = filepath.Join(t.TempDir(), "pi.jsonl")
+	t.Setenv("MIMA_FAKE_CLAUDE", "")
+	t.Setenv("MIMA_FAKE_PI", s.record)
+	s.m.opts.Pi = os.Executable
+	return s
+}
+
+func (s *setup) startPi(prompt, mode string) {
+	s.m.StartAgent(AgentPi, id, "~/code/api", false, prompt, "laptop/qwen4", mode)
+}
+
+// piTold is what pi was told, one record per line.
+func (s *setup) piTold() []map[string]any {
+	raw, _ := os.ReadFile(s.record)
+	var lines []map[string]any
+	for _, line := range strings.Split(strings.TrimSpace(string(raw)), "\n") {
+		var l map[string]any
+		if json.Unmarshal([]byte(line), &l) == nil {
+			lines = append(lines, l)
+		}
+	}
+	return lines
+}
+
+func TestAPiTurnBecomesEntries(t *testing.T) {
+	s := newPiSetup(t)
+	s.startPi("reply please", "ask")
+	approval := s.waitEntry(KindApproval, 1)
+	if approval.Name != "bash" || approval.Request != "pnpm test\necho done" || approval.Always != "" {
+		t.Fatalf("approval %+v", approval)
+	}
+	s.m.Answer(id, approval.ID, true, false)
+	entries := s.waitTurns(id, 1)
+	if got := kinds(entries); got != "prompt,text,tool,tool-result,tool,approval,approval-answer,tool-result,text,turn" {
+		t.Fatalf("kinds %s: %+v", got, entries)
+	}
+	if e := entries[1]; e.Text != "Reading the config." || e.Model != "laptop/qwen4" {
+		t.Errorf("text %+v", e)
+	}
+	if e := entries[2]; e.ID != "c1" || e.Name != "read" || e.Summary != ".env" {
+		t.Errorf("read %+v", e)
+	}
+	if e := entries[3]; e.Output != "DB_HOST=[masked]\n# comment" {
+		t.Errorf(".env read %q", e.Output)
+	}
+	if e := entries[4]; e.Summary != "pnpm test" || e.Input != `{"command":"pnpm test\necho done"}` {
+		t.Errorf("bash %+v", e)
+	}
+	if e := entries[7]; e.Output != "token [masked]\nok" || e.IsError {
+		t.Errorf("bash output %+v", e)
+	}
+	if e := entries[8]; e.Text != "Tests: allow." {
+		t.Errorf("text %q", e.Text)
+	}
+	if e := entries[9]; e.Status != StatusDone || e.Error != nil {
+		t.Errorf("turn %+v", e)
+	}
+	if raw, _ := json.Marshal(entries); strings.Contains(string(raw), "SECRET") {
+		t.Errorf("a thought or a secret leaked: %s", raw)
+	}
+	args, _ := os.ReadFile(s.record + ".args")
+	lines := strings.Split(string(args), "\n")
+	extension := filepath.Join(s.home, ".mimamori", "pi", "mimamori.ts")
+	want := "--mode rpc --session-id " + id + " --extension " + extension + " --model laptop/qwen4"
+	if len(lines) != 3 || lines[0] != id || !sameDir(lines[1], s.folder) || lines[2] != want {
+		t.Errorf("pi ran as %q", args)
+	}
+	if raw, err := os.ReadFile(extension); err != nil || !strings.Contains(string(raw), "mimamori:approval") {
+		t.Errorf("extension %q %v", raw, err)
+	}
+	told := s.piTold()
+	if len(told) < 1 || told[0]["type"] != "prompt" || told[0]["message"] != "reply please" {
+		t.Errorf("told %+v", told)
+	}
+}
+
+// Accept edits lets an edit inside the folder go ahead unasked, and asks for one outside it. A denial goes on.
+func TestPiAcceptEditsAsksOutsideTheFolder(t *testing.T) {
+	s := newPiSetup(t)
+	s.startPi("edit", "accept-edits")
+	approval := s.waitEntry(KindApproval, 1)
+	if approval.Name != "edit" || !strings.Contains(approval.Request, `"path": "../other/b.ts"`) {
+		t.Fatalf("approval %+v", approval)
+	}
+	s.m.Answer(id, approval.ID, false, false)
+	entries := s.waitTurns(id, 1)
+	if got := texts(entries); got != "allow cancelled" {
+		t.Errorf("answers %q", got)
+	}
+	if e := lastOf(entries); e.Status != StatusDone {
+		t.Errorf("turn %+v", e)
+	}
+	if n := strings.Count(kinds(entries), "approval,"); n != 1 {
+		t.Errorf("%d approvals: %s", n, kinds(entries))
+	}
+}
+
+// Accept everything asks for nothing, and a mode changed during the turn holds for its next call.
+func TestPiModeChangesAtOnce(t *testing.T) {
+	s := newPiSetup(t)
+	s.startPi("edit", "accept-all")
+	entries := s.waitTurns(id, 1)
+	if got := texts(entries); got != "allow allow" || strings.Contains(kinds(entries), "approval") {
+		t.Errorf("accept-all %q %s", got, kinds(entries))
+	}
+
+	s.m.Send(id, "reply", "laptop/qwen4", "ask")
+	s.waitEntry(KindApproval, 1)
+	s.m.Mode(id, "accept-all")
+	// What waits still does: the member answers it.
+	if pending := s.waitEntry(KindApproval, 1); pending.Name != "bash" {
+		t.Fatalf("approval %+v", pending)
+	}
+}
+
+func TestStoppingAPiTurnAnswersWhatWaitsThenAborts(t *testing.T) {
+	s := newPiSetup(t)
+	s.startPi("stop", "ask")
+	s.waitEntry(KindApproval, 1)
+	s.m.Stop(id)
+	entries := s.waitTurns(id, 1)
+	if e := lastOf(entries); e.Status != StatusStopped {
+		t.Errorf("turn %+v", e)
+	}
+	told := s.piTold()
+	var types []string
+	for _, l := range told {
+		kind, _ := l["type"].(string)
+		if l["cancelled"] == true {
+			kind += ":cancelled"
+		}
+		types = append(types, kind)
+	}
+	if got := strings.Join(types, ","); got != "prompt,extension_ui_response:cancelled,abort" {
+		t.Errorf("told %s", got)
+	}
+}
+
+// Another extension's dialog becomes a question, and the member's answer goes back as Pi expects it.
+func TestAPiExtensionsDialogIsAQuestion(t *testing.T) {
+	s := newPiSetup(t)
+	s.startPi("question", "ask")
+	question := s.waitEntry(KindQuestion, 1)
+	if len(question.Questions) != 1 || question.Questions[0].Question != "Trust project?\n\n/home/x/api" || len(question.Questions[0].Options) != 2 {
+		t.Fatalf("question %+v", question)
+	}
+	s.m.Reply(id, question.ID, []Reply{{Choices: []int{0}}})
+	entries := s.waitTurns(id, 1)
+	if got := texts(entries); got != `Heard {"confirmed":true,"id":"q-1","type":"extension_ui_response"}` {
+		t.Errorf("answer %q", got)
+	}
+}
+
+func TestAPiTurnThatFailsSaysWhy(t *testing.T) {
+	for _, c := range []struct{ prompt, failure string }{
+		{"fail", "Connection refused: http://localhost:9931/v1"},
+		{"refuse", "No API key for laptop"},
+	} {
+		t.Run(c.prompt, func(t *testing.T) {
+			s := newPiSetup(t)
+			s.startPi(c.prompt, "ask")
+			e := lastOf(s.waitTurns(id, 1))
+			if e.Status != StatusFailed || e.Error == nil || *e.Error != c.failure {
+				t.Errorf("turn %+v", e)
+			}
+		})
+	}
+	t.Run("no plan mode", func(t *testing.T) {
+		s := newPiSetup(t)
+		s.startPi("reply", "plan")
+		e := lastOf(s.waitTurns(id, 1))
+		if e.Status != StatusFailed || e.Error == nil || *e.Error != piNoMode {
+			t.Errorf("turn %+v", e)
+		}
+	})
+	t.Run("not installed", func(t *testing.T) {
+		s := newPiSetup(t)
+		s.m.opts.Pi = func() (string, error) { return "", os.ErrNotExist }
+		s.startPi("reply", "ask")
+		e := lastOf(s.waitTurns(id, 1))
+		if e.Status != StatusFailed || e.Error == nil || *e.Error != piMissing {
+			t.Errorf("turn %+v", e)
+		}
+	})
+}
+
+func TestPiGoesAhead(t *testing.T) {
+	dir, home := filepath.FromSlash("/home/me/code/api"), filepath.FromSlash("/home/me")
+	for _, c := range []struct {
+		mode, tool, path string
+		want             bool
+	}{
+		{"ask", "read", "/etc/passwd", true},
+		{"ask", "write", "a.ts", false},
+		{"accept-edits", "write", "src/a.ts", true},
+		{"accept-edits", "edit", filepath.FromSlash("/home/me/code/api/b.ts"), true},
+		{"accept-edits", "edit", "~/code/api/b.ts", true},
+		{"accept-edits", "edit", "../web/b.ts", false},
+		{"accept-edits", "edit", "~/.bashrc", false},
+		{"accept-edits", "write", "", false},
+		{"accept-edits", "bash", "", false},
+		{"accept-edits", "mcp__db__query", "", false},
+		{"accept-all", "bash", "", true},
+	} {
+		if got := piGoesAhead(c.mode, c.tool, c.path, dir, home); got != c.want {
+			t.Errorf("%s %s %s: %v", c.mode, c.tool, c.path, got)
+		}
+	}
+}
+
+func TestProbePi(t *testing.T) {
+	record := filepath.Join(t.TempDir(), "pi.jsonl")
+	t.Setenv("MIMA_FAKE_PI", record)
+	none := func() (string, error) { return "", os.ErrNotExist }
+	agents := Probe(t.Context(), t.TempDir(), none, none, os.Executable)
+	if len(agents) != 3 || agents[2].Agent != AgentPi {
+		t.Fatalf("agents %+v", agents)
+	}
+	pi := agents[2]
+	if !pi.Installed || pi.Version == nil || *pi.Version != "1.10.0" || pi.SignedIn != nil {
+		t.Errorf("pi %+v", pi)
+	}
+	want := []AgentModel{{"anthropic/claude-sonnet-5-5", "Claude Sonnet 5.5"}, {"laptop/qwen4", "Qwen 4"}, {"desk/coder", "coder"}}
+	if fmt.Sprint(pi.Models) != fmt.Sprint(want) {
+		t.Errorf("models %+v", pi.Models)
+	}
+	if missing := probePi(t.Context(), t.TempDir(), none); missing.Installed || len(missing.Models) != 0 {
+		t.Errorf("missing %+v", missing)
+	}
+}

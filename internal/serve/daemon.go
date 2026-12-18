@@ -42,7 +42,7 @@ type CloseError struct{ Code int }
 
 func (e CloseError) Error() string { return fmt.Sprintf("closed by the server (%d)", e.Code) }
 
-// Options are the daemon's inputs. Dial, Sleep, Now, Jitter, Scan, Claude, Antigravity and Agents are seams for the
+// Options are the daemon's inputs. Dial, Sleep, Now, Jitter, Scan, Claude, Antigravity, Pi and Agents are seams for the
 // tests; zero values mean the real ones.
 type Options struct {
 	Home    string
@@ -61,6 +61,8 @@ type Options struct {
 	Claude func() (string, error)
 	// Antigravity finds the member's `agy`, the same way (decision 0078).
 	Antigravity func() (string, error)
+	// Pi finds the member's `pi`, the same way (decision 0080).
+	Pi func() (string, error)
 	// Agents asks the machine's agents what they are, until ctx ends (decision 0079).
 	Agents func(ctx context.Context) []drive.MachineAgent
 	// Replaced tells whether mima's binary is not the one this daemon runs anymore (MIM-91). Nil: never.
@@ -89,6 +91,7 @@ func Run(ctx context.Context, opts Options) error {
 		Home:        home,
 		Claude:      opts.Claude,
 		Antigravity: opts.Antigravity,
+		Pi:          opts.Pi,
 		Image: func(ctx context.Context, thread, image string) ([]byte, error) {
 			return downloadImage(ctx, home, thread, image)
 		},
@@ -220,8 +223,8 @@ func withDefaults(opts Options) Options {
 		opts.Log = func(string, ...any) {}
 	}
 	if opts.Agents == nil {
-		home, claude, antigravity := opts.Home, opts.Claude, opts.Antigravity
-		opts.Agents = func(ctx context.Context) []drive.MachineAgent { return drive.Probe(ctx, home, claude, antigravity) }
+		home, claude, antigravity, pi := opts.Home, opts.Claude, opts.Antigravity, opts.Pi
+		opts.Agents = func(ctx context.Context) []drive.MachineAgent { return drive.Probe(ctx, home, claude, antigravity, pi) }
 	}
 	if opts.Scan == nil {
 		home := opts.Home

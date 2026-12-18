@@ -14,7 +14,7 @@ import (
 )
 
 func TestAgentsMatchTheContract(t *testing.T) {
-	claude, agy, yes := "2.1.50", "1.6.0", true
+	claude, agy, pi, yes := "2.1.50", "1.6.0", "1.10.0", true
 	first := drive.MachineAgent{Agent: "claude-code", Installed: true, Version: &claude,
 		Models: []drive.AgentModel{{ID: "default", Name: "Default"}, {ID: "opus", Name: "Opus"}, {ID: "sonnet", Name: "Sonnet"}, {ID: "haiku", Name: "Haiku"}}}
 	for file, second := range map[string]drive.MachineAgent{
@@ -22,6 +22,8 @@ func TestAgentsMatchTheContract(t *testing.T) {
 		"agents": {Agent: "antigravity", Installed: true, Version: &agy, SignedIn: &yes, Models: []drive.AgentModel{
 			{ID: "gemini-4-hydrogen-low", Name: "Gemini 4 Hydrogen (Low)"}, {ID: "gemini-4-hydrogen-medium", Name: "Gemini 4 Hydrogen (Medium)"},
 			{ID: "gemini-4-hydrogen-high", Name: "Gemini 4 Hydrogen (High)"}, {ID: "gemini-4-hydrogen-xhigh", Name: "Gemini 4 Hydrogen (Extra)"}}},
+		"agents-pi": {Agent: "pi", Installed: true, Version: &pi, Models: []drive.AgentModel{
+			{ID: "laptop/qwen4", Name: "Qwen 4"}, {ID: "amazon-bedrock/amazon.nova-pro-v1:0", Name: "Nova Pro"}}},
 	} {
 		got, err := json.Marshal(NewAgents([]drive.MachineAgent{first, second}))
 		if err != nil {

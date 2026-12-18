@@ -305,7 +305,7 @@ func ValidID(id string) bool { return uuid.MatchString(id) }
 func ValidApproval(id string) bool { return id != "" && Length(id) <= maxApprovalID }
 
 // modelID is packages/protocol ThreadModel: an id its agent gave it, never an option of a command line.
-var modelID = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]{0,99}$`)
+var modelID = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._:/-]{0,99}$`)
 
 // ValidModel and ValidMode check a turn's model and mode.
 func ValidModel(model string) bool { return modelID.MatchString(model) }

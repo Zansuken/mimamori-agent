@@ -83,6 +83,9 @@ type ask struct {
 	title             string
 	request           func(masker *mask.Masker) string
 	fields            []field
+
+	// Pi's (pi.go): the dialog its extension opened, whose id is rpc.
+	dialog string
 }
 
 // control takes a line of the control channel, and says whether the line was one.
