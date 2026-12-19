@@ -34,9 +34,6 @@ const (
 	codexSecret = "Codex asked for a secret, which Mimamori does not ask for. Give it to Codex on the machine."
 )
 
-// codexModes are the modes Codex is driven in. Its plan mode is no setting of the app server's.
-var codexModes = []string{"ask", "accept-edits", "accept-all"}
-
 // codexPolicy is Codex's approval policy and sandbox for a thread's mode. `on-request` lets Codex do unasked what its
 // sandbox allows, and asks before anything beyond it: a read-only sandbox allows no edit and no command that changes
 // anything, a workspace sandbox edits and commands inside the project, with no network.
@@ -164,7 +161,7 @@ func (d codex) turn(t *thread, msg message, dir string) (string, string) {
 		if err != nil {
 			return StatusFailed, "could not start Codex: " + err.Error()
 		}
-		defer os.RemoveAll(folder)
+		defer func() { _ = os.RemoveAll(folder) }()
 		for i, raw := range images {
 			file := filepath.Join(folder, fmt.Sprintf("%d%s", i, imageExtension(msg.images[i].Type)))
 			if err := os.WriteFile(file, raw, 0o600); err != nil {
