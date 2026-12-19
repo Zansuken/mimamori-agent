@@ -37,6 +37,8 @@ type Options struct {
 	Antigravity func() (string, error)
 	// Pi finds `pi`, the same way (decision 0080).
 	Pi func() (string, error)
+	// Codex finds `codex`, the same way (decision 0083).
+	Codex func() (string, error)
 	// Image downloads an image of a thread's prompt (decision 0073), until ctx ends. Nil: no image can be had.
 	Image func(ctx context.Context, thread, image string) ([]byte, error)
 	// Git runs git with args; its error is git's first line on stderr.
@@ -91,6 +93,8 @@ type thread struct {
 	// acp is an Antigravity turn's connection, and prompting says its prompt was sent and has not ended.
 	acp       *acp.Client
 	prompting bool
+	// codexTurn is a Codex turn's id, once Codex has started it (codex.go).
+	codexTurn string
 	// cancel ends the download of the turn's images, while one runs.
 	cancel context.CancelFunc
 	// masker remembers what was masked in the thread, so a value masked once never leaves later (kept in memory only).
@@ -124,6 +128,10 @@ func Open(opts Options) (*Manager, error) {
 	if opts.Pi == nil {
 		home := opts.Home
 		opts.Pi = func() (string, error) { return FindPi(home) }
+	}
+	if opts.Codex == nil {
+		home := opts.Home
+		opts.Codex = func() (string, error) { return FindCodex(home) }
 	}
 	if opts.Image == nil {
 		opts.Image = func(context.Context, string, string) ([]byte, error) { return nil, errors.New("no download") }

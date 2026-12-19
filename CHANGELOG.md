@@ -2,6 +2,16 @@
 
 What each `mima` release changes in what leaves the machine, and how it behaves.
 
+## 0.1.25 (2026-12-19)
+
+- **Codex threads (MIM-97, decision 0083).** What leaves the machine: for a thread you start with Codex, the same
+  content as a Claude Code thread, masked and kept the same way: prompts, replies, tool calls with their input and
+  output, what is asked and answered. Codex's reasoning is never sent, nor what changes in a `.env` file. The list of
+  what the machine can drive now names Codex: its version, whether someone is signed in (never who, nor their plan)
+  and its models. How it behaves: `mima serve` runs your own `codex app-server`, one per turn, in the thread's folder.
+  Ask each time, Accept edits and Accept everything are Codex's approval policy and sandbox (read-only, the project,
+  or none); what Codex asks about beyond its sandbox waits for your answer in Mimamori.
+
 ## 0.1.24 (2026-12-18)
 
 - **Pi keeps a to-do list (MIM-99).** Nothing new leaves the machine: the list is a tool call of the driven thread,

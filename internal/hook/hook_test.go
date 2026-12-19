@@ -664,8 +664,8 @@ func TestTheAntigravityHookNotesItsChatAndUsage(t *testing.T) {
 	}
 }
 
-// A thread driven from Mimamori is known by its own id, for its activity, chat and usage (MIM-77, decision 0078): only
-// Antigravity's, and only by an id as the server makes them.
+// A thread driven from Mimamori is known by its own id, for its activity, chat and usage (MIM-77, decisions 0078 and
+// 0083): only Antigravity's and Codex's, and only by an id as the server makes them.
 func TestADrivenAntigravityThreadIsKnownByItsID(t *testing.T) {
 	const thread, own = "0b9d6c1e-2f4a-4f0e-9a51-7f3c2d1e8a90", "3b6f1d2e-9a4c-4f7e-8b1d-5c2e7a9f0d41"
 	for _, tc := range []struct{ via, input, thread, want string }{
@@ -673,6 +673,8 @@ func TestADrivenAntigravityThreadIsKnownByItsID(t *testing.T) {
 		{event.ViaAntigravity, agyPrompt, "", own},
 		{event.ViaAntigravity, agyPrompt, "../" + thread, own},
 		{event.ViaAntigravity, agyPrompt, "not an id", own},
+		{event.ViaCodex, codexPrompt, thread, thread},
+		{event.ViaCodex, codexPrompt, "", "019b-codex"},
 		{event.ViaClaude, claudeStop, thread, "sess-1"},
 	} {
 		home := linkedHome(t)

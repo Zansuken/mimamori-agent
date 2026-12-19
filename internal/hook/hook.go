@@ -50,8 +50,8 @@ type Options struct {
 	// Remote: CLAUDE_CODE_REMOTE is set, a Claude Code cloud session. It keeps no transcript on disk, so its chat comes
 	// from its hooks (MIM-58, decision 0056).
 	Remote bool
-	// Thread is MIMAMORI_THREAD, which `mima serve` sets on the Antigravity turns it drives (decision 0078): the session
-	// is known by its thread's id, so the live view shows it once.
+	// Thread is MIMAMORI_THREAD, which `mima serve` sets on the Antigravity and Codex turns it drives (decisions 0078 and
+	// 0083): the session is known by its thread's id, so the live view shows it once.
 	Thread string
 }
 
@@ -88,7 +88,7 @@ func queue(opts Options) {
 	if ev.Tool == "claude-code" && remoteSessionID.MatchString(opts.RemoteSession) {
 		ev.Session = opts.RemoteSession
 	}
-	if ev.Tool == "antigravity" && driveThread.MatchString(opts.Thread) {
+	if (ev.Tool == "antigravity" || ev.Tool == "codex") && driveThread.MatchString(opts.Thread) {
 		ev.Session = opts.Thread
 	}
 	creds, err := credentials.Load(opts.Home)

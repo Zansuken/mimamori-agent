@@ -6,5 +6,5 @@
   "prompt": "Fix it",
   "model": "gemini-4-hydrogen-high",
   "mode": "accept-edits",
-  "agent": "codex"
+  "agent": "cursor"
 }

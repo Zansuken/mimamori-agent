@@ -1,0 +1,45 @@
+{
+  "type": "agents",
+  "agents": [
+    {
+      "agent": "claude-code",
+      "installed": true,
+      "version": "2.1.50",
+      "signedIn": null,
+      "models": [
+        {
+          "id": "default",
+          "name": "Default"
+        },
+        {
+          "id": "opus",
+          "name": "Opus"
+        },
+        {
+          "id": "sonnet",
+          "name": "Sonnet"
+        },
+        {
+          "id": "haiku",
+          "name": "Haiku"
+        }
+      ]
+    },
+    {
+      "agent": "codex",
+      "installed": true,
+      "version": "0.179.0",
+      "signedIn": true,
+      "models": [
+        {
+          "id": "gpt-6.3-astra",
+          "name": "GPT-6.3-Astra"
+        },
+        {
+          "id": "gpt-6.2-sol",
+          "name": "GPT-6.2-Sol"
+        }
+      ]
+    }
+  ]
+}

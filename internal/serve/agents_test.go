@@ -14,7 +14,7 @@ import (
 )
 
 func TestAgentsMatchTheContract(t *testing.T) {
-	claude, agy, pi, yes := "2.1.50", "1.6.0", "1.10.0", true
+	claude, agy, pi, codex, yes := "2.1.50", "1.6.0", "1.10.0", "0.179.0", true
 	first := drive.MachineAgent{Agent: "claude-code", Installed: true, Version: &claude,
 		Models: []drive.AgentModel{{ID: "default", Name: "Default"}, {ID: "opus", Name: "Opus"}, {ID: "sonnet", Name: "Sonnet"}, {ID: "haiku", Name: "Haiku"}}}
 	for file, second := range map[string]drive.MachineAgent{
@@ -24,6 +24,8 @@ func TestAgentsMatchTheContract(t *testing.T) {
 			{ID: "gemini-4-hydrogen-high", Name: "Gemini 4 Hydrogen (High)"}, {ID: "gemini-4-hydrogen-xhigh", Name: "Gemini 4 Hydrogen (Extra)"}}},
 		"agents-pi": {Agent: "pi", Installed: true, Version: &pi, Models: []drive.AgentModel{
 			{ID: "laptop/qwen4", Name: "Qwen 4"}, {ID: "amazon-bedrock/amazon.nova-pro-v1:0", Name: "Nova Pro"}}},
+		"agents-codex": {Agent: "codex", Installed: true, Version: &codex, SignedIn: &yes, Models: []drive.AgentModel{
+			{ID: "gpt-6.3-astra", Name: "GPT-6.3-Astra"}, {ID: "gpt-6.2-sol", Name: "GPT-6.2-Sol"}}},
 	} {
 		got, err := json.Marshal(NewAgents([]drive.MachineAgent{first, second}))
 		if err != nil {

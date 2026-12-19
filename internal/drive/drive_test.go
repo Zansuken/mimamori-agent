@@ -32,6 +32,9 @@ func TestMain(m *testing.M) {
 		time.Sleep(60 * time.Second)
 		os.Exit(0)
 	}
+	if record := os.Getenv("MIMA_FAKE_CODEX"); record != "" {
+		os.Exit(playCodex(record))
+	}
 	if record := os.Getenv("MIMA_FAKE_PI"); record != "" {
 		os.Exit(playPi(record))
 	}
