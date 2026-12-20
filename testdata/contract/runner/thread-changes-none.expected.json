@@ -1,0 +1,18 @@
+{
+	"type": "thread-changes",
+	"thread": "0b9d6c1e-2f4a-4f0e-9a51-7f3c2d1e8a90",
+	"rev": 1,
+	"changes": {
+		"at": "2026-12-20T14:02:13.000Z",
+		"place": "folder",
+		"branch": null,
+		"base": null,
+		"into": [],
+		"files": [],
+		"more": 0,
+		"added": 0,
+		"removed": 0,
+		"masked": false,
+		"reason": "no-git"
+	}
+}

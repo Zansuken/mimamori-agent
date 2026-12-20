@@ -114,6 +114,7 @@ func Run(ctx context.Context, opts Options) error {
 	if err != nil {
 		return err
 	}
+	go sweep(ctx, opts, threads)
 	attempt := 0
 	for {
 		if opts.Replaced() && threads.Idle() {
@@ -170,6 +171,16 @@ func Run(ctx context.Context, opts Options) error {
 		if !pause(ctx, opts, threads, opts.Jitter(delay)) {
 			threads.Close()
 			return nil
+		}
+	}
+}
+
+// sweep cleans up after the threads nobody uses anymore, now and once a day, connected or not.
+func sweep(ctx context.Context, opts Options, threads *drive.Manager) {
+	for {
+		threads.Sweep()
+		if !Sleep(ctx, 24*time.Hour) {
+			return
 		}
 	}
 }
@@ -324,7 +335,25 @@ func session(ctx context.Context, opts Options, api, token string, threads *driv
 		}
 		return nil
 	}
+	// Then each thread's latest changes the room has not stored (decision 0088).
+	reported := map[string]int{}
+	sendReports := func() error {
+		for _, r := range threads.Reports() {
+			if reported[r.Thread] == r.Rev {
+				continue
+			}
+			message, _ := json.Marshal(NewThreadChanges(r))
+			if err := conn.Write(ctx, string(message)); err != nil {
+				return err
+			}
+			reported[r.Thread] = r.Rev
+		}
+		return nil
+	}
 	if err := sendEntries(); err != nil {
+		return err
+	}
+	if err := sendReports(); err != nil {
 		return err
 	}
 
@@ -440,6 +469,9 @@ func session(ctx context.Context, opts Options, api, token string, threads *driv
 			}
 		case <-threads.Changed():
 			if err := sendEntries(); err != nil {
+				return err
+			}
+			if err := sendReports(); err != nil {
 				return err
 			}
 		case <-threads.Progressed():
@@ -565,5 +597,12 @@ func runThreadCommand(opts Options, threads *drive.Manager, command Command) {
 		threads.Mode(command.Thread, command.Mode)
 	case "thread-ack":
 		threads.Ack(command.Thread, command.Seq)
+	case "thread-changes-ack":
+		threads.AckChanges(command.Thread, command.Rev)
+	case "thread-look":
+		threads.Look(command.Thread)
+	case "thread-rest":
+		opts.Log("thread %s: rest", command.Thread)
+		threads.Rest(command.Thread, command.Gone)
 	}
 }

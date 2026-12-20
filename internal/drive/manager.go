@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/Zansuken/mimamori-agent/internal/acp"
+	"github.com/Zansuken/mimamori-agent/internal/changes"
 	"github.com/Zansuken/mimamori-agent/internal/credentials"
 	"github.com/Zansuken/mimamori-agent/internal/mask"
 )
@@ -70,6 +71,18 @@ type state struct {
 	// Handled are the ids of the last messages and stops taken (decision 0086): one that comes again runs nothing. A
 	// message still in the queue is not among them: the queue goes with the daemon, so it may come again.
 	Handled []string `json:"handled,omitempty"`
+
+	// Where its changes are counted from (changes.go): the branch its worktree was made from, and the commit, or the
+	// snapshot of the project's folder, it started at. Branch is its worktree's when that was removed.
+	Base   string `json:"base,omitempty"`
+	From   string `json:"from,omitempty"`
+	Branch string `json:"branch,omitempty"`
+	// Rev numbers its reports of changes; Due says the room has not stored the latest.
+	Rev int  `json:"rev,omitempty"`
+	Due bool `json:"due,omitempty"`
+	// At is when its last turn ended, in milliseconds; Rest, that it was archived or deleted since.
+	At   int64  `json:"at,omitempty"`
+	Rest string `json:"rest,omitempty"`
 }
 
 // maxHandled bounds Handled: the room sends a command again within seconds only, the member a little later.
@@ -110,6 +123,15 @@ type thread struct {
 	cancel context.CancelFunc
 	// masker remembers what was masked in the thread, so a value masked once never leaves later (kept in memory only).
 	masker mask.Masker
+
+	// changes is its latest report, and acked the last rev the room stored (changes.go).
+	changes    *Changes
+	acked      int
+	comparedAt time.Time
+	// reporting is a comparison running, again one asked for meanwhile, cleaning its worktree being removed.
+	reporting, again, cleaning bool
+	// tree is held while its folder is made ready or removed.
+	tree sync.Mutex
 }
 
 // Manager runs the machine's driven threads. It lives as long as the daemon, across connections: its entries wait in
@@ -123,6 +145,9 @@ type Manager struct {
 	progressed chan struct{}
 	turns      sync.WaitGroup
 	closing    bool
+	// ctx ends when the daemon stops.
+	ctx    context.Context
+	cancel context.CancelFunc
 }
 
 // Open loads the machine's threads, and ends `failed` each turn the daemon was running when it stopped.
@@ -159,6 +184,7 @@ func Open(opts Options) (*Manager, error) {
 		opts.Log = func(string, ...any) {}
 	}
 	m := &Manager{opts: opts, threads: map[string]*thread{}, changed: make(chan struct{}, 1), progressed: make(chan struct{}, 1)}
+	m.ctx, m.cancel = context.WithCancel(context.Background())
 	dir := m.dir()
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return nil, err
@@ -180,12 +206,23 @@ func Open(opts Options) (*Manager, error) {
 			opts.Log("thread %s: unreadable state", id)
 			continue
 		}
+		if t.state.At == 0 {
+			// From before its time was kept.
+			t.state.At = opts.Now().UnixMilli()
+			if info, err := file.Info(); err == nil {
+				t.state.At = info.ModTime().UnixMilli()
+			}
+		}
 		t.journal = m.readJournal(t)
 		m.threads[id] = t
 		if t.state.Running {
 			t.state.Running = false
 			m.emit(t, turnEntry(m.opts.Now(), StatusFailed, serveStopped))
 			opts.Log("thread %s: turn ended with the daemon", id)
+			t.state.Due = true
+		}
+		if t.state.Due {
+			m.report(t)
 		}
 	}
 	return m, nil
@@ -211,23 +248,28 @@ func (t *thread) take(command string) {
 	}
 }
 
-// Changed is signalled when an entry is added: Pending then holds it.
+// Changed is signalled when an entry is added, or a report made: Pending or Reports then holds it.
 func (m *Manager) Changed() <-chan struct{} { return m.changed }
 
 // Pending is every entry not yet acked, each thread's in order.
 func (m *Manager) Pending() []Numbered {
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	var all []Numbered
+	for _, id := range m.ids() {
+		all = append(all, m.threads[id].journal...)
+	}
+	return all
+}
+
+// ids are the threads', in order. Called with the lock held.
+func (m *Manager) ids() []string {
 	ids := make([]string, 0, len(m.threads))
 	for id := range m.threads {
 		ids = append(ids, id)
 	}
 	sort.Strings(ids)
-	var all []Numbered
-	for _, id := range ids {
-		all = append(all, m.threads[id].journal...)
-	}
-	return all
+	return ids
 }
 
 // Idle tells whether no turn runs and no message waits for one, in any thread.
@@ -361,6 +403,7 @@ func (m *Manager) StopAll() {
 func (m *Manager) Close() {
 	m.mu.Lock()
 	m.closing = true
+	m.cancel()
 	for _, t := range m.threads {
 		t.queue = nil
 		if t.cancel != nil {
@@ -415,6 +458,7 @@ func (m *Manager) begin(t *thread, msg message) {
 	t.mode = msg.mode
 	t.stopping = false
 	t.state.Running = true
+	t.state.Rest = ""
 	m.save(t)
 	m.turns.Add(1)
 	go m.run(t, msg)
@@ -441,12 +485,16 @@ func (m *Manager) run(t *thread, msg message) {
 		}
 		m.emit(t, turnEntry(m.opts.Now(), status, failure))
 		m.opts.Log("thread %s: turn %s", t.id, status)
+		t.state.At = m.opts.Now().UnixMilli()
+		t.state.Due = t.state.Dir != ""
+		m.report(t)
 		// Stop emptied the queue: what is there came after it, and runs.
 		t.stopping = false
 		if len(t.queue) == 0 {
 			t.busy, t.queue = false, nil
 			t.state.Running = false
 			m.save(t)
+			m.clean(t)
 			m.mu.Unlock()
 			return
 		}
@@ -474,51 +522,73 @@ func (m *Manager) turn(t *thread, msg message) (string, string) {
 		// A newer mima's thread, after this one was put back.
 		return StatusFailed, unknownAgent
 	}
+	dir, failure := m.ready(t, st)
+	if failure != "" {
+		return StatusFailed, failure
+	}
+	return m.driver(t).turn(t, msg, dir)
+}
+
+// ready is the folder the thread's turns run in: made before the first one, and again when its worktree was removed.
+func (m *Manager) ready(t *thread, st state) (string, string) {
+	t.tree.Lock()
+	defer t.tree.Unlock()
 	dir := st.Dir
 	if dir == "" {
 		var failure string
 		if dir, failure = m.prepare(t.id, st.Path, st.Worktree); failure != "" {
-			return StatusFailed, failure
+			return "", failure
 		}
 		m.mu.Lock()
 		t.state.Dir = dir
 		m.save(t)
 		m.mu.Unlock()
+	} else if _, err := os.Stat(dir); st.Worktree && errors.Is(err, os.ErrNotExist) {
+		if failure := m.restore(t.id, st); failure != "" {
+			return "", failure
+		}
 	}
-	return m.driver(t).turn(t, msg, dir)
+	m.begins(t, dir)
+	return dir, ""
+}
+
+// restore makes the thread's worktree again, on its branch.
+func (m *Manager) restore(id string, st state) string {
+	folder, ok := m.linked(st.Path)
+	if !ok {
+		return notLinked
+	}
+	m.mu.Lock()
+	branch := m.threads[id].state.Branch
+	m.mu.Unlock()
+	if branch == "" {
+		branch = treeBranch(id)
+	}
+	ctx, cancel := context.WithTimeout(m.ctx, gitTime)
+	defer cancel()
+	if err := changes.AddWorktree(ctx, folder, st.Dir, branch); err != nil {
+		return "could not make the worktree again: " + err.Error()
+	}
+	return ""
 }
 
 // prepare finds the thread's folder: the one linked at path, or a new worktree made from it.
 func (m *Manager) prepare(id, path string, worktree bool) (string, string) {
-	linked := false
-	for _, link := range m.opts.Links() {
-		if link == path {
-			linked = true
-			break
-		}
-	}
-	if !linked || path == "" {
-		return "", notLinked
-	}
-	folder := m.opts.Home
-	if path != "~" {
-		folder = filepath.Join(m.opts.Home, filepath.FromSlash(strings.TrimPrefix(path, "~/")))
-	}
-	if info, err := os.Stat(folder); err != nil || !info.IsDir() {
+	folder, ok := m.linked(path)
+	if !ok {
 		return "", notLinked
 	}
 	if !worktree {
 		return folder, ""
 	}
-	short := id[:8]
-	tree := filepath.Join(credentials.Dir(m.opts.Home), "worktrees", short)
+	tree := m.treeOf(id)
 	if info, err := os.Stat(tree); err == nil && info.IsDir() {
 		return tree, ""
 	}
 	if err := os.MkdirAll(filepath.Dir(tree), 0o700); err != nil {
 		return "", "could not make the worktree: " + err.Error()
 	}
-	if err := m.opts.Git("-C", folder, "worktree", "add", "-b", "mimamori/"+short, tree); err != nil {
+	if err := m.opts.Git("-C", folder, "worktree", "add", "-b", treeBranch(id), tree); err != nil {
 		return "", err.Error()
 	}
 	return tree, ""
@@ -552,6 +622,10 @@ func (m *Manager) emit(t *thread, entry Entry) {
 	}
 	m.save(t)
 	t.journal = append(t.journal, n)
+	m.signal()
+}
+
+func (m *Manager) signal() {
 	select {
 	case m.changed <- struct{}{}:
 	default:

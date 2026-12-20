@@ -11,6 +11,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -117,6 +118,13 @@ func playClaude(dir, prompt string, stdin *bufio.Reader) int {
 		say(`{"type":"system","subtype":"init"}`)
 		time.Sleep(30 * time.Second)
 		return 0
+	case "edit":
+		path := filepath.Join(dir, "edited.txt")
+		before, _ := os.ReadFile(path)
+		line := fmt.Sprintf("edited %d\n", strings.Count(string(before), "\n")+1)
+		_ = os.WriteFile(path, append(before, line...), 0o600)
+		say(`{"type":"result","subtype":"success","is_error":false,"result":"ok"}`)
+		return 0
 	case "slow":
 		time.Sleep(300 * time.Millisecond)
 		say(`{"type":"result","subtype":"success","is_error":false,"result":"ok"}`)
@@ -139,6 +147,7 @@ type setup struct {
 	links  []string
 	fetch  func(ctx context.Context, thread, image string) ([]byte, error)
 	m      *Manager
+	passed atomic.Int64
 }
 
 func newSetup(t *testing.T) *setup {
@@ -162,7 +171,9 @@ func (s *setup) open() {
 		Claude:      os.Executable,
 		Antigravity: os.Executable,
 		Image:       s.fetch,
-		Now:         func() time.Time { return time.Date(2026, 12, 16, 14, 2, 0, 0, time.UTC) },
+		Now: func() time.Time {
+			return time.Date(2026, 12, 16, 14, 2, 0, 0, time.UTC).Add(time.Duration(s.passed.Load()))
+		},
 	})
 	if err != nil {
 		s.t.Fatal(err)
@@ -170,6 +181,9 @@ func (s *setup) open() {
 	s.m = m
 	s.t.Cleanup(m.Close)
 }
+
+// later moves the manager's clock.
+func (s *setup) later(d time.Duration) { s.passed.Add(int64(d)) }
 
 func (s *setup) calls() []invocation {
 	raw, _ := os.ReadFile(s.record)

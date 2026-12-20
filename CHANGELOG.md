@@ -2,6 +2,19 @@
 
 What each `mima` release changes in what leaves the machine, and how it behaves.
 
+## 0.1.28 (not released)
+
+- **A driven thread's changes (MIM-76, decision 0088).** What leaves the machine: after each turn of a thread you drive,
+  and when you open its changes in Mimamori, the branch it works on, its base, the repository's default branch, and each
+  changed file with its path, its counts and its diff. At most 300 files, 64 KB a file and 512 KB in all; secrets `mima`
+  recognizes are masked, and a `.env` file is named without its content. A thread in its own worktree is compared with
+  the branch it started from. A thread in your project folder is compared with the folder as it was when the thread
+  started, so your own edits since then are in it. Agents you start yourself send none of this. How it behaves: that
+  first state is kept in your repository as a Git tree under `refs/mimamori/`, which `mima` never pushes; your index and
+  files are untouched. Once a thread is archived, deleted or 90 days without a turn, `mima serve` removes its worktree,
+  with the files Git ignores there. A worktree with uncommitted changes, or commits that are neither on a remote nor on
+  the base, stays. The branch always stays, and a new message makes the worktree again.
+
 ## 0.1.27 (2026-12-20)
 
 - **The machine confirms each command of a driven thread (MIM-84, decision 0086).** What leaves the machine: for each

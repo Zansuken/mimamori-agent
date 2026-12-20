@@ -32,7 +32,8 @@ type Link struct {
 
 // Command is a message from the room: `scan`, `agents-ask` (decision 0079), `links` with the machine's whole list,
 // `logo` (decision 0077), or a driven thread's `thread-start`, `thread-send`, `thread-stop`, `thread-answer`,
-// `thread-reply`, `thread-mode` or `thread-ack` (MIM-79, MIM-93, MIM-75).
+// `thread-reply`, `thread-mode` or `thread-ack` (MIM-79, MIM-93, MIM-75), `thread-changes-ack`, `thread-look` or
+// `thread-rest` (MIM-76).
 type Command struct {
 	Type  string
 	Links []Link
@@ -61,8 +62,11 @@ type Command struct {
 	// Question and Answers are a thread-reply's: which questions, and an answer to each.
 	Question string
 	Answers  []drive.Reply
-	// Seq is a thread-ack's.
+	// Seq is a thread-ack's, Rev a thread-changes-ack's.
 	Seq int
+	Rev int
+	// Gone is a thread-rest's: the thread was deleted, not archived.
+	Gone bool
 }
 
 // maxProjectID bounds a project's id, as the server does.
@@ -102,7 +106,8 @@ func ParseCommand(text string) (Command, error) {
 		return Command{Type: "links", Links: links.Links}, nil
 	case "logo":
 		return parseLogoAsk(text)
-	case "thread-start", "thread-send", "thread-stop", "thread-answer", "thread-reply", "thread-mode", "thread-ack":
+	case "thread-start", "thread-send", "thread-stop", "thread-answer", "thread-reply", "thread-mode", "thread-ack",
+		"thread-changes-ack", "thread-look", "thread-rest":
 		return parseThreadCommand(head.Type, text)
 	}
 	return Command{}, ErrUnknownCommand
@@ -173,6 +178,19 @@ func NewThreadProgress(p drive.Progress) ThreadProgress {
 	return ThreadProgress{Type: "thread-progress", Progress: p}
 }
 
+// ThreadChanges is a thread's changes, sent to the room, which acks their rev once stored (MIM-76, decision 0088).
+type ThreadChanges struct {
+	Type    string        `json:"type"`
+	Thread  string        `json:"thread"`
+	Rev     int           `json:"rev"`
+	Changes drive.Changes `json:"changes"`
+}
+
+// NewThreadChanges wraps a report for the channel.
+func NewThreadChanges(r drive.Report) ThreadChanges {
+	return ThreadChanges{Type: "thread-changes", Thread: r.Thread, Rev: r.Rev, Changes: r.Changes}
+}
+
 func parseThreadCommand(kind, text string) (Command, error) {
 	// Pointers tell a field left out from its zero value: zod requires each.
 	var v struct {
@@ -186,6 +204,8 @@ func parseThreadCommand(kind, text string) (Command, error) {
 		Model    *string `json:"model"`
 		Mode     *string `json:"mode"`
 		Seq      *int    `json:"seq"`
+		Rev      *int    `json:"rev"`
+		Gone     *bool   `json:"gone"`
 		Approval *string `json:"approval"`
 		Approve  *bool   `json:"approve"`
 		Always   *bool   `json:"always"`
@@ -213,6 +233,7 @@ func parseThreadCommand(kind, text string) (Command, error) {
 	// Which fields each type carries, and nothing else.
 	has := map[string]bool{"path": v.Path != nil, "worktree": v.Worktree != nil, "prompt": v.Prompt != nil,
 		"text": v.Text != nil, "model": v.Model != nil, "mode": v.Mode != nil, "seq": v.Seq != nil,
+		"rev": v.Rev != nil, "gone": v.Gone != nil,
 		"approval": v.Approval != nil, "approve": v.Approve != nil,
 		"question": v.Question != nil, "answers": v.Answers != nil}
 	want := map[string][]string{
@@ -223,6 +244,10 @@ func parseThreadCommand(kind, text string) (Command, error) {
 		"thread-reply":  {"question", "answers"},
 		"thread-mode":   {"mode"},
 		"thread-ack":    {"seq"},
+
+		"thread-changes-ack": {"rev"},
+		"thread-look":        {},
+		"thread-rest":        {"gone"},
 	}[kind]
 	if v.Images != nil && kind != "thread-start" && kind != "thread-send" {
 		return Command{}, errors.New("a field of another command")
@@ -303,7 +328,16 @@ func parseThreadCommand(kind, text string) (Command, error) {
 		}
 		cmd.Mode = *v.Mode
 		return cmd, nil
-	case "thread-stop":
+	case "thread-stop", "thread-look":
+		return cmd, nil
+	case "thread-changes-ack":
+		if *v.Rev < 1 {
+			return Command{}, errors.New("rev out of bounds")
+		}
+		cmd.Rev = *v.Rev
+		return cmd, nil
+	case "thread-rest":
+		cmd.Gone = *v.Gone
 		return cmd, nil
 	}
 	if v.Images != nil {

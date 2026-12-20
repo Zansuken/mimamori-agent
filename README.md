@@ -18,7 +18,8 @@ every fixture hides content in strings containing `SECRET`, and none may reach a
 
 **Driven threads, the one exception.** A thread you start and drive from Mimamori, through `mima serve` on a machine
 where you enabled it, sends its content: prompts, replies, tool calls with their input and output, the approvals and
-questions it asks you, its plans and your answers (and, as it comes, its diff). Mimamori keeps it encrypted with a key per team for 90 days.
+questions it asks you, its plans and your answers, and its diff: the files it changed, with their paths and lines
+(decision 0088). In a project folder that is everything changed there since the thread started, yours included. Mimamori keeps it encrypted with a key per team for 90 days.
 `mima` never sends a credential or your environment of its own accord; when the agent itself reads or prints a secret
 (a `.env` file, a key), `mima` masks the ones it recognizes before sending, as best it can. Images you attach to a
 prompt come from Mimamori to this machine and are not masked; `mima` sends back only their ids. Agents you start
@@ -152,6 +153,13 @@ replies, tool calls with their input and output, and how it ended; it drops thin
 hook output, masks the secrets it recognizes, numbers each entry and keeps it in `~/.mimamori/threads/` until Mimamori
 has stored it, so nothing is lost while the connection is down. Stop kills the turn's whole process tree; a message sent
 during a turn waits for it.
+
+After each turn `mima serve` compares the thread's folder with `git`, masks what it recognizes and sends the latest diff
+(decision 0088): at most 300 files, 64 KB each, 512 KB in all, and never the content of a `.env` file. A worktree is
+compared with the branch it started from, a project folder with its state when the thread started, kept as a Git tree
+under `refs/mimamori/` and never pushed. Once the thread is archived, deleted or 90 days without a turn, its worktree is
+removed, with the files Git ignores there, unless it holds uncommitted changes or commits that are neither on a remote
+nor on the base. Its branch always stays.
 
 An Antigravity thread runs your own `agy`, signed in as you, through its ACP server: one `agy acp` process per turn
 (decision 0078). `mima` never reads or relays your Google credential; sign in with `agy acp --login`. It drives agy in

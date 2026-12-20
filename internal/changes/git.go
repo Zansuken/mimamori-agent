@@ -1,0 +1,241 @@
+package changes
+
+import (
+	"bytes"
+	"context"
+	"errors"
+	"io"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"time"
+)
+
+// git is a command in dir. Nothing it runs may ask anything, take a lock it can do without, or read the folder of a
+// git command this process was started from.
+func git(ctx context.Context, dir string, env []string, args ...string) *exec.Cmd {
+	cmd := exec.CommandContext(ctx, "git", append([]string{"-C", dir}, args...)...)
+	quiet(cmd)
+	cmd.WaitDelay = 2 * time.Second
+	for _, v := range os.Environ() {
+		name, _, _ := strings.Cut(v, "=")
+		switch name {
+		case "GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_OBJECT_DIRECTORY", "GIT_ALTERNATE_OBJECT_DIRECTORIES", "GIT_PREFIX", "GIT_COMMON_DIR":
+			continue
+		}
+		cmd.Env = append(cmd.Env, v)
+	}
+	cmd.Env = append(cmd.Env, "GIT_TERMINAL_PROMPT=0", "GIT_OPTIONAL_LOCKS=0")
+	cmd.Env = append(cmd.Env, env...)
+	return cmd
+}
+
+func output(ctx context.Context, dir string, env []string, args ...string) (string, error) {
+	cmd := git(ctx, dir, env, args...)
+	var stdout, stderr bytes.Buffer
+	cmd.Stdout, cmd.Stderr = &stdout, &stderr
+	if err := cmd.Run(); err != nil {
+		if line, _, _ := strings.Cut(strings.TrimSpace(stderr.String()), "\n"); line != "" {
+			return "", errors.New(line)
+		}
+		return "", err
+	}
+	return stdout.String(), nil
+}
+
+func line(ctx context.Context, dir string, args ...string) string {
+	out, err := output(ctx, dir, nil, args...)
+	if err != nil {
+		return ""
+	}
+	return strings.TrimSpace(out)
+}
+
+// InRepository tells whether dir is in a Git working tree.
+func InRepository(ctx context.Context, dir string) bool {
+	return line(ctx, dir, "rev-parse", "--is-inside-work-tree") == "true"
+}
+
+// Branch is the branch dir is on, "" when on none.
+func Branch(ctx context.Context, dir string) string {
+	return line(ctx, dir, "symbolic-ref", "--short", "-q", "HEAD")
+}
+
+// Head is the commit dir is on, "" before the first one.
+func Head(ctx context.Context, dir string) string {
+	return line(ctx, dir, "rev-parse", "-q", "--verify", "HEAD^{commit}")
+}
+
+// HasBranch tells whether the repository has the local branch.
+func HasBranch(ctx context.Context, dir, branch string) bool {
+	return branch != "" && line(ctx, dir, "rev-parse", "-q", "--verify", "refs/heads/"+branch) != ""
+}
+
+// Start is the commit dir's branch left base at: base as it is here, or as origin has it, whichever it left last.
+// Without either, fallback.
+func Start(ctx context.Context, dir, base, fallback string) string {
+	args := []string{"merge-base", "HEAD"}
+	if base != "" {
+		for _, ref := range []string{"refs/heads/" + base, "refs/remotes/origin/" + base} {
+			if line(ctx, dir, "rev-parse", "-q", "--verify", ref) != "" {
+				args = append(args, ref)
+			}
+		}
+	}
+	if len(args) > 2 {
+		if start := line(ctx, dir, args...); start != "" {
+			return start
+		}
+	}
+	return fallback
+}
+
+// Into lists the branches a pull request may go into: base, then the repository's default branch when it is another.
+func Into(ctx context.Context, dir, base string) []string {
+	into := []string{}
+	if base != "" {
+		into = append(into, base)
+	}
+	standard := strings.TrimPrefix(line(ctx, dir, "symbolic-ref", "--short", "-q", "refs/remotes/origin/HEAD"), "origin/")
+	if standard != "" && standard != base {
+		into = append(into, standard)
+	}
+	return into
+}
+
+// Settled tells whether removing the worktree at dir loses nothing: no change that isn't committed, and no commit that
+// is neither on a remote nor on base. Files Git ignores don't count. Any doubt says no.
+func Settled(ctx context.Context, dir, base string) bool {
+	status, err := output(ctx, dir, nil, "status", "--porcelain", "--untracked-files=normal")
+	if err != nil || status != "" {
+		return false
+	}
+	args := []string{"rev-list", "-n", "1", "HEAD", "--not", "--remotes"}
+	if HasBranch(ctx, dir, base) {
+		args = append(args, "refs/heads/"+base)
+	}
+	own, err := output(ctx, dir, nil, args...)
+	return err == nil && strings.TrimSpace(own) == ""
+}
+
+// RemoveWorktree removes the worktree at dir, never by force; its branch stays.
+func RemoveWorktree(ctx context.Context, dir string) error {
+	common, err := output(ctx, dir, nil, "rev-parse", "--path-format=absolute", "--git-common-dir")
+	if err != nil {
+		return err
+	}
+	// From the repository: a folder that is some process's own can't be removed on Windows.
+	_, err = output(ctx, strings.TrimSpace(common), nil, "worktree", "remove", dir)
+	return err
+}
+
+// AddWorktree makes a worktree at tree on a branch the repository at folder has.
+func AddWorktree(ctx context.Context, folder, tree, branch string) error {
+	_, _ = output(ctx, folder, nil, "worktree", "prune")
+	_, err := output(ctx, folder, nil, "worktree", "add", tree, branch)
+	return err
+}
+
+// Forget removes the snapshot ref keeps.
+func Forget(ctx context.Context, dir, ref string) {
+	_, _ = output(ctx, dir, nil, "update-ref", "-d", ref)
+}
+
+// Snapshot is the files of dir's repository as they are now, as a tree: committed, staged, edited or new, without those
+// Git ignores. It works on a copy of the index, so the member's is untouched. ref keeps the tree from Git's clean-up.
+func Snapshot(ctx context.Context, dir, ref string) (string, error) {
+	tree, done, err := snapshot(ctx, dir, true)
+	if err != nil {
+		return "", err
+	}
+	done()
+	if ref != "" {
+		if _, err := output(ctx, dir, nil, "update-ref", ref, tree.id); err != nil {
+			return "", err
+		}
+	}
+	return tree.id, nil
+}
+
+type tree struct {
+	id, root string
+	// env reads the tree's objects, when they were not written to the repository.
+	env []string
+}
+
+// snapshot writes the tree, in the repository when keep, else in a temporary folder that done deletes.
+func snapshot(ctx context.Context, dir string, keep bool) (tree, func(), error) {
+	nothing := func() {}
+	out, err := output(ctx, dir, nil, "rev-parse", "--path-format=absolute", "--show-toplevel", "--git-path", "index", "--git-path", "objects")
+	if err != nil {
+		return tree{}, nothing, err
+	}
+	places := strings.Split(strings.TrimRight(out, "\r\n"), "\n")
+	if len(places) != 3 {
+		return tree{}, nothing, errors.New("git did not say where the repository is")
+	}
+	root, index, objects := strings.TrimSpace(places[0]), strings.TrimSpace(places[1]), strings.TrimSpace(places[2])
+	tmp, err := os.MkdirTemp("", "mimamori-")
+	if err != nil {
+		return tree{}, nothing, err
+	}
+	done := func() { _ = os.RemoveAll(tmp) }
+	own := filepath.Join(tmp, "index")
+	if err := copyIndex(index, own); err != nil {
+		done()
+		return tree{}, nothing, err
+	}
+	env := []string{"GIT_INDEX_FILE=" + own}
+	t := tree{root: root}
+	if !keep {
+		store := filepath.Join(tmp, "objects")
+		if err := os.Mkdir(store, 0o700); err != nil {
+			done()
+			return tree{}, nothing, err
+		}
+		// Quoted, as Git reads a path that may hold its separator.
+		quoted := `"` + strings.NewReplacer(`\`, `\\`, `"`, `\"`).Replace(objects) + `"`
+		t.env = []string{"GIT_OBJECT_DIRECTORY=" + store, "GIT_ALTERNATE_OBJECT_DIRECTORIES=" + quoted}
+		env = append(env, t.env...)
+	}
+	if _, err := output(ctx, root, env, "-c", "core.safecrlf=false", "-c", "advice.addEmbeddedRepo=false", "add", "-A"); err != nil {
+		done()
+		return tree{}, nothing, err
+	}
+	id, err := output(ctx, root, env, "write-tree")
+	if err != nil {
+		done()
+		return tree{}, nothing, err
+	}
+	t.id = strings.TrimSpace(id)
+	return t, done, nil
+}
+
+// copyIndex copies the index with its time: Git compares it with the files' to know which ones to read again.
+func copyIndex(from, to string) error {
+	source, err := os.Open(from)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	defer func() { _ = source.Close() }()
+	info, err := source.Stat()
+	if err != nil {
+		return err
+	}
+	target, err := os.OpenFile(to, os.O_CREATE|os.O_WRONLY, 0o600)
+	if err != nil {
+		return err
+	}
+	_, err = io.Copy(target, source)
+	if closeErr := target.Close(); err == nil {
+		err = closeErr
+	}
+	if err != nil {
+		return err
+	}
+	return os.Chtimes(to, info.ModTime(), info.ModTime())
+}

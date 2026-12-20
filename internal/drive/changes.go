@@ -1,0 +1,388 @@
+package drive
+
+import (
+	"context"
+	"errors"
+	"os"
+	"path/filepath"
+	"reflect"
+	"strings"
+	"time"
+
+	"github.com/Zansuken/mimamori-agent/internal/changes"
+	"github.com/Zansuken/mimamori-agent/internal/credentials"
+	"github.com/Zansuken/mimamori-agent/internal/mask"
+)
+
+// A thread's changes and its worktree's clean-up (MIM-76, decision 0088). After each turn the thread's folder is
+// compared with where the thread started, off the turn's path: a failure here never fails a turn.
+
+const (
+	// gitTime bounds each comparison, snapshot or clean-up.
+	gitTime = 30 * time.Second
+	// lookEvery is how often a thread-look may compare again.
+	lookEvery = 15 * time.Second
+	// A thread without a turn for idleTree loses its worktree; a week later, when the room has deleted it too (90 days
+	// after its last message), what this machine kept of it.
+	idleTree = 90 * 24 * time.Hour
+	idleGone = 97 * 24 * time.Hour
+)
+
+// What became of a thread: the state's Rest.
+const (
+	restArchived = "archived"
+	restGone     = "gone"
+)
+
+// Why nothing could be compared.
+const (
+	reasonNoGit  = "no-git"
+	reasonFailed = "failed"
+)
+
+// ChangedFile is packages/protocol ChangedFile.
+type ChangedFile struct {
+	Path    string  `json:"path"`
+	From    *string `json:"from"`
+	State   string  `json:"state"`
+	Added   int     `json:"added"`
+	Removed int     `json:"removed"`
+	Patch   *string `json:"patch"`
+	Omitted *string `json:"omitted"`
+}
+
+// Changes is packages/protocol ThreadChanges.
+type Changes struct {
+	At      string        `json:"at"`
+	Place   string        `json:"place"`
+	Branch  *string       `json:"branch"`
+	Base    *string       `json:"base"`
+	Into    []string      `json:"into"`
+	Files   []ChangedFile `json:"files"`
+	More    int           `json:"more"`
+	Added   int           `json:"added"`
+	Removed int           `json:"removed"`
+	Masked  bool          `json:"masked"`
+	Reason  *string       `json:"reason"`
+}
+
+// Report is a thread's latest changes, not yet acked.
+type Report struct {
+	Thread  string
+	Rev     int
+	Changes Changes
+}
+
+func orNull(s string) *string {
+	if s == "" {
+		return nil
+	}
+	return &s
+}
+
+// short names a thread's worktree, branch and snapshot.
+func short(id string) string { return id[:8] }
+
+func snapshotRef(id string) string { return "refs/mimamori/" + short(id) }
+
+func treeBranch(id string) string { return "mimamori/" + short(id) }
+
+func (m *Manager) treeOf(id string) string {
+	return filepath.Join(credentials.Dir(m.opts.Home), "worktrees", short(id))
+}
+
+// begins records where the thread starts, before its first turn: what its changes are compared with. Best effort: a
+// thread without it says its changes can't be read.
+func (m *Manager) begins(t *thread, dir string) {
+	m.mu.Lock()
+	st := t.state
+	m.mu.Unlock()
+	if st.From != "" {
+		return
+	}
+	ctx, cancel := context.WithTimeout(m.ctx, gitTime)
+	defer cancel()
+	if !changes.InRepository(ctx, dir) {
+		return
+	}
+	base, from := st.Base, ""
+	if st.Worktree {
+		if base == "" {
+			// Made before its base was kept: the linked folder's branch is the best there is.
+			if folder, ok := m.linked(st.Path); ok {
+				base = changes.Branch(ctx, folder)
+			}
+		}
+		from = changes.Start(ctx, dir, base, changes.Head(ctx, dir))
+	} else {
+		var err error
+		if from, err = changes.Snapshot(ctx, dir, snapshotRef(t.id)); err != nil {
+			m.opts.Log("thread %s: no snapshot of its folder", t.id)
+			return
+		}
+	}
+	m.mu.Lock()
+	t.state.Base, t.state.From = base, from
+	m.save(t)
+	m.mu.Unlock()
+}
+
+// report compares the thread's folder again, in the background: one comparison at a time, and one more after it when
+// asked meanwhile. Called with the lock held.
+func (m *Manager) report(t *thread) {
+	if m.closing || t.cleaning || t.state.Dir == "" {
+		return
+	}
+	if t.reporting {
+		t.again = true
+		return
+	}
+	t.reporting = true
+	m.turns.Add(1)
+	go func() {
+		defer m.turns.Done()
+		for {
+			m.mu.Lock()
+			st := t.state
+			m.mu.Unlock()
+			got, ok := m.compare(st, &t.masker)
+			m.mu.Lock()
+			t.comparedAt = m.opts.Now()
+			if m.closing {
+				// Due stays in the state: the next daemon compares again.
+				t.reporting = false
+				m.mu.Unlock()
+				return
+			}
+			if ok {
+				m.offer(t, got)
+			}
+			if !t.again {
+				t.reporting = false
+				m.clean(t)
+				m.mu.Unlock()
+				return
+			}
+			t.again = false
+			m.mu.Unlock()
+		}
+	}()
+}
+
+// offer keeps the changes as the thread's latest, unless they are the ones already there. Called with the lock held.
+func (m *Manager) offer(t *thread, got Changes) {
+	if t.changes != nil {
+		same := *t.changes
+		same.At = got.At
+		if reflect.DeepEqual(same, got) {
+			t.state.Due = t.state.Rev > t.acked
+			m.save(t)
+			return
+		}
+	}
+	t.changes = &got
+	t.state.Rev++
+	t.state.Due = true
+	m.save(t)
+	m.signal()
+}
+
+// Reports is each thread's latest changes the room has not acked.
+func (m *Manager) Reports() []Report {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	var all []Report
+	for _, id := range m.ids() {
+		if t := m.threads[id]; t.changes != nil && t.state.Due {
+			all = append(all, Report{Thread: id, Rev: t.state.Rev, Changes: *t.changes})
+		}
+	}
+	return all
+}
+
+// AckChanges says the room stored the report rev.
+func (m *Manager) AckChanges(id string, rev int) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	t, ok := m.threads[id]
+	if !ok || rev < t.state.Rev {
+		return
+	}
+	t.acked = rev
+	t.state.Due = false
+	m.save(t)
+}
+
+// Look compares the thread's folder again: its owner looks at its changes.
+func (m *Manager) Look(id string) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	t, ok := m.threads[id]
+	if !ok || m.opts.Now().Sub(t.comparedAt) < lookEvery {
+		return
+	}
+	m.report(t)
+}
+
+// compare says what changed, and false when there is nothing to say: the worktree is gone, its last report stands.
+func (m *Manager) compare(st state, masker *mask.Masker) (Changes, bool) {
+	c := Changes{At: stamp(m.opts.Now()), Place: "folder", Into: []string{}, Files: []ChangedFile{}}
+	if st.Worktree {
+		c.Place = "worktree"
+	}
+	if info, err := os.Stat(st.Dir); err != nil || !info.IsDir() {
+		return Changes{}, false
+	}
+	ctx, cancel := context.WithTimeout(m.ctx, gitTime)
+	defer cancel()
+	if !changes.InRepository(ctx, st.Dir) {
+		reason := reasonNoGit
+		if ctx.Err() != nil {
+			reason = reasonFailed
+		}
+		c.Reason = &reason
+		return c, true
+	}
+	c.Branch = orNull(masker.Text(changes.Branch(ctx, st.Dir)))
+	from := st.From
+	if st.Worktree {
+		c.Base = orNull(st.Base)
+		c.Into = changes.Into(ctx, st.Dir, st.Base)
+		from = changes.Start(ctx, st.Dir, st.Base, st.From)
+	}
+	failed := reasonFailed
+	if from == "" {
+		c.Reason = &failed
+		return c, true
+	}
+	found, err := changes.Compare(ctx, st.Dir, from, masker)
+	if err != nil {
+		c.Reason = &failed
+		return c, true
+	}
+	c.More, c.Added, c.Removed, c.Masked = found.More, found.Added, found.Removed, found.Masked
+	for _, f := range found.Files {
+		c.Files = append(c.Files, ChangedFile{Path: f.Path, From: orNull(f.From), State: f.State, Added: f.Added, Removed: f.Removed,
+			Patch: f.Patch, Omitted: orNull(f.Omitted)})
+	}
+	return c, true
+}
+
+// Rest says the thread was archived, or deleted (gone): what it left on the machine goes, when nothing would be lost.
+func (m *Manager) Rest(id string, gone bool) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	t, ok := m.threads[id]
+	if !ok {
+		return
+	}
+	if gone {
+		t.state.Rest = restGone
+	} else if t.state.Rest == "" {
+		t.state.Rest = restArchived
+	}
+	m.save(t)
+	m.clean(t)
+}
+
+// Sweep cleans up after the threads at rest, or left alone for long: once a day, a worktree kept for its unpushed work is
+// looked at again.
+func (m *Manager) Sweep() {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	now := m.opts.Now()
+	for _, id := range m.ids() {
+		t := m.threads[id]
+		if t.busy {
+			continue
+		}
+		switch idle := now.Sub(time.UnixMilli(t.state.At)); {
+		case idle > idleGone:
+			t.state.Rest = restGone
+		case idle > idleTree && t.state.Rest == "":
+			t.state.Rest = restArchived
+		}
+		m.clean(t)
+	}
+}
+
+// clean removes what a thread at rest left on the machine, in the background, unless it works or is being compared: both
+// end by calling it again. Called with the lock held.
+func (m *Manager) clean(t *thread) {
+	if t.state.Rest == "" || t.busy || t.reporting || t.cleaning || m.closing {
+		return
+	}
+	t.cleaning = true
+	m.turns.Add(1)
+	go func() {
+		defer m.turns.Done()
+		// A turn that starts meanwhile waits here, then makes the worktree again.
+		t.tree.Lock()
+		defer t.tree.Unlock()
+		m.mu.Lock()
+		st, rests := t.state, !t.busy && t.state.Rest != ""
+		m.mu.Unlock()
+		tidied := rests && m.tidy(t.id, st)
+		m.mu.Lock()
+		defer m.mu.Unlock()
+		t.cleaning = false
+		if !tidied || t.busy || t.state.Rest != restGone {
+			return
+		}
+		delete(m.threads, t.id)
+		for _, path := range []string{m.statePath(t.id), m.journalPath(t.id)} {
+			if err := os.Remove(path); err != nil && !errors.Is(err, os.ErrNotExist) {
+				m.opts.Log("thread %s: could not delete its files: %v", t.id, err)
+			}
+		}
+	}()
+}
+
+// tidy removes the thread's worktree, or its snapshot once it is gone. It says whether nothing is left to remove.
+func (m *Manager) tidy(id string, st state) bool {
+	if st.Dir == "" {
+		return true
+	}
+	// The daemon's stop waits for it: a worktree half removed would look like unsaved work.
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(m.ctx), gitTime)
+	defer cancel()
+	if !st.Worktree {
+		if st.Rest == restGone && st.From != "" {
+			changes.Forget(ctx, st.Dir, snapshotRef(id))
+		}
+		return true
+	}
+	if _, err := os.Stat(st.Dir); errors.Is(err, os.ErrNotExist) {
+		return true
+	}
+	if !changes.Settled(ctx, st.Dir, st.Base) {
+		m.opts.Log("thread %s: its worktree stays: it holds work that is nowhere else", id)
+		return false
+	}
+	branch := changes.Branch(ctx, st.Dir)
+	if err := changes.RemoveWorktree(ctx, st.Dir); err != nil {
+		m.opts.Log("thread %s: its worktree could not be removed: %v", id, err)
+		return false
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if t, ok := m.threads[id]; ok && branch != "" {
+		t.state.Branch = branch
+		m.save(t)
+	}
+	m.opts.Log("thread %s: its worktree was removed", id)
+	return true
+}
+
+// linked is the folder linked at that home-relative path, if it is one and still there.
+func (m *Manager) linked(path string) (string, bool) {
+	if path == "" || !oneOf(path, m.opts.Links()) {
+		return "", false
+	}
+	folder := m.opts.Home
+	if path != "~" {
+		folder = filepath.Join(m.opts.Home, filepath.FromSlash(strings.TrimPrefix(path, "~/")))
+	}
+	info, err := os.Stat(folder)
+	return folder, err == nil && info.IsDir()
+}

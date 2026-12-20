@@ -200,3 +200,84 @@ func TestThreadEntriesTravelAndResendAfterHello(t *testing.T) {
 		}
 	}
 }
+
+// Ironclad rule 5: a thread's changes are the fixtures packages/protocol checks.
+func TestThreadChangesMatchTheContract(t *testing.T) {
+	text := func(s string) *string { return &s }
+	for name, r := range map[string]drive.Report{
+		"thread-changes": {Rev: 3, Changes: drive.Changes{At: "2026-12-20T14:02:13.000Z", Place: "worktree", Branch: text("mimamori/0b9d6c1e"),
+			Base: text("dev"), Into: []string{"dev", "main"}, Added: 3, Removed: 2, Masked: true, Files: []drive.ChangedFile{
+				{Path: "src/login.ts", State: "modified", Added: 2, Removed: 1, Patch: text("@@ -1,2 +1,3 @@\n import x\n-old()\n+await old()\n+done()\n")},
+				{Path: "src/new.ts", From: text("src/old.ts"), State: "renamed", Patch: text("")},
+				{Path: ".env", State: "modified", Added: 1, Removed: 1, Omitted: text("secret")}}}},
+		"thread-changes-none": {Rev: 1, Changes: drive.Changes{At: "2026-12-20T14:02:13.000Z", Place: "folder", Into: []string{},
+			Files: []drive.ChangedFile{}, Reason: text("no-git")}},
+	} {
+		r.Thread = threadID
+		got, _ := json.Marshal(NewThreadChanges(r))
+		want, err := os.ReadFile(filepath.Join(contract, "runner", name+".expected.json"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		var a, b any
+		if json.Unmarshal(got, &a) != nil || json.Unmarshal(want, &b) != nil || !reflect.DeepEqual(a, b) {
+			t.Errorf("%s:\n got %s\nwant %s", name, got, want)
+		}
+	}
+}
+
+func TestParseChangesCommands(t *testing.T) {
+	for text, want := range map[string]Command{
+		`{"type":"thread-changes-ack","thread":"` + threadID + `","rev":3}`: {Type: "thread-changes-ack", Thread: threadID, Rev: 3},
+		`{"type":"thread-look","thread":"` + threadID + `"}`:                {Type: "thread-look", Thread: threadID},
+		`{"type":"thread-rest","thread":"` + threadID + `","gone":true}`:    {Type: "thread-rest", Thread: threadID, Gone: true},
+	} {
+		if cmd, err := ParseCommand(text); err != nil || !reflect.DeepEqual(cmd, want) {
+			t.Errorf("%s: %+v %v", text, cmd, err)
+		}
+	}
+}
+
+// A thread's changes go over the channel once made, and again after the next hello until the room acks them.
+func TestChangesTravelAndResendAfterHello(t *testing.T) {
+	h := newHarness(t, "mimr_one")
+	if err := os.MkdirAll(filepath.Join(h.home, "code", "api"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := SaveLinks(h.home, []Link{{Project: "p1", Path: "~/code/api"}}); err != nil {
+		t.Fatal(err)
+	}
+	h.stopAfter = 3
+	const prefix = `{"type":"thread-changes"`
+	conns := []*fakeConn{newFakeConn(), newFakeConn(), newFakeConn()}
+	h.next = func(n int) (Conn, int, error) {
+		if n > len(conns) {
+			return nil, 0, errors.New("down")
+		}
+		conn := conns[n-1]
+		go func() {
+			switch n {
+			case 1:
+				conn.reads <- readResult{text: `{"type":"thread-start","thread":"` + threadID + `","path":"~/code/api","worktree":false,"prompt":"Go","model":"default","mode":"plan"}`}
+				waitFor(t, func() bool { return countPrefix(conn.wrote(), prefix) == 1 })
+			case 2:
+				waitFor(t, func() bool { return countPrefix(conn.wrote(), prefix) == 1 })
+				conn.reads <- readResult{text: `{"type":"thread-changes-ack","thread":"` + threadID + `","rev":1}`}
+				waitFor(t, func() bool {
+					raw, _ := os.ReadFile(filepath.Join(h.home, ".mimamori", "threads", threadID+".json"))
+					return len(raw) > 0 && !strings.Contains(string(raw), `"due":true`)
+				})
+			case 3:
+				waitFor(t, func() bool { return countPrefix(conn.wrote(), `{"type":"git-folders"`) == 1 })
+			}
+			conn.reads <- readResult{err: errors.New("network gone")}
+		}()
+		return conn, 0, nil
+	}
+	if err := h.run(); err != nil {
+		t.Fatal(err)
+	}
+	if n := countPrefix(conns[2].wrote(), prefix); n != 0 {
+		t.Errorf("acked, and sent %d times again", n)
+	}
+}

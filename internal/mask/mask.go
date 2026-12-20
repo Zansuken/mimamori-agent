@@ -6,6 +6,7 @@ import (
 	"regexp"
 	"sort"
 	"strings"
+	"sync"
 )
 
 // Masked stands where a secret was.
@@ -61,8 +62,11 @@ const MinRemembered = 8
 
 // Masker masks as Text and EnvFile do, and remembers each value it masked, so that the same value is masked again
 // wherever it shows up later, such as in the agent's reply quoting a .env file it read. One per driven thread; its
-// memory never leaves the process. The zero value is ready to use.
+// memory never leaves the process. The zero value is ready to use, by several goroutines at once: a thread's turn and the
+// comparison of its folder share one.
 type Masker struct {
+	mu sync.Mutex
+	// known is replaced, never changed in place: Text reads it without the lock.
 	known []string
 }
 
@@ -74,19 +78,25 @@ func (m *Masker) remember(value string) {
 	if len(value) < MinRemembered || strings.Contains(value, Masked) {
 		return
 	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
 	for _, known := range m.known {
 		if known == value {
 			return
 		}
 	}
-	m.known = append(m.known, value)
+	all := append(append(make([]string, 0, len(m.known)+1), m.known...), value)
 	// Longest first, so a value that contains another is masked whole.
-	sort.Slice(m.known, func(i, j int) bool { return len(m.known[i]) > len(m.known[j]) })
+	sort.Slice(all, func(i, j int) bool { return len(all[i]) > len(all[j]) })
+	m.known = all
 }
 
 // Text masks s as the package's Text does, after masking every value this Masker masked before.
 func (m *Masker) Text(s string) string {
-	for _, known := range m.known {
+	m.mu.Lock()
+	all := m.known
+	m.mu.Unlock()
+	for _, known := range all {
 		s = strings.ReplaceAll(s, known, Masked)
 	}
 	for _, re := range tokens {
