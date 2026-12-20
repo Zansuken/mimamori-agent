@@ -1,0 +1,21 @@
+{
+	"type": "thread-ship-state",
+	"thread": "0b9d6c1e-2f4a-4f0e-9a51-7f3c2d1e8a90",
+	"rev": 4,
+	"ship": {
+		"step": "push",
+		"commit": "a41f9c2",
+		"pushed": null,
+		"failure": {
+			"code": "push-rejected",
+			"detail": " ! [rejected] HEAD -> mimamori/0b9d6c1e (fetch first)"
+		},
+		"order": {
+			"message": "Fix the flaky login test\n\nsignIn() returned too early.",
+			"title": "Fix the flaky login test",
+			"into": "dev"
+		},
+		"pull": null,
+		"unshipped": true
+	}
+}

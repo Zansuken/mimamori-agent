@@ -1,0 +1,8 @@
+{
+	"type": "thread-ship",
+	"thread": "0b9d6c1e-2f4a-4f0e-9a51-7f3c2d1e8a90",
+	"command": "7a1f0c2e-3b4d-4c5e-8f60-1a2b3c4d5e6f",
+	"message": "Fix the flaky login test\n\nsignIn() returned too early.",
+	"title": "Fix the flaky login test",
+	"into": "dev"
+}

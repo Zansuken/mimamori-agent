@@ -318,3 +318,47 @@ func TestASecretIsMaskedInEveryFile(t *testing.T) {
 		t.Errorf("patch %q", patch)
 	}
 }
+
+func TestOnGitHub(t *testing.T) {
+	for url, want := range map[string]bool{
+		"https://github.com/acme/api.git": true, "git@github.com:acme/api.git": true, "ssh://git@ssh.github.com:443/acme/api.git": true,
+		"git@github.com-work:acme/api.git": true, "https://github.acme.com/acme/api": true, "https://acme.ghe.com/acme/api": true,
+		"https://me:x@github.com/acme/api":  true,
+		"https://gitlab.com/github.com/api": false, "git@gitlab.com:acme/api.git": false, "/srv/github.com/api.git": false,
+		"C:/code/github.com/api": false, "": false,
+	} {
+		if onGitHub(url) != want {
+			t.Errorf("%q: %v", url, !want)
+		}
+	}
+}
+
+func TestUnshipped(t *testing.T) {
+	r, ctx := newRepository(t), context.Background()
+	r.commit("init")
+	bare := t.TempDir()
+	r.git("init", "-q", "--bare", bare)
+	if got := Remote(ctx, r.dir, "mimamori/1"); got != "" {
+		t.Errorf("no remote: %q", got)
+	}
+	r.git("remote", "add", "origin", bare)
+	base := Branch(ctx, r.dir)
+	r.git("switch", "-q", "-c", "mimamori/1")
+	remote := Remote(ctx, r.dir, "mimamori/1")
+	step := func(what string, want bool) {
+		t.Helper()
+		if got := Unshipped(ctx, r.dir, remote, "mimamori/1", base); got != want {
+			t.Errorf("%s: %v", what, got)
+		}
+	}
+	step("nothing yet", false)
+	r.write("a.txt", "x\n")
+	step("a change", true)
+	r.commit("one")
+	step("a commit", true)
+	r.git("push", "-q", "origin", "HEAD:refs/heads/mimamori/1")
+	step("pushed", false)
+	r.write("a.txt", "y\n")
+	r.commit("two")
+	step("a later commit", true)
+}

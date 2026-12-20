@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strings"
 
 	"github.com/Zansuken/mimamori-agent/internal/drive"
 	"github.com/Zansuken/mimamori-agent/internal/gitfolders"
@@ -32,8 +33,8 @@ type Link struct {
 
 // Command is a message from the room: `scan`, `agents-ask` (decision 0079), `links` with the machine's whole list,
 // `logo` (decision 0077), or a driven thread's `thread-start`, `thread-send`, `thread-stop`, `thread-answer`,
-// `thread-reply`, `thread-mode` or `thread-ack` (MIM-79, MIM-93, MIM-75), `thread-changes-ack`, `thread-look` or
-// `thread-rest` (MIM-76).
+// `thread-reply`, `thread-mode` or `thread-ack` (MIM-79, MIM-93, MIM-75), `thread-changes-ack`, `thread-look`,
+// `thread-rest`, `thread-ship` or `thread-ship-ack` (MIM-76).
 type Command struct {
 	Type  string
 	Links []Link
@@ -62,11 +63,13 @@ type Command struct {
 	// Question and Answers are a thread-reply's: which questions, and an answer to each.
 	Question string
 	Answers  []drive.Reply
-	// Seq is a thread-ack's, Rev a thread-changes-ack's.
+	// Seq is a thread-ack's, Rev a thread-changes-ack's or a thread-ship-ack's.
 	Seq int
 	Rev int
 	// Gone is a thread-rest's: the thread was deleted, not archived.
 	Gone bool
+	// Order is a thread-ship's.
+	Order drive.ShipOrder
 }
 
 // maxProjectID bounds a project's id, as the server does.
@@ -107,7 +110,7 @@ func ParseCommand(text string) (Command, error) {
 	case "logo":
 		return parseLogoAsk(text)
 	case "thread-start", "thread-send", "thread-stop", "thread-answer", "thread-reply", "thread-mode", "thread-ack",
-		"thread-changes-ack", "thread-look", "thread-rest":
+		"thread-changes-ack", "thread-look", "thread-rest", "thread-ship", "thread-ship-ack":
 		return parseThreadCommand(head.Type, text)
 	}
 	return Command{}, ErrUnknownCommand
@@ -191,6 +194,32 @@ func NewThreadChanges(r drive.Report) ThreadChanges {
 	return ThreadChanges{Type: "thread-changes", Thread: r.Thread, Rev: r.Rev, Changes: r.Changes}
 }
 
+// ThreadShipState is where a thread's ship stands, sent to the room, which acks its rev once stored (decision 0088).
+type ThreadShipState struct {
+	Type   string     `json:"type"`
+	Thread string     `json:"thread"`
+	Rev    int        `json:"rev"`
+	Ship   drive.Ship `json:"ship"`
+}
+
+// NewThreadShipState wraps a ship's state for the channel.
+func NewThreadShipState(r drive.ShipReport) ThreadShipState {
+	return ThreadShipState{Type: "thread-ship-state", Thread: r.Thread, Rev: r.Rev, Ship: r.Ship}
+}
+
+// validOrder checks a ship's order as packages/protocol ShipOrder does.
+func validOrder(o drive.ShipOrder) error {
+	switch {
+	case strings.TrimSpace(o.Message) == "" || drive.Length(o.Message) > drive.MaxCommitMessage:
+		return errors.New("a commit message empty or too long")
+	case o.Title == "" || strings.ContainsAny(o.Title, "\r\n") || drive.Length(o.Title) > drive.MaxPullTitle:
+		return errors.New("a title empty, too long or on two lines")
+	case o.Into == "" || drive.Length(o.Into) > drive.MaxBranch:
+		return errors.New("no branch to merge into")
+	}
+	return nil
+}
+
 func parseThreadCommand(kind, text string) (Command, error) {
 	// Pointers tell a field left out from its zero value: zod requires each.
 	var v struct {
@@ -206,6 +235,9 @@ func parseThreadCommand(kind, text string) (Command, error) {
 		Seq      *int    `json:"seq"`
 		Rev      *int    `json:"rev"`
 		Gone     *bool   `json:"gone"`
+		Message  *string `json:"message"`
+		Title    *string `json:"title"`
+		Into     *string `json:"into"`
 		Approval *string `json:"approval"`
 		Approve  *bool   `json:"approve"`
 		Always   *bool   `json:"always"`
@@ -234,6 +266,7 @@ func parseThreadCommand(kind, text string) (Command, error) {
 	has := map[string]bool{"path": v.Path != nil, "worktree": v.Worktree != nil, "prompt": v.Prompt != nil,
 		"text": v.Text != nil, "model": v.Model != nil, "mode": v.Mode != nil, "seq": v.Seq != nil,
 		"rev": v.Rev != nil, "gone": v.Gone != nil,
+		"message": v.Message != nil, "title": v.Title != nil, "into": v.Into != nil,
 		"approval": v.Approval != nil, "approve": v.Approve != nil,
 		"question": v.Question != nil, "answers": v.Answers != nil}
 	want := map[string][]string{
@@ -248,6 +281,8 @@ func parseThreadCommand(kind, text string) (Command, error) {
 		"thread-changes-ack": {"rev"},
 		"thread-look":        {},
 		"thread-rest":        {"gone"},
+		"thread-ship":        {"message", "title", "into"},
+		"thread-ship-ack":    {"rev"},
 	}[kind]
 	if v.Images != nil && kind != "thread-start" && kind != "thread-send" {
 		return Command{}, errors.New("a field of another command")
@@ -330,7 +365,7 @@ func parseThreadCommand(kind, text string) (Command, error) {
 		return cmd, nil
 	case "thread-stop", "thread-look":
 		return cmd, nil
-	case "thread-changes-ack":
+	case "thread-changes-ack", "thread-ship-ack":
 		if *v.Rev < 1 {
 			return Command{}, errors.New("rev out of bounds")
 		}
@@ -339,6 +374,9 @@ func parseThreadCommand(kind, text string) (Command, error) {
 	case "thread-rest":
 		cmd.Gone = *v.Gone
 		return cmd, nil
+	case "thread-ship":
+		cmd.Order = drive.ShipOrder{Message: *v.Message, Title: *v.Title, Into: *v.Into}
+		return cmd, validOrder(cmd.Order)
 	}
 	if v.Images != nil {
 		if n := len(*v.Images); n == 0 || n > drive.MaxImages {

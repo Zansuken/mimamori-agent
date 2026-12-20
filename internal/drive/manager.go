@@ -18,6 +18,7 @@ import (
 	"github.com/Zansuken/mimamori-agent/internal/changes"
 	"github.com/Zansuken/mimamori-agent/internal/credentials"
 	"github.com/Zansuken/mimamori-agent/internal/mask"
+	"github.com/Zansuken/mimamori-agent/internal/ship"
 )
 
 // stopGrace is how long a stopped turn gets to end on an interrupt before it is killed (Unix).
@@ -41,6 +42,8 @@ type Options struct {
 	Pi func() (string, error)
 	// Codex finds `codex`, the same way (decision 0083).
 	Codex func() (string, error)
+	// Gh finds the member's `gh`, the same way: it opens the pull requests (decision 0088).
+	Gh func() (string, error)
 	// Image downloads an image of a thread's prompt (decision 0073), until ctx ends. Nil: no image can be had.
 	Image func(ctx context.Context, thread, image string) ([]byte, error)
 	// Git runs git with args; its error is git's first line on stderr.
@@ -83,6 +86,10 @@ type state struct {
 	// At is when its last turn ended, in milliseconds; Rest, that it was archived or deleted since.
 	At   int64  `json:"at,omitempty"`
 	Rest string `json:"rest,omitempty"`
+	// Ship is how its last ship went and its pull request (ship.go); ShipRev and ShipDue are as Rev and Due.
+	Ship    *Ship `json:"ship,omitempty"`
+	ShipRev int   `json:"shipRev,omitempty"`
+	ShipDue bool  `json:"shipDue,omitempty"`
 }
 
 // maxHandled bounds Handled: the room sends a command again within seconds only, the member a little later.
@@ -130,6 +137,9 @@ type thread struct {
 	comparedAt time.Time
 	// reporting is a comparison running, again one asked for meanwhile, cleaning its worktree being removed.
 	reporting, again, cleaning bool
+	// shipping is a ship running, which stopShip ends (ship.go).
+	shipping bool
+	stopShip context.CancelFunc
 	// tree is held while its folder is made ready or removed.
 	tree sync.Mutex
 }
@@ -170,6 +180,10 @@ func Open(opts Options) (*Manager, error) {
 	if opts.Codex == nil {
 		home := opts.Home
 		opts.Codex = func() (string, error) { return FindCodex(home) }
+	}
+	if opts.Gh == nil {
+		home := opts.Home
+		opts.Gh = func() (string, error) { return ship.FindGh(home) }
 	}
 	if opts.Image == nil {
 		opts.Image = func(context.Context, string, string) ([]byte, error) { return nil, errors.New("no download") }
@@ -220,6 +234,12 @@ func Open(opts Options) (*Manager, error) {
 			m.emit(t, turnEntry(m.opts.Now(), StatusFailed, serveStopped))
 			opts.Log("thread %s: turn ended with the daemon", id)
 			t.state.Due = true
+		}
+		if t.state.Ship.running() {
+			next := *t.state.Ship
+			next.Failure = &ShipFailure{ship.Failed, shipStopped}
+			m.setShip(t, next)
+			opts.Log("thread %s: ship ended with the daemon", id)
 		}
 		if t.state.Due {
 			m.report(t)
@@ -272,12 +292,12 @@ func (m *Manager) ids() []string {
 	return ids
 }
 
-// Idle tells whether no turn runs and no message waits for one, in any thread.
+// Idle tells whether no turn and no ship runs, and no message waits for a turn, in any thread.
 func (m *Manager) Idle() bool {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	for _, t := range m.threads {
-		if t.busy {
+		if t.busy || t.shipping {
 			return false
 		}
 	}
@@ -389,11 +409,14 @@ func (m *Manager) stop(t *thread) {
 	}
 }
 
-// StopAll stops every running turn and waits for them to end: driving was turned off on this machine.
+// StopAll stops every running turn and ship, and waits for them to end: driving was turned off on this machine.
 func (m *Manager) StopAll() {
 	m.mu.Lock()
 	for _, t := range m.threads {
 		m.stop(t)
+		if t.stopShip != nil {
+			t.stopShip()
+		}
 	}
 	m.mu.Unlock()
 	m.wait()

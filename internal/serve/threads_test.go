@@ -206,7 +206,7 @@ func TestThreadChangesMatchTheContract(t *testing.T) {
 	text := func(s string) *string { return &s }
 	for name, r := range map[string]drive.Report{
 		"thread-changes": {Rev: 3, Changes: drive.Changes{At: "2026-12-20T14:02:13.000Z", Place: "worktree", Branch: text("mimamori/0b9d6c1e"),
-			Base: text("dev"), Into: []string{"dev", "main"}, Added: 3, Removed: 2, Masked: true, Files: []drive.ChangedFile{
+			Base: text("dev"), Into: []string{"dev", "main"}, Pulls: true, Added: 3, Removed: 2, Masked: true, Files: []drive.ChangedFile{
 				{Path: "src/login.ts", State: "modified", Added: 2, Removed: 1, Patch: text("@@ -1,2 +1,3 @@\n import x\n-old()\n+await old()\n+done()\n")},
 				{Path: "src/new.ts", From: text("src/old.ts"), State: "renamed", Patch: text("")},
 				{Path: ".env", State: "modified", Added: 1, Removed: 1, Omitted: text("secret")}}}},
@@ -279,5 +279,30 @@ func TestChangesTravelAndResendAfterHello(t *testing.T) {
 	}
 	if n := countPrefix(conns[2].wrote(), prefix); n != 0 {
 		t.Errorf("acked, and sent %d times again", n)
+	}
+}
+
+// Ironclad rule 5: where a ship stands is the fixtures packages/protocol checks.
+func TestThreadShipStateMatchesTheContract(t *testing.T) {
+	text := func(s string) *string { return &s }
+	order := &drive.ShipOrder{Message: "Fix the flaky login test\n\nsignIn() returned too early.", Title: "Fix the flaky login test", Into: "dev"}
+	pull := drive.ShipPull{Number: 231, Title: "Fix the flaky login test", URL: "https://github.com/acme/api/pull/231", State: "open", Checks: "running", Into: "dev"}
+	merged := pull
+	merged.State, merged.Checks = "merged", "none"
+	for name, s := range map[string]drive.Ship{
+		"thread-ship-state": {Step: "done", Commit: text("a41f9c2"), Pushed: text("a41f9c2"), Order: order, Pull: &pull},
+		"thread-ship-state-failed": {Step: "push", Commit: text("a41f9c2"), Order: order, Unshipped: true,
+			Failure: &drive.ShipFailure{Code: "push-rejected", Detail: " ! [rejected] HEAD -> mimamori/0b9d6c1e (fetch first)"}},
+		"thread-ship-state-found": {Step: "done", Pull: &merged},
+	} {
+		got, _ := json.Marshal(NewThreadShipState(drive.ShipReport{Thread: threadID, Rev: 4, Ship: s}))
+		want, err := os.ReadFile(filepath.Join(contract, "runner", name+".expected.json"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		var a, b any
+		if json.Unmarshal(got, &a) != nil || json.Unmarshal(want, &b) != nil || !reflect.DeepEqual(a, b) {
+			t.Errorf("%s:\n got %s\nwant %s", name, got, want)
+		}
 	}
 }

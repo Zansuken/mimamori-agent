@@ -12,6 +12,7 @@
 			"b",
 			"c"
 		],
+		"pulls": true,
 		"files": [
 			{
 				"path": "src/login.ts",

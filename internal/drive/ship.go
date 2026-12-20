@@ -1,0 +1,353 @@
+package drive
+
+import (
+	"context"
+	"reflect"
+	"regexp"
+	"slices"
+	"strings"
+	"time"
+
+	"github.com/Zansuken/mimamori-agent/internal/changes"
+	"github.com/Zansuken/mimamori-agent/internal/ship"
+)
+
+// Shipping a thread (MIM-76, decision 0088): its worktree committed, pushed and its pull request opened, on its owner's
+// order, beside its turns. Then the pull request is read again after each turn and each look.
+
+// The bounds of packages/protocol ship.ts, in UTF-16 units.
+const (
+	MaxCommitMessage = 10_000
+	MaxPullTitle     = 256
+	MaxShipDetail    = 1_000
+	MaxBranch        = 255
+)
+
+// shipStep bounds each step: the repository's own hooks may run its tests.
+const shipStep = 5 * time.Minute
+
+const (
+	stepCommit = "commit"
+	stepPush   = "push"
+	stepPull   = "pull-request"
+	stepDone   = "done"
+)
+
+const (
+	shipStopped  = "mima serve stopped before it ended."
+	shipFolder   = "This thread works in the project's folder: only a thread in its own worktree can be shipped."
+	shipNoBranch = "The worktree is on no branch, or in the middle of a rebase."
+)
+
+// ShipOrder is packages/protocol ShipOrder.
+type ShipOrder struct {
+	Message string `json:"message"`
+	Title   string `json:"title"`
+	Into    string `json:"into"`
+}
+
+// ShipFailure is packages/protocol ShipFailure.
+type ShipFailure struct {
+	Code   string `json:"code"`
+	Detail string `json:"detail"`
+}
+
+// ShipPull is packages/protocol ShipPull.
+type ShipPull struct {
+	Number   int    `json:"number"`
+	Title    string `json:"title"`
+	URL      string `json:"url"`
+	State    string `json:"state"`
+	Checks   string `json:"checks"`
+	Into     string `json:"into"`
+	Conflict bool   `json:"conflict"`
+}
+
+// Ship is packages/protocol ThreadShip. What its pointers hold never changes: a new state has new ones.
+type Ship struct {
+	Step      string       `json:"step"`
+	Commit    *string      `json:"commit"`
+	Pushed    *string      `json:"pushed"`
+	Failure   *ShipFailure `json:"failure"`
+	Order     *ShipOrder   `json:"order"`
+	Pull      *ShipPull    `json:"pull"`
+	Unshipped bool         `json:"unshipped"`
+}
+
+func (s *Ship) running() bool { return s != nil && s.Step != stepDone && s.Failure == nil }
+
+// ShipReport is a thread's latest ship, not yet acked.
+type ShipReport struct {
+	Thread string
+	Rev    int
+	Ship   Ship
+}
+
+// setShip keeps the thread's new ship and offers it. Called with the lock held.
+func (m *Manager) setShip(t *thread, next Ship) {
+	t.state.Ship = &next
+	if t.state.Lost && t.state.ShipRev == 0 {
+		// The room may hold a later one, from before its state was lost here: the clock is above any.
+		t.state.ShipRev = int(m.opts.Now().UnixMilli())
+	}
+	t.state.ShipRev++
+	t.state.ShipDue = true
+	m.save(t)
+	m.signal()
+}
+
+// Ships is each thread's latest ship the room has not acked.
+func (m *Manager) Ships() []ShipReport {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	var all []ShipReport
+	for _, id := range m.ids() {
+		if st := m.threads[id].state; st.Ship != nil && st.ShipDue {
+			all = append(all, ShipReport{Thread: id, Rev: st.ShipRev, Ship: *st.Ship})
+		}
+	}
+	return all
+}
+
+// AckShip says the room stored the ship rev.
+func (m *Manager) AckShip(id string, rev int) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if t, ok := m.threads[id]; ok && rev >= t.state.ShipRev && t.state.ShipDue {
+		t.state.ShipDue = false
+		m.save(t)
+	}
+}
+
+// ShipOnce ships the thread's worktree, in the background. A command already taken, or one that comes while it ships,
+// runs nothing.
+func (m *Manager) ShipOnce(command, id string, order ShipOrder) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.closing {
+		return
+	}
+	t, ok := m.threads[id]
+	if !ok {
+		t = &thread{id: id, state: state{Lost: true, At: m.opts.Now().UnixMilli()}}
+		m.threads[id] = t
+	}
+	if t.handled(command) || t.shipping {
+		m.opts.Log("thread %s: ship already taken", id)
+		return
+	}
+	t.take(command)
+	next := Ship{Step: stepCommit, Order: &order, Unshipped: true}
+	if last := t.state.Ship; last != nil && last.Pull != nil && last.Pull.State == "open" {
+		next.Pull = last.Pull
+	}
+	m.setShip(t, next)
+	why := ""
+	switch {
+	case t.state.Lost:
+		why = notHere
+	case !t.state.Worktree:
+		why = shipFolder
+	}
+	if why != "" {
+		next.Failure = &ShipFailure{ship.Failed, why}
+		m.setShip(t, next)
+		return
+	}
+	t.shipping = true
+	ctx, cancel := context.WithCancel(m.ctx)
+	t.stopShip = cancel
+	m.turns.Add(1)
+	go func() {
+		defer m.turns.Done()
+		defer cancel()
+		last, failure := m.ship(ctx, t, next, order)
+		m.mu.Lock()
+		defer m.mu.Unlock()
+		t.shipping, t.stopShip = false, nil
+		if m.closing {
+			// Left running: the next daemon ends it failed.
+			return
+		}
+		if failure != nil {
+			last.Failure = &ShipFailure{failure.Code, lastLines(t.masker.Text(failure.Detail), MaxShipDetail)}
+			m.opts.Log("thread %s: ship stopped at %s: %s", id, last.Step, failure.Code)
+		} else {
+			last.Step = stepDone
+			m.opts.Log("thread %s: shipped", id)
+		}
+		m.setShip(t, last)
+		// Its changes against the base may have moved, and it may be at rest.
+		m.report(t)
+		m.clean(t)
+	}()
+}
+
+// ship runs the steps, offering the state after each, and says the last one.
+func (m *Manager) ship(ctx context.Context, t *thread, now Ship, order ShipOrder) (Ship, *ship.Failure) {
+	offer := func() {
+		m.mu.Lock()
+		defer m.mu.Unlock()
+		if !m.closing {
+			m.setShip(t, now)
+		}
+	}
+	step := func(act func(ctx context.Context) *ship.Failure) *ship.Failure {
+		ctx, cancel := context.WithTimeout(ctx, shipStep)
+		defer cancel()
+		return act(ctx)
+	}
+	m.mu.Lock()
+	st := t.state
+	m.mu.Unlock()
+	dir, failure := m.ready(t, st)
+	if failure != "" {
+		return now, &ship.Failure{Code: ship.Failed, Detail: failure}
+	}
+	branch := changes.Branch(ctx, dir)
+	into := changes.Into(ctx, dir, st.Base)
+	switch {
+	case branch == "":
+		return now, &ship.Failure{Code: ship.Failed, Detail: shipNoBranch}
+	case slices.Contains(into, branch), branch == order.Into:
+		// Its changes go through a pull request, never straight to the branch they are for.
+		return now, &ship.Failure{Code: ship.Failed, Detail: "The worktree is on " + branch + " itself: it needs a branch of its own."}
+	}
+
+	if failure := step(func(ctx context.Context) (failure *ship.Failure) {
+		var hash string
+		hash, failure = ship.Commit(ctx, dir, order.Message)
+		now.Commit = orNull(hash)
+		return failure
+	}); failure != nil {
+		return now, failure
+	}
+	now.Step = stepPush
+	offer()
+
+	remote := changes.Remote(ctx, dir, branch)
+	if remote == "" {
+		return now, &ship.Failure{Code: ship.NoRemote}
+	}
+	if failure := step(func(ctx context.Context) (failure *ship.Failure) {
+		var hash string
+		hash, failure = ship.Push(ctx, dir, remote, branch)
+		now.Pushed = orNull(hash)
+		return failure
+	}); failure != nil {
+		return now, failure
+	}
+	now.Unshipped = changes.Unshipped(ctx, dir, remote, branch, st.Base)
+	if !changes.OnGitHub(ctx, dir, remote) {
+		return now, nil
+	}
+	now.Step = stepPull
+	offer()
+
+	if !slices.Contains(into, order.Into) {
+		return now, &ship.Failure{Code: ship.BaseMissing}
+	}
+	gh, err := m.opts.Gh()
+	if err != nil {
+		return now, &ship.Failure{Code: ship.GhMissing}
+	}
+	return now, step(func(ctx context.Context) *ship.Failure {
+		_, body, _ := strings.Cut(strings.TrimSpace(order.Message), "\n")
+		pull, failure := ship.Gh{Path: gh}.Open(ctx, dir, branch, order.Title, strings.TrimSpace(body), order.Into)
+		if failure == nil {
+			now.Pull = m.shown(t, pull)
+		}
+		return failure
+	})
+}
+
+// shown is the pull request as it leaves the machine.
+func (m *Manager) shown(t *thread, p *ship.Pull) *ShipPull {
+	return &ShipPull{Number: p.Number, Title: cut(t.masker.Text(p.Title), MaxPullTitle), URL: p.URL, State: p.State, Checks: p.Checks,
+		Into: p.Into, Conflict: p.Conflict}
+}
+
+// follow reads again whether the thread's worktree has something to ship, and its branch's pull request, whoever opened
+// it. What can't be read stays as it was.
+func (m *Manager) follow(t *thread, st state) {
+	ctx, cancel := context.WithTimeout(m.ctx, gitTime)
+	defer cancel()
+	if !st.Worktree || !isDir(st.Dir) {
+		return
+	}
+	branch := changes.Branch(ctx, st.Dir)
+	remote := changes.Remote(ctx, st.Dir, branch)
+	if branch == "" || remote == "" {
+		return
+	}
+	// Never pushed, it has no pull request, and GitHub is not asked. Once merged, its remote branch is often deleted.
+	var pull *ship.Pull
+	known := st.Ship != nil && st.Ship.Pull != nil
+	if (known || changes.Pushed(ctx, st.Dir, remote, branch)) && !slices.Contains(changes.Into(ctx, st.Dir, st.Base), branch) && changes.OnGitHub(ctx, st.Dir, remote) {
+		if gh, err := m.opts.Gh(); err == nil {
+			pull, _ = ship.Gh{Path: gh}.View(ctx, st.Dir, branch)
+		}
+	}
+	unshipped := changes.Unshipped(ctx, st.Dir, remote, branch, st.Base)
+	if pull != nil && pull.State == "merged" && pull.Head == changes.Head(ctx, st.Dir) && changes.Clean(ctx, st.Dir) {
+		unshipped = false
+	}
+	if ctx.Err() != nil {
+		return
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	last := t.state.Ship
+	if t.shipping || m.closing || last == nil && pull == nil {
+		return
+	}
+	next := Ship{Step: stepDone}
+	if last != nil {
+		next = *last
+	}
+	next.Unshipped = unshipped
+	if pull != nil {
+		next.Pull = m.shown(t, pull)
+		if pull.State == "open" && next.Step == stepPull {
+			// Opened since, by hand or by the agent.
+			next.Step, next.Failure = stepDone, nil
+		}
+	}
+	if last == nil || !reflect.DeepEqual(*last, next) {
+		m.setShip(t, next)
+	}
+}
+
+// merged tells whether everything in the worktree went in with its pull request, however it was merged.
+func (m *Manager) merged(ctx context.Context, st state) bool {
+	if st.Ship == nil || st.Ship.Pull == nil || !changes.Clean(ctx, st.Dir) {
+		return false
+	}
+	gh, err := m.opts.Gh()
+	if err != nil {
+		return false
+	}
+	pull, _ := ship.Gh{Path: gh}.View(ctx, st.Dir, changes.Branch(ctx, st.Dir))
+	return pull != nil && pull.State == "merged" && pull.Head != "" && pull.Head == changes.Head(ctx, st.Dir)
+}
+
+var ansi = regexp.MustCompile(`\x1b\[[0-9;?]*[A-Za-z]`)
+
+// lastLines is the end of what a program said, at most max UTF-16 units, from the start of a line when it has one.
+func lastLines(s string, max int) string {
+	s = strings.TrimSpace(strings.ReplaceAll(ansi.ReplaceAllString(strings.ToValidUTF8(s, "\uFFFD"), ""), "\r", "\n"))
+	runes := []rune(s)
+	at, n := len(runes), 0
+	for at > 0 && n+units(runes[at-1]) <= max {
+		at--
+		n += units(runes[at])
+	}
+	if at == 0 {
+		return s
+	}
+	kept := string(runes[at:])
+	if _, rest, found := strings.Cut(kept, "\n"); found && runes[at-1] != '\n' {
+		return rest
+	}
+	return kept
+}

@@ -1,0 +1,277 @@
+// Package ship commits a driven thread's work, pushes its branch and opens its pull request (MIM-76, decision 0088),
+// with the member's own git and gh, on their order only. Each step may run again: what is already done is skipped.
+package ship
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"io"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"regexp"
+	"runtime"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/Zansuken/mimamori-agent/internal/changes"
+)
+
+// Why a step stopped: packages/protocol ShipFailure.
+const (
+	Identity      = "identity"
+	CommitRefused = "commit-refused"
+	NoRemote      = "no-remote"
+	PushAuth      = "push-auth"
+	PushRejected  = "push-rejected"
+	GhMissing     = "gh-missing"
+	GhSignedOut   = "gh-signed-out"
+	BaseMissing   = "base-missing"
+	Failed        = "failed"
+)
+
+// Failure is why a step stopped, with what git or gh said, not masked.
+type Failure struct{ Code, Detail string }
+
+// Pull is a branch's pull request, as gh tells it.
+type Pull struct {
+	Number     int
+	Title, URL string
+	// State is open, merged or closed; Checks, none, running, passed or failed.
+	State, Checks string
+	Into          string
+	Conflict      bool
+	// Head is the commit it ends at.
+	Head string
+	// settling: GitHub has not worked out yet whether it conflicts.
+	settling bool
+}
+
+// FindGh is the member's own gh: on the PATH, else where its installers put it.
+func FindGh(home string) (string, error) {
+	if path, err := exec.LookPath("gh"); err == nil {
+		return path, nil
+	}
+	candidates := []string{"/opt/homebrew/bin/gh", "/usr/local/bin/gh", "/usr/bin/gh", "/snap/bin/gh", filepath.Join(home, ".local", "bin", "gh")}
+	if runtime.GOOS == "windows" {
+		candidates = []string{filepath.Join(os.Getenv("ProgramFiles"), "GitHub CLI", "gh.exe"),
+			filepath.Join(home, "AppData", "Local", "Microsoft", "WinGet", "Links", "gh.exe"), filepath.Join(home, "scoop", "shims", "gh.exe")}
+	}
+	for _, path := range candidates {
+		if info, err := os.Stat(path); err == nil && !info.IsDir() {
+			return path, nil
+		}
+	}
+	return "", errors.New("gh not found")
+}
+
+// quietEnv keeps git, gh and what they call from asking anything, and their words in English.
+var quietEnv = []string{"LC_ALL=C", "GIT_TERMINAL_PROMPT=0", "GCM_INTERACTIVE=never", "SSH_ASKPASS_REQUIRE=never", "GIT_EDITOR=true",
+	"GH_PROMPT_DISABLED=1", "GH_NO_UPDATE_NOTIFIER=1", "NO_COLOR=1"}
+
+func run(cmd *exec.Cmd, stdin string) (stdout, said string, err error) {
+	var out bytes.Buffer
+	var all shared
+	cmd.Stdin = strings.NewReader(stdin)
+	cmd.Stdout = io.MultiWriter(&out, &all)
+	cmd.Stderr = &all
+	err = cmd.Run()
+	return out.String(), all.String(), err
+}
+
+// shared takes both of a command's outputs, as they come.
+type shared struct {
+	mu sync.Mutex
+	bytes.Buffer
+}
+
+func (s *shared) Write(p []byte) (int, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.Buffer.Write(p)
+}
+
+func git(ctx context.Context, dir, stdin string, args ...string) (string, string, error) {
+	return run(changes.Git(ctx, dir, quietEnv, args...), stdin)
+}
+
+func failed(ctx context.Context, said string, err error) *Failure {
+	if errors.Is(ctx.Err(), context.DeadlineExceeded) {
+		said = strings.TrimSpace(said + "\nIt took too long and was stopped.")
+	}
+	if strings.TrimSpace(said) == "" && err != nil {
+		said = err.Error()
+	}
+	return &Failure{Failed, said}
+}
+
+// Commit commits everything in dir that Git does not ignore, and says the commit it is on, shortened. With nothing to
+// commit, that is the one already there.
+func Commit(ctx context.Context, dir, message string) (string, *Failure) {
+	if files, said, err := git(ctx, dir, "", "diff", "--name-only", "--diff-filter=U"); err != nil {
+		return "", failed(ctx, said, err)
+	} else if files = strings.TrimSpace(files); files != "" {
+		// `git add` would take the conflict markers for the answer.
+		return "", &Failure{CommitRefused, "These files still have conflicts:\n" + files}
+	}
+	if _, said, err := git(ctx, dir, "", "add", "-A"); err != nil {
+		return "", failed(ctx, said, err)
+	}
+	_, said, err := git(ctx, dir, "", "diff", "--cached", "--quiet")
+	var exit *exec.ExitError
+	if err != nil && (!errors.As(err, &exit) || exit.ExitCode() != 1) {
+		return "", failed(ctx, said, err)
+	}
+	_, _, merging := git(ctx, dir, "", "rev-parse", "-q", "--verify", "MERGE_HEAD")
+	if err != nil || merging == nil {
+		for _, who := range []string{"GIT_AUTHOR_IDENT", "GIT_COMMITTER_IDENT"} {
+			if _, said, err := git(ctx, dir, "", "var", who); err != nil {
+				return "", &Failure{Identity, said}
+			}
+		}
+		if _, said, err := git(ctx, dir, message, "commit", "-F", "-"); err != nil {
+			if ctx.Err() != nil {
+				return "", failed(ctx, said, err)
+			}
+			return "", &Failure{CommitRefused, said}
+		}
+	}
+	return head(ctx, dir)
+}
+
+func head(ctx context.Context, dir string) (string, *Failure) {
+	hash, said, err := git(ctx, dir, "", "rev-parse", "--short", "HEAD")
+	if err != nil {
+		return "", failed(ctx, said, err)
+	}
+	return strings.TrimSpace(hash), nil
+}
+
+var (
+	authWords = regexp.MustCompile(`(?i)authentication failed|could not read (username|password)|terminal prompts disabled|permission denied|host key verification failed|returned error: 40[13]|repository .*not found|user interaction is not allowed|cannot prompt`)
+	behind    = regexp.MustCompile(`(?i)\[rejected\]|non-fast-forward|fetch first`)
+)
+
+// Push pushes dir's HEAD to its branch on the remote, never by force, and says the commit pushed.
+func Push(ctx context.Context, dir, remote, branch string) (string, *Failure) {
+	if _, said, err := git(ctx, dir, "", "push", "-u", remote, "HEAD:refs/heads/"+branch); err != nil {
+		switch {
+		case ctx.Err() != nil:
+		case behind.MatchString(said):
+			return "", &Failure{PushRejected, said}
+		case authWords.MatchString(said):
+			return "", &Failure{PushAuth, said}
+		}
+		return "", failed(ctx, said, err)
+	}
+	return head(ctx, dir)
+}
+
+// Gh runs the gh found at Path.
+type Gh struct{ Path string }
+
+func (g Gh) run(ctx context.Context, dir, stdin string, args ...string) (string, string, error) {
+	return run(changes.Command(ctx, g.Path, dir, quietEnv, args...), stdin)
+}
+
+var signedOut = regexp.MustCompile(`(?i)gh auth login|gh auth refresh|bad credentials|http 401`)
+
+func ghFailure(ctx context.Context, said string, err error) *Failure {
+	var exit *exec.ExitError
+	switch {
+	case ctx.Err() != nil:
+	case errors.As(err, &exit) && exit.ExitCode() == 4, signedOut.MatchString(said):
+		return &Failure{GhSignedOut, said}
+	case strings.Contains(said, "Base ref must be a branch"), strings.Contains(said, "Base sha can't be blank"):
+		// Also says that there is no commit between the two: the branch that is not there comes first.
+		return &Failure{BaseMissing, said}
+	}
+	return failed(ctx, said, err)
+}
+
+// View is the branch's pull request, the open one if any; nil without one.
+func (g Gh) View(ctx context.Context, dir, branch string) (*Pull, *Failure) {
+	out, said, err := g.run(ctx, dir, "", "pr", "view", branch, "--json",
+		"number,title,url,state,mergeable,baseRefName,headRefOid,statusCheckRollup")
+	if err != nil {
+		if strings.Contains(said, "no pull requests found") {
+			return nil, nil
+		}
+		return nil, ghFailure(ctx, said, err)
+	}
+	var v struct {
+		Number            int
+		Title, URL, State string
+		Mergeable         string
+		BaseRefName       string
+		HeadRefOid        string
+		StatusCheckRollup []struct{ Status, Conclusion, State string }
+	}
+	if err := json.Unmarshal([]byte(out), &v); err != nil || v.Number < 1 {
+		return nil, &Failure{Failed, "gh's answer can't be read"}
+	}
+	p := &Pull{Number: v.Number, Title: v.Title, URL: v.URL, State: strings.ToLower(v.State), Checks: "none", Into: v.BaseRefName,
+		Head: v.HeadRefOid}
+	if p.State == "open" {
+		p.Conflict, p.settling = v.Mergeable == "CONFLICTING", v.Mergeable == "UNKNOWN"
+	}
+	running, bad := false, false
+	for _, check := range v.StatusCheckRollup {
+		// A check run has a status, then a conclusion; a commit status has a state.
+		result := check.Conclusion + check.State
+		switch {
+		case check.State == "" && check.Status != "COMPLETED", check.State == "PENDING", check.State == "EXPECTED":
+			running = true
+		case result != "SUCCESS" && result != "NEUTRAL" && result != "SKIPPED":
+			bad = true
+		}
+	}
+	switch {
+	case bad:
+		p.Checks = "failed"
+	case running:
+		p.Checks = "running"
+	case len(v.StatusCheckRollup) > 0:
+		p.Checks = "passed"
+	}
+	return p, nil
+}
+
+// settleEvery is the wait before asking GitHub again whether a new pull request conflicts. Tests shorten it.
+var settleEvery = 2 * time.Second
+
+// Open opens the pull request of dir's branch, unless it has an open one already.
+func (g Gh) Open(ctx context.Context, dir, branch, title, body, into string) (*Pull, *Failure) {
+	p, failure := g.View(ctx, dir, branch)
+	if failure != nil {
+		return nil, failure
+	}
+	if p == nil || p.State != "open" {
+		_, said, err := g.run(ctx, dir, body, "pr", "create", "--title="+title, "--base="+into, "--body-file=-")
+		if err != nil && !strings.Contains(said, "already exists") {
+			return nil, ghFailure(ctx, said, err)
+		}
+		if p, failure = g.View(ctx, dir, branch); failure != nil {
+			return nil, failure
+		}
+		if p == nil {
+			return nil, &Failure{Failed, "gh opened the pull request, but can't find it."}
+		}
+	}
+	for tries := 0; p.settling && tries < 3; tries++ {
+		select {
+		case <-ctx.Done():
+			return p, nil
+		case <-time.After(settleEvery):
+		}
+		next, failure := g.View(ctx, dir, branch)
+		if failure != nil || next == nil {
+			return p, nil
+		}
+		p = next
+	}
+	return p, nil
+}

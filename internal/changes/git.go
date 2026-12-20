@@ -8,14 +8,27 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
+	"slices"
 	"strings"
 	"time"
 )
 
-// git is a command in dir. Nothing it runs may ask anything, take a lock it can do without, or read the folder of a
-// git command this process was started from.
+// git is a command in dir that only looks: it takes no lock it can do without.
 func git(ctx context.Context, dir string, env []string, args ...string) *exec.Cmd {
-	cmd := exec.CommandContext(ctx, "git", append([]string{"-C", dir}, args...)...)
+	return Git(ctx, dir, append([]string{"GIT_OPTIONAL_LOCKS=0"}, env...), args...)
+}
+
+// Git is a git command in dir.
+func Git(ctx context.Context, dir string, env []string, args ...string) *exec.Cmd {
+	return Command(ctx, "git", dir, env, args...)
+}
+
+// Command is git or gh in dir. Nothing it runs may ask anything, or read the folder of a git command this process was
+// started from.
+func Command(ctx context.Context, program, dir string, env []string, args ...string) *exec.Cmd {
+	cmd := exec.CommandContext(ctx, program, args...)
+	cmd.Dir = dir
 	quiet(cmd)
 	cmd.WaitDelay = 2 * time.Second
 	for _, v := range os.Environ() {
@@ -26,7 +39,7 @@ func git(ctx context.Context, dir string, env []string, args ...string) *exec.Cm
 		}
 		cmd.Env = append(cmd.Env, v)
 	}
-	cmd.Env = append(cmd.Env, "GIT_TERMINAL_PROMPT=0", "GIT_OPTIONAL_LOCKS=0")
+	cmd.Env = append(cmd.Env, "GIT_TERMINAL_PROMPT=0")
 	cmd.Env = append(cmd.Env, env...)
 	return cmd
 }
@@ -107,8 +120,7 @@ func Into(ctx context.Context, dir, base string) []string {
 // Settled tells whether removing the worktree at dir loses nothing: no change that isn't committed, and no commit that
 // is neither on a remote nor on base. Files Git ignores don't count. Any doubt says no.
 func Settled(ctx context.Context, dir, base string) bool {
-	status, err := output(ctx, dir, nil, "status", "--porcelain", "--untracked-files=normal")
-	if err != nil || status != "" {
+	if !Clean(ctx, dir) {
 		return false
 	}
 	args := []string{"rev-list", "-n", "1", "HEAD", "--not", "--remotes"}
@@ -117,6 +129,63 @@ func Settled(ctx context.Context, dir, base string) bool {
 	}
 	own, err := output(ctx, dir, nil, args...)
 	return err == nil && strings.TrimSpace(own) == ""
+}
+
+// Clean tells whether dir has no change that isn't committed. Any doubt says no.
+func Clean(ctx context.Context, dir string) bool {
+	status, err := output(ctx, dir, nil, "status", "--porcelain", "--untracked-files=normal")
+	return err == nil && status == ""
+}
+
+// Remote is where branch is pushed: the remote Git would push it to, else origin, else the only one; "" without any.
+func Remote(ctx context.Context, dir, branch string) string {
+	remotes := strings.Fields(line(ctx, dir, "remote"))
+	for _, key := range []string{"branch." + branch + ".pushRemote", "remote.pushDefault", "branch." + branch + ".remote"} {
+		if name := line(ctx, dir, "config", "--get", key); slices.Contains(remotes, name) {
+			return name
+		}
+	}
+	switch {
+	case slices.Contains(remotes, "origin"):
+		return "origin"
+	case len(remotes) == 1:
+		return remotes[0]
+	}
+	return ""
+}
+
+// OnGitHub tells whether the remote is on GitHub, its own or a company's.
+func OnGitHub(ctx context.Context, dir, remote string) bool {
+	// As written, and as the member's own settings rewrite it.
+	return onGitHub(line(ctx, dir, "config", "--get", "remote."+remote+".url")) || onGitHub(line(ctx, dir, "remote", "get-url", remote))
+}
+
+var remoteHost = regexp.MustCompile(`^(?:[a-z+]+://)?(?:[^@/]+@)?([^/:]+)[:/]`)
+
+func onGitHub(url string) bool {
+	found := remoteHost.FindStringSubmatch(url)
+	if found == nil {
+		return false
+	}
+	host := strings.ToLower(found[1])
+	// `github.com-work` is an SSH alias; `github.acme.com` and `acme.ghe.com` are companies'.
+	return strings.HasPrefix(host, "github.") || strings.HasSuffix(host, ".github.com") || strings.HasSuffix(host, ".ghe.com")
+}
+
+// Pushed tells whether the remote has the branch, as far as this repository knows.
+func Pushed(ctx context.Context, dir, remote, branch string) bool {
+	return line(ctx, dir, "rev-parse", "-q", "--verify", "refs/remotes/"+remote+"/"+branch) != ""
+}
+
+// Unshipped tells whether dir has something its branch on the remote doesn't: a change, or a commit of its own.
+func Unshipped(ctx context.Context, dir, remote, branch, base string) bool {
+	if !Clean(ctx, dir) {
+		return true
+	}
+	if Pushed(ctx, dir, remote, branch) {
+		return line(ctx, dir, "rev-list", "-n", "1", "HEAD", "--not", "refs/remotes/"+remote+"/"+branch) != ""
+	}
+	return !Settled(ctx, dir, base)
 }
 
 // RemoveWorktree removes the worktree at dir, never by force; its branch stays.

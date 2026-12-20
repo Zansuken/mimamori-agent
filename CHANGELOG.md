@@ -14,6 +14,14 @@ What each `mima` release changes in what leaves the machine, and how it behaves.
   files are untouched. Once a thread is archived, deleted or 90 days without a turn, `mima serve` removes its worktree,
   with the files Git ignores there. A worktree with uncommitted changes, or commits that are neither on a remote nor on
   the base, stays. The branch always stays, and a new message makes the worktree again.
+- **Commit, push and pull request from a thread (MIM-76, decision 0088).** Only when you order it, and only for a thread
+  in its own worktree. What leaves the machine: to your own Git remote, the commit and the thread's branch, then the pull
+  request, with your `git` and `gh` sign-ins, which `mima` never reads or sends. To Mimamori: whether the remote is on
+  GitHub, the step it is at, the short hashes, your order, the pull request (number, title, address, state, checks, base,
+  conflict), and, when a step fails, the last lines `git` or `gh` said, masked. How it behaves: `git add -A` then a
+  commit, with the repository's own hooks; a push to the thread's branch, never forced and never to another branch. A
+  step may take five minutes. After each turn, `gh pr view` reads the state of the branch's pull request, whoever opened
+  it. A worktree whose pull request was merged is removed like one that is pushed.
 
 ## 0.1.27 (2026-12-20)
 

@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/Zansuken/mimamori-agent/internal/mask"
+	"github.com/Zansuken/mimamori-agent/internal/ship/fakegh"
 )
 
 // The test binary stands for `claude` when MIMA_FAKE_CLAUDE names a file: it records its arguments, folder and prompt
@@ -32,6 +33,9 @@ func TestMain(m *testing.M) {
 		_ = os.WriteFile(os.Getenv("MIMA_FAKE_PID"), []byte(fmt.Sprint(os.Getpid())), 0o600)
 		time.Sleep(60 * time.Second)
 		os.Exit(0)
+	}
+	if dir := os.Getenv("MIMA_FAKE_GH"); dir != "" && len(os.Args) > 1 && os.Args[1] == "pr" {
+		os.Exit(fakegh.Play(dir))
 	}
 	if record := os.Getenv("MIMA_FAKE_CODEX"); record != "" {
 		os.Exit(playCodex(record))
@@ -170,7 +174,13 @@ func (s *setup) open() {
 		Links:       func() []string { return s.links },
 		Claude:      os.Executable,
 		Antigravity: os.Executable,
-		Image:       s.fetch,
+		Gh: func() (string, error) {
+			if os.Getenv("MIMA_FAKE_GH") == "" {
+				return "", errors.New("no gh")
+			}
+			return os.Executable()
+		},
+		Image: s.fetch,
 		Now: func() time.Time {
 			return time.Date(2026, 12, 16, 14, 2, 0, 0, time.UTC).Add(time.Duration(s.passed.Load()))
 		},

@@ -335,8 +335,8 @@ func session(ctx context.Context, opts Options, api, token string, threads *driv
 		}
 		return nil
 	}
-	// Then each thread's latest changes the room has not stored (decision 0088).
-	reported := map[string]int{}
+	// Then each thread's latest changes, and where its ship stands, that the room has not stored (decision 0088).
+	reported, shipped := map[string]int{}, map[string]int{}
 	sendReports := func() error {
 		for _, r := range threads.Reports() {
 			if reported[r.Thread] == r.Rev {
@@ -347,6 +347,16 @@ func session(ctx context.Context, opts Options, api, token string, threads *driv
 				return err
 			}
 			reported[r.Thread] = r.Rev
+		}
+		for _, r := range threads.Ships() {
+			if shipped[r.Thread] == r.Rev {
+				continue
+			}
+			message, _ := json.Marshal(NewThreadShipState(r))
+			if err := conn.Write(ctx, string(message)); err != nil {
+				return err
+			}
+			shipped[r.Thread] = r.Rev
 		}
 		return nil
 	}
@@ -599,6 +609,11 @@ func runThreadCommand(opts Options, threads *drive.Manager, command Command) {
 		threads.Ack(command.Thread, command.Seq)
 	case "thread-changes-ack":
 		threads.AckChanges(command.Thread, command.Rev)
+	case "thread-ship":
+		opts.Log("thread %s: ship", command.Thread)
+		threads.ShipOnce(command.ID, command.Thread, command.Order)
+	case "thread-ship-ack":
+		threads.AckShip(command.Thread, command.Rev)
 	case "thread-look":
 		threads.Look(command.Thread)
 	case "thread-rest":

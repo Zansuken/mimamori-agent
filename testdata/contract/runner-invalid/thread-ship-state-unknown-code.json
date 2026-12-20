@@ -1,0 +1,29 @@
+{
+	"type": "thread-ship-state",
+	"thread": "0b9d6c1e-2f4a-4f0e-9a51-7f3c2d1e8a90",
+	"rev": 4,
+	"ship": {
+		"step": "push",
+		"commit": "a41f9c2",
+		"pushed": "a41f9c2",
+		"failure": {
+			"code": "oops",
+			"detail": ""
+		},
+		"order": {
+			"message": "Fix the flaky login test\n\nsignIn() returned too early.",
+			"title": "Fix the flaky login test",
+			"into": "dev"
+		},
+		"pull": {
+			"number": 231,
+			"title": "Fix the flaky login test",
+			"url": "https://github.com/acme/api/pull/231",
+			"state": "open",
+			"checks": "running",
+			"into": "dev",
+			"conflict": false
+		},
+		"unshipped": false
+	}
+}

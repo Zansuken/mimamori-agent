@@ -53,11 +53,13 @@ type ChangedFile struct {
 
 // Changes is packages/protocol ThreadChanges.
 type Changes struct {
-	At      string        `json:"at"`
-	Place   string        `json:"place"`
-	Branch  *string       `json:"branch"`
-	Base    *string       `json:"base"`
-	Into    []string      `json:"into"`
+	At     string   `json:"at"`
+	Place  string   `json:"place"`
+	Branch *string  `json:"branch"`
+	Base   *string  `json:"base"`
+	Into   []string `json:"into"`
+	// Pulls says its branch's remote is on GitHub, where a pull request can be opened.
+	Pulls   bool          `json:"pulls"`
 	Files   []ChangedFile `json:"files"`
 	More    int           `json:"more"`
 	Added   int           `json:"added"`
@@ -78,6 +80,11 @@ func orNull(s string) *string {
 		return nil
 	}
 	return &s
+}
+
+func isDir(path string) bool {
+	info, err := os.Stat(path)
+	return err == nil && info.IsDir()
 }
 
 // short names a thread's worktree, branch and snapshot.
@@ -157,6 +164,11 @@ func (m *Manager) report(t *thread) {
 			if ok {
 				m.offer(t, got)
 			}
+			if !t.shipping {
+				m.mu.Unlock()
+				m.follow(t, st)
+				m.mu.Lock()
+			}
 			if !t.again {
 				t.reporting = false
 				m.clean(t)
@@ -230,7 +242,7 @@ func (m *Manager) compare(st state, masker *mask.Masker) (Changes, bool) {
 	if st.Worktree {
 		c.Place = "worktree"
 	}
-	if info, err := os.Stat(st.Dir); err != nil || !info.IsDir() {
+	if !isDir(st.Dir) {
 		return Changes{}, false
 	}
 	ctx, cancel := context.WithTimeout(m.ctx, gitTime)
@@ -243,11 +255,13 @@ func (m *Manager) compare(st state, masker *mask.Masker) (Changes, bool) {
 		c.Reason = &reason
 		return c, true
 	}
-	c.Branch = orNull(masker.Text(changes.Branch(ctx, st.Dir)))
+	branch := changes.Branch(ctx, st.Dir)
+	c.Branch = orNull(masker.Text(branch))
 	from := st.From
 	if st.Worktree {
 		c.Base = orNull(st.Base)
 		c.Into = changes.Into(ctx, st.Dir, st.Base)
+		c.Pulls = changes.OnGitHub(ctx, st.Dir, changes.Remote(ctx, st.Dir, branch))
 		from = changes.Start(ctx, st.Dir, st.Base, st.From)
 	}
 	failed := reasonFailed
@@ -293,7 +307,7 @@ func (m *Manager) Sweep() {
 	now := m.opts.Now()
 	for _, id := range m.ids() {
 		t := m.threads[id]
-		if t.busy {
+		if t.busy || t.shipping {
 			continue
 		}
 		switch idle := now.Sub(time.UnixMilli(t.state.At)); {
@@ -306,10 +320,10 @@ func (m *Manager) Sweep() {
 	}
 }
 
-// clean removes what a thread at rest left on the machine, in the background, unless it works or is being compared: both
-// end by calling it again. Called with the lock held.
+// clean removes what a thread at rest left on the machine, in the background, unless it works, ships or is being
+// compared: each ends by calling it again. Called with the lock held.
 func (m *Manager) clean(t *thread) {
-	if t.state.Rest == "" || t.busy || t.reporting || t.cleaning || m.closing {
+	if t.state.Rest == "" || t.busy || t.shipping || t.reporting || t.cleaning || m.closing {
 		return
 	}
 	t.cleaning = true
@@ -320,13 +334,13 @@ func (m *Manager) clean(t *thread) {
 		t.tree.Lock()
 		defer t.tree.Unlock()
 		m.mu.Lock()
-		st, rests := t.state, !t.busy && t.state.Rest != ""
+		st, rests := t.state, !t.busy && !t.shipping && t.state.Rest != ""
 		m.mu.Unlock()
 		tidied := rests && m.tidy(t.id, st)
 		m.mu.Lock()
 		defer m.mu.Unlock()
 		t.cleaning = false
-		if !tidied || t.busy || t.state.Rest != restGone {
+		if !tidied || t.busy || t.shipping || t.state.Rest != restGone {
 			return
 		}
 		delete(m.threads, t.id)
@@ -355,7 +369,7 @@ func (m *Manager) tidy(id string, st state) bool {
 	if _, err := os.Stat(st.Dir); errors.Is(err, os.ErrNotExist) {
 		return true
 	}
-	if !changes.Settled(ctx, st.Dir, st.Base) {
+	if !changes.Settled(ctx, st.Dir, st.Base) && !m.merged(ctx, st) {
 		m.opts.Log("thread %s: its worktree stays: it holds work that is nowhere else", id)
 		return false
 	}
