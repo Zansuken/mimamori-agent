@@ -253,7 +253,11 @@ func (m *Manager) ship(ctx context.Context, t *thread, now Ship, order ShipOrder
 	}
 	return now, step(func(ctx context.Context) *ship.Failure {
 		_, body, _ := strings.Cut(strings.TrimSpace(order.Message), "\n")
-		pull, failure := ship.Gh{Path: gh}.Open(ctx, dir, branch, order.Title, strings.TrimSpace(body), order.Into)
+		at, failure := ship.Gh{Path: gh}.At(ctx, dir, remote)
+		if failure != nil {
+			return failure
+		}
+		pull, failure := at.Open(ctx, dir, branch, order.Title, strings.TrimSpace(body), order.Into)
 		if failure == nil {
 			now.Pull = m.shown(t, pull)
 		}
@@ -284,9 +288,7 @@ func (m *Manager) follow(t *thread, st state) {
 	var pull *ship.Pull
 	known := st.Ship != nil && st.Ship.Pull != nil
 	if (known || changes.Pushed(ctx, st.Dir, remote, branch)) && !slices.Contains(changes.Into(ctx, st.Dir, st.Base), branch) && changes.OnGitHub(ctx, st.Dir, remote) {
-		if gh, err := m.opts.Gh(); err == nil {
-			pull, _ = ship.Gh{Path: gh}.View(ctx, st.Dir, branch)
-		}
+		pull = m.view(ctx, st.Dir, remote, branch)
 	}
 	unshipped := changes.Unshipped(ctx, st.Dir, remote, branch, st.Base)
 	if pull != nil && pull.State == "merged" && pull.Head == changes.Head(ctx, st.Dir) && changes.Clean(ctx, st.Dir) {
@@ -318,16 +320,27 @@ func (m *Manager) follow(t *thread, st state) {
 	}
 }
 
+// view is the pull request of a branch pushed to remote; nil without one, or when gh can't say.
+func (m *Manager) view(ctx context.Context, dir, remote, branch string) *ship.Pull {
+	gh, err := m.opts.Gh()
+	if err != nil {
+		return nil
+	}
+	at, failure := ship.Gh{Path: gh}.At(ctx, dir, remote)
+	if failure != nil {
+		return nil
+	}
+	pull, _ := at.View(ctx, dir, branch)
+	return pull
+}
+
 // merged tells whether everything in the worktree went in with its pull request, however it was merged.
 func (m *Manager) merged(ctx context.Context, st state) bool {
 	if st.Ship == nil || st.Ship.Pull == nil || !changes.Clean(ctx, st.Dir) {
 		return false
 	}
-	gh, err := m.opts.Gh()
-	if err != nil {
-		return false
-	}
-	pull, _ := ship.Gh{Path: gh}.View(ctx, st.Dir, changes.Branch(ctx, st.Dir))
+	branch := changes.Branch(ctx, st.Dir)
+	pull := m.view(ctx, st.Dir, changes.Remote(ctx, st.Dir, branch), branch)
 	return pull != nil && pull.State == "merged" && pull.Head != "" && pull.Head == changes.Head(ctx, st.Dir)
 }
 

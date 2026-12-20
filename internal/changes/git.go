@@ -156,20 +156,51 @@ func Remote(ctx context.Context, dir, branch string) string {
 
 // OnGitHub tells whether the remote is on GitHub, its own or a company's.
 func OnGitHub(ctx context.Context, dir, remote string) bool {
-	// As written, and as the member's own settings rewrite it.
-	return onGitHub(line(ctx, dir, "config", "--get", "remote."+remote+".url")) || onGitHub(line(ctx, dir, "remote", "get-url", remote))
+	return GitHubRepo(ctx, dir, remote) != ""
 }
 
-var remoteHost = regexp.MustCompile(`^(?:[a-z+]+://)?(?:[^@/]+@)?([^/:]+)[:/]`)
+// GitHubRepo is the remote's repository on GitHub, as host/owner/name; "" elsewhere.
+func GitHubRepo(ctx context.Context, dir, remote string) string {
+	// As written, and as the member's own settings rewrite it.
+	if repo := gitHubRepo(line(ctx, dir, "config", "--get", "remote."+remote+".url")); repo != "" {
+		return repo
+	}
+	return gitHubRepo(line(ctx, dir, "remote", "get-url", remote))
+}
 
-func onGitHub(url string) bool {
-	found := remoteHost.FindStringSubmatch(url)
+// GitHubRepos is every repository on GitHub dir has a remote for, each once.
+func GitHubRepos(ctx context.Context, dir string) []string {
+	var repos []string
+	for _, remote := range strings.Fields(line(ctx, dir, "remote")) {
+		repo := GitHubRepo(ctx, dir, remote)
+		if repo != "" && !slices.ContainsFunc(repos, func(other string) bool { return strings.EqualFold(other, repo) }) {
+			repos = append(repos, repo)
+		}
+	}
+	return repos
+}
+
+var remoteURL = regexp.MustCompile(`^(?:[a-z+]+://)?(?:[^@/]+@)?([^/:]+)[:/](.+)$`)
+
+func gitHubRepo(url string) string {
+	found := remoteURL.FindStringSubmatch(url)
 	if found == nil {
-		return false
+		return ""
 	}
 	host := strings.ToLower(found[1])
-	// `github.com-work` is an SSH alias; `github.acme.com` and `acme.ghe.com` are companies'.
-	return strings.HasPrefix(host, "github.") || strings.HasSuffix(host, ".github.com") || strings.HasSuffix(host, ".ghe.com")
+	switch {
+	case host == "github.com", strings.HasPrefix(host, "github.com-"), strings.HasSuffix(host, ".github.com"):
+		// `github.com-work` is an SSH alias, `ssh.github.com` its other door.
+		host = "github.com"
+	case !strings.HasPrefix(host, "github.") && !strings.HasSuffix(host, ".ghe.com"):
+		// `github.acme.com` and `acme.ghe.com` are companies'.
+		return ""
+	}
+	path := strings.Split(strings.TrimSuffix(strings.Trim(found[2], "/"), ".git"), "/")
+	if len(path) < 2 {
+		return ""
+	}
+	return host + "/" + strings.Join(path[len(path)-2:], "/")
 }
 
 // Pushed tells whether the remote has the branch, as far as this repository knows.

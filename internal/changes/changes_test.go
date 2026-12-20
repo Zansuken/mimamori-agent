@@ -319,16 +319,17 @@ func TestASecretIsMaskedInEveryFile(t *testing.T) {
 	}
 }
 
-func TestOnGitHub(t *testing.T) {
-	for url, want := range map[string]bool{
-		"https://github.com/acme/api.git": true, "git@github.com:acme/api.git": true, "ssh://git@ssh.github.com:443/acme/api.git": true,
-		"git@github.com-work:acme/api.git": true, "https://github.acme.com/acme/api": true, "https://acme.ghe.com/acme/api": true,
-		"https://me:x@github.com/acme/api":  true,
-		"https://gitlab.com/github.com/api": false, "git@gitlab.com:acme/api.git": false, "/srv/github.com/api.git": false,
-		"C:/code/github.com/api": false, "": false,
+func TestGitHubRepo(t *testing.T) {
+	const ours = "github.com/acme/api"
+	for url, want := range map[string]string{
+		"https://github.com/acme/api.git": ours, "git@github.com:acme/api.git": ours, "ssh://git@ssh.github.com:443/acme/api.git": ours,
+		"git@github.com-work:acme/api.git": ours, "https://me:x@github.com/acme/api/": ours,
+		"https://github.acme.com/acme/api": "github.acme.com/acme/api", "https://acme.ghe.com/acme/api": "acme.ghe.com/acme/api",
+		"https://gitlab.com/github.com/api": "", "git@gitlab.com:acme/api.git": "", "/srv/github.com/api.git": "",
+		"C:/code/github.com/api": "", "https://github.com/acme": "", "": "",
 	} {
-		if onGitHub(url) != want {
-			t.Errorf("%q: %v", url, !want)
+		if got := gitHubRepo(url); got != want {
+			t.Errorf("%q: %q", url, got)
 		}
 	}
 }

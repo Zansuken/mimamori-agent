@@ -248,3 +248,31 @@ func TestView(t *testing.T) {
 		t.Errorf("after a merge: %+v", pull)
 	}
 }
+
+// gh's own choice among several repositories may not be the one the branch was pushed to.
+func TestThePullRequestGoesWhereTheBranchWent(t *testing.T) {
+	for name, c := range map[string]struct{ second, parent, repo, label string }{
+		"one repository":       {"", "acme/api", "", "mimamori/1"},
+		"the same, twice":      {"git@github.com:me/api.git", "", "", "mimamori/1"},
+		"another repository":   {"https://github.com/acme/other.git", "", "github.com/me/api", "mimamori/1"},
+		"a fork of the other":  {"https://github.com/Acme/API.git", "acme/api", "github.com/acme/api", "me:mimamori/1"},
+		"a fork of neither":    {"https://github.com/acme/other.git", "acme/api", "github.com/me/api", "mimamori/1"},
+		"the other, elsewhere": {"https://gitlab.com/acme/api.git", "acme/api", "", "mimamori/1"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			p, ctx := newPlace(t), context.Background()
+			p.git(p.dir, "remote", "set-url", "origin", "https://github.com/me/api.git")
+			if c.second != "" {
+				p.git(p.dir, "remote", "add", "second", c.second)
+			}
+			fakegh.Write(p.fake, fakegh.State{Parent: c.parent})
+			gh, failure := p.gh.At(ctx, p.dir, "origin")
+			ok(t, failure)
+			pull, failure := gh.Open(ctx, p.dir, "mimamori/1", "Fix it", "", "dev")
+			ok(t, failure)
+			if got := fakegh.Read(p.fake); pull.Number != 1 || got.Repo != c.repo || got.Label != c.label {
+				t.Errorf("opened in %q for %q", got.Repo, got.Label)
+			}
+		})
+	}
+}

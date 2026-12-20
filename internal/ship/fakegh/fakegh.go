@@ -17,6 +17,9 @@ type State struct {
 	Number                   int
 	Title, Body, Base, Head  string
 	State, Mergeable, Checks string
+	// Parent is the owner/name every repository is a fork of. Repo and Label are where `pr create` was told to open it,
+	// and for which branch.
+	Parent, Repo, Label string
 }
 
 func file(dir string) string { return filepath.Join(dir, "gh.json") }
@@ -48,12 +51,21 @@ func Play(dir string) int {
 	if s.Mode == "signed-out" {
 		return say(4, "To get started with GitHub CLI, please run:  gh auth login")
 	}
+	if len(args) > 2 && args[0] == "repo" && args[1] == "view" {
+		out := `{"parent":null}`
+		if owner, name, found := strings.Cut(s.Parent, "/"); found {
+			out = fmt.Sprintf(`{"parent":{"id":"R_1","name":%q,"owner":{"id":"O_1","login":%q}}}`, name, owner)
+		}
+		fmt.Println(out)
+		return 0
+	}
 	if len(args) < 2 || args[0] != "pr" || os.Getenv("GH_PROMPT_DISABLED") == "" {
 		return say(1, "unexpected: "+strings.Join(args, " "))
 	}
 	switch args[1] {
 	case "view":
-		if s.Number == 0 {
+		// As the real one: a fork's branch is found by its owner's name only.
+		if s.Number == 0 || s.Label != "" && s.Label != args[2] {
 			return say(1, `no pull requests found for branch "`+args[2]+`"`)
 		}
 		checks := json.RawMessage(s.Checks)
@@ -72,13 +84,19 @@ func Play(dir string) int {
 			return say(1, "pull request create failed: GraphQL: No commits between dev and mimamori/1 (createPullRequest)")
 		}
 		body, _ := io.ReadAll(os.Stdin)
-		next := State{Number: s.Number + 1, Body: string(body), State: "OPEN", Mergeable: "MERGEABLE"}
+		next := State{Number: s.Number + 1, Body: string(body), State: "OPEN", Mergeable: "MERGEABLE", Parent: s.Parent}
 		for _, arg := range args[2:] {
 			if value, ok := strings.CutPrefix(arg, "--title="); ok {
 				next.Title = value
 			}
 			if value, ok := strings.CutPrefix(arg, "--base="); ok {
 				next.Base = value
+			}
+			if value, ok := strings.CutPrefix(arg, "--head="); ok {
+				next.Label = value
+			}
+			if value, ok := strings.CutPrefix(arg, "--repo="); ok {
+				next.Repo = value
 			}
 		}
 		head, _ := exec.Command("git", "rev-parse", "HEAD").Output()

@@ -13,6 +13,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"runtime"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -171,7 +172,62 @@ func Push(ctx context.Context, dir, remote, branch string) (string, *Failure) {
 }
 
 // Gh runs the gh found at Path.
-type Gh struct{ Path string }
+type Gh struct {
+	Path string
+	// repo is where the pull requests go, as host/owner/name, and owner whose fork the branch is on: see At.
+	repo, owner string
+}
+
+// At is gh for the branches pushed to remote. With one repository on GitHub, gh finds it by itself. With several, its
+// own choice may be another than the one pushed to, so it is told: the repository pushed to, or, when that is a fork of
+// another of them, that one.
+func (g Gh) At(ctx context.Context, dir, remote string) (Gh, *Failure) {
+	repos := changes.GitHubRepos(ctx, dir)
+	if len(repos) < 2 {
+		return g, nil
+	}
+	g.repo = changes.GitHubRepo(ctx, dir, remote)
+	out, said, err := g.run(ctx, dir, "", "repo", "view", g.repo, "--json", "parent")
+	if err != nil {
+		return g, ghFailure(ctx, said, err)
+	}
+	var v struct {
+		Parent *struct {
+			Name  string
+			Owner struct{ Login string }
+		}
+	}
+	if err := json.Unmarshal([]byte(out), &v); err != nil {
+		return g, &Failure{Failed, "gh's answer can't be read"}
+	}
+	if v.Parent == nil {
+		return g, nil
+	}
+	host, rest, _ := strings.Cut(g.repo, "/")
+	parent := host + "/" + v.Parent.Owner.Login + "/" + v.Parent.Name
+	if slices.ContainsFunc(repos, func(repo string) bool { return strings.EqualFold(repo, parent) }) {
+		g.owner, _, _ = strings.Cut(rest, "/")
+		g.repo = parent
+	}
+	return g, nil
+}
+
+// label names the branch as gh knows it from the repository it goes to.
+func (g Gh) label(branch string) string {
+	if g.owner != "" {
+		return g.owner + ":" + branch
+	}
+	return branch
+}
+
+// pr runs `gh pr`, in the repository At chose.
+func (g Gh) pr(ctx context.Context, dir, stdin string, args ...string) (string, string, error) {
+	args = append([]string{"pr"}, args...)
+	if g.repo != "" {
+		args = append(args, "--repo="+g.repo)
+	}
+	return g.run(ctx, dir, stdin, args...)
+}
 
 func (g Gh) run(ctx context.Context, dir, stdin string, args ...string) (string, string, error) {
 	return run(changes.Command(ctx, g.Path, dir, quietEnv, args...), stdin)
@@ -194,7 +250,7 @@ func ghFailure(ctx context.Context, said string, err error) *Failure {
 
 // View is the branch's pull request, the open one if any; nil without one.
 func (g Gh) View(ctx context.Context, dir, branch string) (*Pull, *Failure) {
-	out, said, err := g.run(ctx, dir, "", "pr", "view", branch, "--json",
+	out, said, err := g.pr(ctx, dir, "", "view", g.label(branch), "--json",
 		"number,title,url,state,mergeable,baseRefName,headRefOid,statusCheckRollup")
 	if err != nil {
 		if strings.Contains(said, "no pull requests found") {
@@ -250,7 +306,7 @@ func (g Gh) Open(ctx context.Context, dir, branch, title, body, into string) (*P
 		return nil, failure
 	}
 	if p == nil || p.State != "open" {
-		_, said, err := g.run(ctx, dir, body, "pr", "create", "--title="+title, "--base="+into, "--body-file=-")
+		_, said, err := g.pr(ctx, dir, body, "create", "--title="+title, "--base="+into, "--head="+g.label(branch), "--body-file=-")
 		if err != nil && !strings.Contains(said, "already exists") {
 			return nil, ghFailure(ctx, said, err)
 		}
