@@ -89,6 +89,62 @@ func TestParseThreadCommands(t *testing.T) {
 	}
 }
 
+const commandID = "6f0f3f0c-58a4-4c39-9d0e-0c8f6d0a4b17"
+
+// Ironclad rule 5: the confirmation is the fixture packages/protocol checks, and holds two ids only.
+func TestThreadConfirmMatchesTheContract(t *testing.T) {
+	cmd, err := ParseCommand(`{"type":"thread-stop","thread":"` + threadID + `","command":"` + commandID + `"}`)
+	if err != nil || cmd.ID != commandID {
+		t.Fatalf("stop %+v %v", cmd, err)
+	}
+	got, _ := json.Marshal(NewThreadConfirm(cmd))
+	raw, err := os.ReadFile(filepath.Join(contract, "runner", "thread-confirm.expected.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var want bytes.Buffer
+	if err := json.Compact(&want, raw); err != nil || string(got) != want.String() {
+		t.Errorf("got %s\nwant %s", got, want.String())
+	}
+}
+
+// A command is confirmed once taken; sent again after a reconnect, its confirmation lost, it is confirmed and runs
+// nothing (decision 0086). One without an id, from an older server, is not confirmed.
+func TestACommandIsConfirmedAndRunsOnce(t *testing.T) {
+	h := newHarness(t, "mimr_one")
+	h.stopAfter = 2
+	send := `{"type":"thread-send","thread":"` + threadID + `","command":"` + commandID + `","text":"Go on","model":"default","mode":"plan"}`
+	plain := `{"type":"thread-mode","thread":"` + threadID + `","mode":"plan"}`
+	confirmed := `{"type":"thread-confirm","thread":"` + threadID + `","command":"` + commandID + `"}`
+	first, second := newFakeConn(), newFakeConn()
+	h.next = func(n int) (Conn, int, error) {
+		conn := map[int]*fakeConn{1: first, 2: second}[n]
+		if conn == nil {
+			return nil, 0, errors.New("down")
+		}
+		go func() {
+			conn.reads <- readResult{text: plain}
+			conn.reads <- readResult{text: send}
+			waitFor(t, func() bool {
+				return countPrefix(conn.wrote(), confirmed) == 1 && countPrefix(conn.wrote(), `{"type":"thread-entry"`) >= 2
+			})
+			conn.reads <- readResult{err: errors.New("network gone")}
+		}()
+		return conn, 0, nil
+	}
+	if err := h.run(); err != nil {
+		t.Fatal(err)
+	}
+	for _, conn := range []*fakeConn{first, second} {
+		if n := countPrefix(conn.wrote(), `{"type":"thread-confirm"`); n != 1 {
+			t.Errorf("%d confirmations", n)
+		}
+		if n := countPrefix(conn.wrote(), `{"type":"thread-entry"`); n != 2 {
+			t.Errorf("%d entries: the message ran again", n)
+		}
+	}
+}
+
 // A thread started over the channel sends its entries while connected; entries not acked go again after the next
 // hello, and an ack drops them.
 func TestThreadEntriesTravelAndResendAfterHello(t *testing.T) {

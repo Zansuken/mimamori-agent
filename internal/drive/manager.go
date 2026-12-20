@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -66,11 +67,19 @@ type state struct {
 	Session string `json:"session,omitempty"`
 	// Lost is a thread this machine did not know when a message came for it.
 	Lost bool `json:"lost,omitempty"`
+	// Handled are the ids of the last messages and stops taken (decision 0086): one that comes again runs nothing. A
+	// message still in the queue is not among them: the queue goes with the daemon, so it may come again.
+	Handled []string `json:"handled,omitempty"`
 }
+
+// maxHandled bounds Handled: the room sends a command again within seconds only, the member a little later.
+const maxHandled = 64
 
 type message struct {
 	text, model, mode string
 	images            []Image
+	// command is the id it came with, if any.
+	command string
 }
 
 type thread struct {
@@ -178,6 +187,26 @@ func Open(opts Options) (*Manager, error) {
 	return m, nil
 }
 
+// handled tells whether the thread took the message or stop with this id, or holds it in its queue.
+func (t *thread) handled(command string) bool {
+	if command == "" {
+		return false
+	}
+	return slices.Contains(t.state.Handled, command) ||
+		slices.ContainsFunc(t.queue, func(msg message) bool { return msg.command == command })
+}
+
+// take remembers the id, on disk with the next save.
+func (t *thread) take(command string) {
+	if command == "" {
+		return
+	}
+	t.state.Handled = append(t.state.Handled, command)
+	if extra := len(t.state.Handled) - maxHandled; extra > 0 {
+		t.state.Handled = slices.Delete(t.state.Handled, 0, extra)
+	}
+}
+
 // Changed is signalled when an entry is added: Pending then holds it.
 func (m *Manager) Changed() <-chan struct{} { return m.changed }
 
@@ -231,11 +260,16 @@ func (m *Manager) StartAgent(agent, id, path string, worktree bool, prompt, mode
 	}
 	t := &thread{id: id, state: state{Agent: agent, Path: path, Worktree: worktree}}
 	m.threads[id] = t
-	m.begin(t, message{prompt, model, mode, images})
+	m.begin(t, message{text: prompt, model: model, mode: mode, images: images})
 }
 
 // Send is the member's next message: it waits for the running turn if any, else starts a turn.
 func (m *Manager) Send(id, text, model, mode string, images ...Image) {
+	m.SendOnce("", id, text, model, mode, images...)
+}
+
+// SendOnce is Send for a message that came with the command's id: one already taken runs nothing.
+func (m *Manager) SendOnce(command, id, text, model, mode string, images ...Image) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	if m.closing {
@@ -246,31 +280,48 @@ func (m *Manager) Send(id, text, model, mode string, images ...Image) {
 		t = &thread{id: id, state: state{Lost: true}}
 		m.threads[id] = t
 	}
-	if t.busy {
-		t.queue = append(t.queue, message{text, model, mode, images})
+	if t.handled(command) {
+		m.opts.Log("thread %s: message already taken", id)
 		return
 	}
-	m.begin(t, message{text, model, mode, images})
+	msg := message{text: text, model: model, mode: mode, images: images, command: command}
+	if t.busy {
+		t.queue = append(t.queue, msg)
+		return
+	}
+	// Kept on disk with the turn's start: a crash loses both or neither.
+	t.take(command)
+	m.begin(t, msg)
 }
 
 // Stop ends the thread's running turn, `stopped`, and drops the messages waiting after it.
 // With nothing running, a start or a message may have been lost on the way while the room counts the thread working:
 // the thread is told its turn stopped, so the member can always end it.
-func (m *Manager) Stop(id string) {
+func (m *Manager) Stop(id string) { m.StopOnce("", id) }
+
+// StopOnce is Stop with the command's id: one already taken never ends a turn started since.
+func (m *Manager) StopOnce(command, id string) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	if m.closing {
 		return
 	}
 	t, ok := m.threads[id]
+	if ok && t.handled(command) {
+		m.opts.Log("thread %s: stop already taken", id)
+		return
+	}
 	if ok && t.busy {
+		t.take(command)
 		m.stop(t)
+		m.save(t)
 		return
 	}
 	if !ok {
 		t = &thread{id: id, state: state{Lost: true}}
 		m.threads[id] = t
 	}
+	t.take(command)
 	m.emit(t, turnEntry(m.opts.Now(), StatusStopped, ""))
 }
 
@@ -279,6 +330,10 @@ func (m *Manager) stop(t *thread) {
 		return
 	}
 	t.stopping = true
+	// Dropped for good: one of them that comes again must not run after the stop.
+	for _, msg := range t.queue {
+		t.take(msg.command)
+	}
 	t.queue = nil
 	if t.cancel != nil {
 		t.cancel()
@@ -382,8 +437,10 @@ func (m *Manager) run(t *thread, msg message) {
 		}
 		m.emit(t, turnEntry(m.opts.Now(), status, failure))
 		m.opts.Log("thread %s: turn %s", t.id, status)
-		if len(t.queue) == 0 || t.stopping {
-			t.busy, t.stopping, t.queue = false, false, nil
+		// Stop emptied the queue: what is there came after it, and runs.
+		t.stopping = false
+		if len(t.queue) == 0 {
+			t.busy, t.queue = false, nil
 			t.state.Running = false
 			m.save(t)
 			m.mu.Unlock()
@@ -391,6 +448,8 @@ func (m *Manager) run(t *thread, msg message) {
 		}
 		msg, t.queue = t.queue[0], t.queue[1:]
 		t.mode = msg.mode
+		t.take(msg.command)
+		m.save(t)
 		m.mu.Unlock()
 	}
 }

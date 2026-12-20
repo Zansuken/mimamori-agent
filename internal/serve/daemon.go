@@ -411,6 +411,13 @@ func session(ctx context.Context, opts Options, api, token string, threads *driv
 			default:
 				// Each returns at once: the turns run off the loop, so a ping is never late.
 				runThreadCommand(opts, threads, command)
+				if command.ID != "" {
+					// Taken, now or the first time it came: the room stops waiting. Lost, it sends the command again.
+					message, _ := json.Marshal(NewThreadConfirm(command))
+					if err := conn.Write(ctx, string(message)); err != nil {
+						return err
+					}
+				}
 			}
 		case <-threads.Changed():
 			if err := sendEntries(); err != nil {
@@ -498,7 +505,9 @@ func (r *report[T]) done() {
 	}
 }
 
-// runThreadCommand hands a driven thread's command to the manager, logging only its type and thread.
+// runThreadCommand hands a driven thread's command to the manager, logging only its type and thread. One that comes again
+// changes nothing: a start by its thread's id, a message or a stop by the command's, an answer by its request's, and a
+// mode is the same mode.
 func runThreadCommand(opts Options, threads *drive.Manager, command Command) {
 	switch command.Type {
 	case "thread-start":
@@ -506,10 +515,10 @@ func runThreadCommand(opts Options, threads *drive.Manager, command Command) {
 		threads.StartAgent(command.Agent, command.Thread, command.Path, command.Worktree, command.Text, command.Model, command.Mode, command.Images...)
 	case "thread-send":
 		opts.Log("thread %s: send", command.Thread)
-		threads.Send(command.Thread, command.Text, command.Model, command.Mode, command.Images...)
+		threads.SendOnce(command.ID, command.Thread, command.Text, command.Model, command.Mode, command.Images...)
 	case "thread-stop":
 		opts.Log("thread %s: stop", command.Thread)
-		threads.Stop(command.Thread)
+		threads.StopOnce(command.ID, command.Thread)
 	case "thread-answer":
 		opts.Log("thread %s: answer", command.Thread)
 		threads.Answer(command.Thread, command.Approval, command.Approve, command.Always)

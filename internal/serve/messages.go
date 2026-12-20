@@ -39,8 +39,10 @@ type Command struct {
 	// Project is a logo's: which linked project; Hash is the SHA-256 of the copy the room holds, empty for none.
 	Project string
 	Hash    string
-	// Thread is a thread command's thread.
+	// Thread is a thread command's thread, and ID the command's own (decision 0086): confirmed once it is taken. Empty
+	// from a server that does not wait for that, and on a thread-ack.
 	Thread string
+	ID     string
 	// Agent, Path and Worktree are a thread-start's. An absent agent is Claude Code.
 	Agent    string
 	Path     string
@@ -148,11 +150,24 @@ func NewThreadEntry(n drive.Numbered) ThreadEntry {
 	return ThreadEntry{Type: "thread-entry", Thread: n.Thread, Seq: n.Seq, Entry: n.Entry}
 }
 
+// ThreadConfirm tells the room that a thread's command is taken (decision 0086).
+type ThreadConfirm struct {
+	Type    string `json:"type"`
+	Thread  string `json:"thread"`
+	Command string `json:"command"`
+}
+
+// NewThreadConfirm confirms a command by its id.
+func NewThreadConfirm(command Command) ThreadConfirm {
+	return ThreadConfirm{Type: "thread-confirm", Thread: command.Thread, Command: command.ID}
+}
+
 func parseThreadCommand(kind, text string) (Command, error) {
 	// Pointers tell a field left out from its zero value: zod requires each.
 	var v struct {
 		Type     string  `json:"type"`
 		Thread   *string `json:"thread"`
+		Command  *string `json:"command"`
 		Path     *string `json:"path"`
 		Worktree *bool   `json:"worktree"`
 		Prompt   *string `json:"prompt"`
@@ -178,6 +193,12 @@ func parseThreadCommand(kind, text string) (Command, error) {
 		return Command{}, errors.New("not a thread id")
 	}
 	cmd := Command{Type: kind, Thread: *v.Thread}
+	if v.Command != nil {
+		if kind == "thread-ack" || !drive.ValidID(*v.Command) {
+			return Command{}, errors.New("not a command id")
+		}
+		cmd.ID = *v.Command
+	}
 	// Which fields each type carries, and nothing else.
 	has := map[string]bool{"path": v.Path != nil, "worktree": v.Worktree != nil, "prompt": v.Prompt != nil,
 		"text": v.Text != nil, "model": v.Model != nil, "mode": v.Mode != nil, "seq": v.Seq != nil,

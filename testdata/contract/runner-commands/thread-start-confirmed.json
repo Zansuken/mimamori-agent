@@ -1,0 +1,10 @@
+{
+	"type": "thread-start",
+	"thread": "0b9d6c1e-2f4a-4f0e-9a51-7f3c2d1e8a90",
+	"path": "~/code/api",
+	"worktree": false,
+	"prompt": "Fix the flaky login test",
+	"model": "default",
+	"mode": "plan",
+	"command": "6f0f3f0c-58a4-4c39-9d0e-0c8f6d0a4b17"
+}

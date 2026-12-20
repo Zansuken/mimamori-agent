@@ -2,6 +2,14 @@
 
 What each `mima` release changes in what leaves the machine, and how it behaves.
 
+## 0.1.27 (2026-12-20)
+
+- **The machine confirms each command of a driven thread (MIM-84, decision 0086).** What leaves the machine: for each
+  start, message, stop, answer or mode it takes, the thread's id and the command's, both made by Mimamori. How it
+  behaves: a command lost on the way is sent again when `mima serve` reconnects within 15 seconds, and one that comes
+  twice runs once. `~/.mimamori/threads/<id>.json` keeps the ids of the last messages and stops taken. A message sent
+  right after a stop, while the stopped turn still ends, now runs instead of being dropped.
+
 ## 0.1.26 (2026-12-20)
 
 - **Pi finds the repository's MCP tools (MIM-98).** Nothing new leaves the machine. How it behaves:
