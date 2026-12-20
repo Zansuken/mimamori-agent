@@ -23,7 +23,7 @@ What each `mima` release changes in what leaves the machine, and how it behaves.
   step may take five minutes. After each turn, `gh pr view` reads the state of the branch's pull request, whoever opened
   it. A worktree whose pull request was merged is removed like one that is pushed.
 
-## 0.1.27 (2026-12-20)
+## 0.1.27 (never published: these changes ship in 0.1.28)
 
 - **The machine confirms each command of a driven thread (MIM-84, decision 0086).** What leaves the machine: for each
   start, message, stop, answer or mode it takes, the thread's id and the command's, both made by Mimamori. How it
@@ -36,7 +36,7 @@ What each `mima` release changes in what leaves the machine, and how it behaves.
   which tool and on which file) and how many characters it has so far, every 2 seconds at most. Never the words before
   they are written, and never the words of a thought. Mimamori shows it to you and keeps nothing of it.
 
-## 0.1.26 (2026-12-20)
+## 0.1.26 (never published: these changes ship in 0.1.28)
 
 - **Pi finds the repository's MCP tools (MIM-98).** Nothing new leaves the machine. How it behaves:
   `~/.mimamori/pi/claude-compat.ts` now tells Pi that MCP tools are called from a `codemode` script rather than listed
