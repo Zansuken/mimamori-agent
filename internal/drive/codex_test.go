@@ -230,7 +230,7 @@ func TestACodexTurnBecomesEntries(t *testing.T) {
 	if e := entries[3]; e.Output != "token [masked]" || !e.IsError {
 		t.Errorf("a command that failed %+v", e)
 	}
-	if e := entries[4]; e.Name != "Edit" || e.Summary != filepath.Join("src", "login.ts")+" and 1 more" {
+	if e := entries[4]; e.Name != "Edit" || e.Summary != "src/login.ts and 1 more" {
 		t.Errorf("file change %+v", e)
 	}
 	if e := entries[5]; !strings.Contains(e.Output, "-a\n+b") || strings.Contains(e.Output, "SECRET") {

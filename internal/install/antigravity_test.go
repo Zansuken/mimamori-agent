@@ -42,7 +42,7 @@ func TestInstallAddsAntigravitysHookOnce(t *testing.T) {
 		t.Errorf("output:\n%s", out)
 	}
 	entry := readAgyHooks(t, m)["mimamori"]
-	want := BinPath(m.home, "darwin") + " hook --via antigravity"
+	want := hookBin(m.home) + " hook --via antigravity"
 	if len(entry) != 5 {
 		t.Errorf("events: %v", entry)
 	}
