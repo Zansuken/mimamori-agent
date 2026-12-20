@@ -155,6 +155,16 @@ export function mcpServers(root: string): Record<string, object> {
 	return found
 }
 
+/** How to call MCP tools in Pi, which keeps them out of the model's tool list (MIM-98). */
+export function mcpNote(servers: string[]): string {
+	const lines = [
+		"MCP tools are not in your tool list: that does not mean they are missing. Call them from a `codemode` script, including each one a skill or doc names as `mcp__server__tool`: `tools.mcp__<server>__<tool>(args)`, where any character that is not a letter, a digit or `_` becomes `_`.",
+		`To see a server's tools and their arguments, run the script \`return await api("${servers[0] ?? "<server>"}")\`.`,
+	]
+	if (servers.length > 0) lines.push(`MCP servers of this project: ${servers.join(", ")}.`)
+	return lines.join(" ")
+}
+
 type Agent = { name: string; description: string; tools: string[]; model?: string; prompt: string }
 
 /** A `.claude/agents/*.md` file: frontmatter name, description, tools and model, then its instructions. */
@@ -209,7 +219,8 @@ function agents(root: string): Agent[] {
 function runAgent(agent: Agent, task: string, cwd: string, model: string | undefined, signal?: AbortSignal) {
 	const dir = mkdtempSync(join(tmpdir(), "pi-subagent-"))
 	const promptPath = join(dir, "prompt.md")
-	writeFileSync(promptPath, agent.prompt)
+	const note = agent.tools.includes("codemode") ? `\n\n${mcpNote([])}` : ""
+	writeFileSync(promptPath, agent.prompt + note)
 	const args = ["--mode", "json", "-p", "--no-session", "--tools", agent.tools.join(",")]
 	const chosen = agent.model ?? model
 	if (chosen) args.push("--model", chosen)
@@ -269,12 +280,14 @@ export default function (pi: any) {
 	loaded.__claudeCompat = true
 	let root = projectRoot(process.cwd())
 	let sessionContext = ""
+	const servers: string[] = []
 
 	// A server of the same name in Pi's own mcp.json wins. Sign-in is Pi's, by name and URL: `pi mcp login <name>`.
 	if (typeof pi.registerMcpServer === "function")
 		for (const [name, config] of Object.entries(mcpServers(root))) {
 			try {
 				pi.registerMcpServer(name, config)
+				servers.push(name)
 			} catch {
 				// An invalid entry is left out.
 			}
@@ -300,7 +313,8 @@ export default function (pi: any) {
 	pi.on("before_agent_start", (event: any) => {
 		const lines = [
 			"This project keeps its Claude Code setup in .claude/: its skills are your skills, the `subagent` tool runs its agents (.claude/agents) in a fresh context, `ask_user` stands for AskUserQuestion, and its hooks run before your tool calls.",
-			"In a skill or doc written for Claude Code, read `Agent`/`Task` as the `subagent` tool, `AskUserQuestion` as `ask_user`, and `mcp__server__tool` as that MCP tool.",
+			"In a skill or doc written for Claude Code, read `Agent`/`Task` as the `subagent` tool and `AskUserQuestion` as `ask_user`.",
+			mcpNote(servers),
 		]
 		if (process.env.MIMAMORI_THREAD)
 			lines.push(

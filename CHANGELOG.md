@@ -2,6 +2,13 @@
 
 What each `mima` release changes in what leaves the machine, and how it behaves.
 
+## 0.1.26 (2026-12-20)
+
+- **Pi finds the repository's MCP tools (MIM-98).** Nothing new leaves the machine. How it behaves:
+  `~/.mimamori/pi/claude-compat.ts` now tells Pi that MCP tools are called from a `codemode` script rather than listed
+  among its tools, how to look up their arguments, and which servers the repository's `.mcp.json` brings. A project
+  agent that uses MCP tools is told how to call them too.
+
 ## 0.1.25 (2026-12-19)
 
 - **Codex threads (MIM-97, decision 0083).** What leaves the machine: for a thread you start with Codex, the same
