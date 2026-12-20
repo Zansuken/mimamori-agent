@@ -72,6 +72,35 @@ func TestAPiStepSaysWhatItWrites(t *testing.T) {
 	}
 }
 
+// Pi may write several parts of a reply in turn: each keeps its own count, tool and file.
+func TestPartsWrittenInTurnKeepTheirOwnProgress(t *testing.T) {
+	s := newPiSetup(t)
+	th := &thread{id: id, state: state{Agent: AgentPi, Next: 3}}
+	s.m.mu.Lock()
+	s.m.threads[id] = th
+	s.m.mu.Unlock()
+	turn := &piTurn{m: s.m, t: th, dir: s.folder, calls: map[string]*piCall{}}
+	for i, step := range []struct {
+		event string
+		want  Progress
+	}{
+		{`"type":"text_start","contentIndex":0`, Progress{Doing: DoingReply}},
+		{`"type":"text_delta","contentIndex":0,"delta":"abc"`, Progress{Doing: DoingReply, Chars: 3}},
+		{`"type":"toolcall_start","contentIndex":1,"toolName":"edit"`, Progress{Doing: DoingTool, Tool: "edit"}},
+		{`"type":"toolcall_start","contentIndex":2,"toolName":"read"`, Progress{Doing: DoingTool, Tool: "read"}},
+		{`"type":"toolcall_delta","contentIndex":1,"delta":"{\"path\":\"a"`, Progress{Doing: DoingTool, Tool: "edit", Chars: 10}},
+		{`"type":"toolcall_delta","contentIndex":2,"delta":"{\"path\":\"b.ts\""`, Progress{Doing: DoingTool, Tool: "read", Summary: "b.ts", Chars: 14}},
+		{`"type":"toolcall_delta","contentIndex":1,"delta":".ts\""`, Progress{Doing: DoingTool, Tool: "edit", Summary: "a.ts", Chars: 14}},
+		{`"type":"text_delta","contentIndex":0,"delta":"de"`, Progress{Doing: DoingReply, Chars: 5}},
+	} {
+		turn.line([]byte(`{"type":"message_update","assistantMessageEvent":{` + step.event + `}}`))
+		step.want.Thread, step.want.Seq = id, 3
+		if all := s.m.Progress(); len(all) != 1 || all[0] != step.want {
+			t.Errorf("event %d: %+v, want %+v", i, all, step.want)
+		}
+	}
+}
+
 func TestPathSoFar(t *testing.T) {
 	for args, want := range map[string]string{
 		`{"path":"a.ts"`:                             "a.ts",

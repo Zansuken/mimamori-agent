@@ -239,7 +239,14 @@ type piTurn struct {
 	// refused why it did not take the prompt.
 	settled, aborted bool
 	failure, refused string
-	// args is the start of the call being written.
+	// parts are those of the reply being written, by their place in it: Pi may write them in turn.
+	parts map[int]*piPart
+}
+
+// piPart is a text, a thought or a call being written.
+type piPart struct {
+	progress Progress
+	// args is the start of a call's arguments, until they name its file.
 	args []byte
 }
 
@@ -269,6 +276,7 @@ type piRecord struct {
 	// What a reply being written adds (message_update): a piece of text, of a thought or of a call's arguments.
 	Update struct {
 		Type  string `json:"type"`
+		Index int    `json:"contentIndex"`
 		Tool  string `json:"toolName"`
 		Delta string `json:"delta"`
 	} `json:"assistantMessageEvent"`
@@ -341,9 +349,10 @@ func (p *piTurn) line(raw []byte) bool {
 		}
 	case "turn_start":
 		// Pi asks its model: nothing comes until it has read the whole context.
+		p.parts = nil
 		m.writing(t, Progress{Doing: DoingReading})
 	case "message_update":
-		p.update(r.Update.Type, r.Update.Tool, r.Update.Delta)
+		p.update(r.Update.Type, r.Update.Index, r.Update.Tool, r.Update.Delta)
 	case "message_end":
 		p.message(r.Message)
 	case "tool_execution_start":
@@ -361,35 +370,37 @@ func (p *piTurn) line(raw []byte) bool {
 
 // update counts what Pi's reply adds, and says what it is: its words go nowhere before the reply ends. Called with the
 // lock held.
-func (p *piTurn) update(kind, tool, delta string) {
+func (p *piTurn) update(kind string, index int, tool, delta string) {
 	what, step, _ := strings.Cut(kind, "_")
 	doing := map[string]string{"thinking": DoingThinking, "text": DoingReply, "toolcall": DoingTool}[what]
 	if doing == "" || step != "start" && step != "delta" {
 		return
 	}
-	var now Progress
+	part := p.parts[index]
 	if step == "start" {
-		now = Progress{Doing: doing}
-		p.args = nil
+		part = &piPart{progress: Progress{Doing: doing}}
 		if doing == DoingTool {
-			if now.Tool = tool; tool == "" || len(tool) > maxToolName {
-				now.Tool = "a tool"
+			if part.progress.Tool = tool; tool == "" || len(tool) > maxToolName {
+				part.progress.Tool = "a tool"
 			}
 		}
+		if p.parts == nil {
+			p.parts = map[int]*piPart{}
+		}
+		p.parts[index] = part
 	} else {
-		if p.t.progress == nil || p.t.progress.Doing != doing {
+		if part == nil || part.progress.Doing != doing {
 			return
 		}
-		now = *p.t.progress
-		now.Chars += Length(delta)
-		if doing == DoingTool && now.Summary == "" && len(p.args) < maxProgressArgs {
-			p.args = append(p.args, delta...)
-			if path := pathSoFar(p.args); path != "" {
-				now.Summary = cut(p.t.masker.Text(firstLine(relative(path, p.dir))), MaxSummary)
+		part.progress.Chars += Length(delta)
+		if doing == DoingTool && part.progress.Summary == "" && len(part.args) < maxProgressArgs {
+			part.args = append(part.args, delta...)
+			if path := pathSoFar(part.args); path != "" {
+				part.progress.Summary = cut(p.t.masker.Text(firstLine(relative(path, p.dir))), MaxSummary)
 			}
 		}
 	}
-	p.m.writing(p.t, now)
+	p.m.writing(p.t, part.progress)
 }
 
 // message is a reply of Pi's, once ended: its text, and why it failed if it did. Called with the lock held.
@@ -397,7 +408,7 @@ func (p *piTurn) message(msg piMessage) {
 	if msg.Role != "assistant" {
 		return
 	}
-	p.t.progress = nil
+	p.t.progress, p.parts = nil, nil
 	var texts []string
 	for _, part := range msg.Content {
 		if part.Type == "text" && strings.TrimSpace(part.Text) != "" {
