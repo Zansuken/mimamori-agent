@@ -2,7 +2,7 @@
 
 What each `mima` release changes in what leaves the machine, and how it behaves.
 
-## 0.1.28 (not released)
+## 0.1.28 (2026-12-20)
 
 - **A driven thread's changes (MIM-76, decision 0088).** What leaves the machine: after each turn of a thread you drive,
   and when you open its changes in Mimamori, the branch it works on, its base, the repository's default branch, and each
