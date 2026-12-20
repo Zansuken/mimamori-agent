@@ -25,6 +25,8 @@ const (
 	// after its last ping).
 	PingEvery = 30 * time.Second
 	PongWait  = 10 * time.Second
+	// ProgressEvery is the least time between two looks at what the threads' steps are writing (decision 0087).
+	ProgressEvery = 2 * time.Second
 )
 
 // Conn is one open channel: text messages each way.
@@ -55,6 +57,8 @@ type Options struct {
 	Jitter    func(d time.Duration) time.Duration
 	PingEvery time.Duration
 	PongWait  time.Duration
+	// ProgressEvery is a seam too.
+	ProgressEvery time.Duration
 	// Scan lists the machine's Git folders (decision 0071): its declared folders, else its home folder.
 	Scan func() gitfolders.Report
 	// Claude finds the member's `claude` for driven threads (decision 0072).
@@ -219,6 +223,9 @@ func withDefaults(opts Options) Options {
 	if opts.PongWait == 0 {
 		opts.PongWait = PongWait
 	}
+	if opts.ProgressEvery == 0 {
+		opts.ProgressEvery = ProgressEvery
+	}
 	if opts.Replaced == nil {
 		opts.Replaced = func() bool { return false }
 	}
@@ -320,6 +327,18 @@ func session(ctx context.Context, opts Options, api, token string, threads *driv
 	if err := sendEntries(); err != nil {
 		return err
 	}
+
+	// What the steps are writing, seldom enough to cost nothing. shown is what the room was last told of each thread: it
+	// keeps nothing, so each ping makes it told again, for a page opened meanwhile.
+	shown := map[string]drive.Progress{}
+	var progressDue <-chan time.Time
+	var progressAt time.Time
+	showProgress := func() {
+		if progressDue == nil {
+			progressDue = time.After(opts.ProgressEvery - time.Since(progressAt))
+		}
+	}
+	showProgress()
 
 	reads := make(chan readResult, 1)
 	go func() {
@@ -423,6 +442,20 @@ func session(ctx context.Context, opts Options, api, token string, threads *driv
 			if err := sendEntries(); err != nil {
 				return err
 			}
+		case <-threads.Progressed():
+			showProgress()
+		case <-progressDue:
+			progressDue, progressAt = nil, time.Now()
+			for _, p := range threads.Progress() {
+				if shown[p.Thread] == p {
+					continue
+				}
+				message, _ := json.Marshal(NewThreadProgress(p))
+				if err := conn.Write(ctx, string(message)); err != nil {
+					return err
+				}
+				shown[p.Thread] = p
+			}
 		case answer := <-logos:
 			message, _ := json.Marshal(answer)
 			if err := conn.Write(ctx, string(message)); err != nil {
@@ -459,6 +492,8 @@ func session(ctx context.Context, opts Options, api, token string, threads *driv
 			if err := conn.Write(ctx, ping); err != nil {
 				return err
 			}
+			clear(shown)
+			showProgress()
 			if pongDue == nil {
 				pongDue = time.After(opts.PongWait)
 			}

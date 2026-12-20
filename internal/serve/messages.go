@@ -162,6 +162,17 @@ func NewThreadConfirm(command Command) ThreadConfirm {
 	return ThreadConfirm{Type: "thread-confirm", Thread: command.Thread, Command: command.ID}
 }
 
+// ThreadProgress tells the room what a thread's running step is writing: how much, never the words (decision 0087).
+type ThreadProgress struct {
+	Type string `json:"type"`
+	drive.Progress
+}
+
+// NewThreadProgress wraps a step's progress for the channel.
+func NewThreadProgress(p drive.Progress) ThreadProgress {
+	return ThreadProgress{Type: "thread-progress", Progress: p}
+}
+
 func parseThreadCommand(kind, text string) (Command, error) {
 	// Pointers tell a field left out from its zero value: zod requires each.
 	var v struct {

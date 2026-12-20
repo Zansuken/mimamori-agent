@@ -10,6 +10,11 @@ What each `mima` release changes in what leaves the machine, and how it behaves.
   twice runs once. `~/.mimamori/threads/<id>.json` keeps the ids of the last messages and stops taken. A message sent
   right after a stop, while the stopped turn still ends, now runs instead of being dropped.
 
+- **A Pi thread says what is being written (MIM-101, decision 0087).** What leaves the machine: while a step of a Pi
+  thread you started from Mimamori is being written, what it is (reading its context, a thought, a reply, a call of
+  which tool and on which file) and how many characters it has so far, every 2 seconds at most. Never the words before
+  they are written, and never the words of a thought. Mimamori shows it to you and keeps nothing of it.
+
 ## 0.1.26 (2026-12-20)
 
 - **Pi finds the repository's MCP tools (MIM-98).** Nothing new leaves the machine. How it behaves:

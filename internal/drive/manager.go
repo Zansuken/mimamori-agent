@@ -104,6 +104,8 @@ type thread struct {
 	prompting bool
 	// codexTurn is a Codex turn's id, once Codex has started it (codex.go).
 	codexTurn string
+	// progress is what the running step is writing, nil when unknown (progress.go).
+	progress *Progress
 	// cancel ends the download of the turn's images, while one runs.
 	cancel context.CancelFunc
 	// masker remembers what was masked in the thread, so a value masked once never leaves later (kept in memory only).
@@ -117,8 +119,10 @@ type Manager struct {
 	mu      sync.Mutex
 	threads map[string]*thread
 	changed chan struct{}
-	turns   sync.WaitGroup
-	closing bool
+	// progressed is signalled when a step's progress changed.
+	progressed chan struct{}
+	turns      sync.WaitGroup
+	closing    bool
 }
 
 // Open loads the machine's threads, and ends `failed` each turn the daemon was running when it stopped.
@@ -154,7 +158,7 @@ func Open(opts Options) (*Manager, error) {
 	if opts.Log == nil {
 		opts.Log = func(string, ...any) {}
 	}
-	m := &Manager{opts: opts, threads: map[string]*thread{}, changed: make(chan struct{}, 1)}
+	m := &Manager{opts: opts, threads: map[string]*thread{}, changed: make(chan struct{}, 1), progressed: make(chan struct{}, 1)}
 	dir := m.dir()
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return nil, err
@@ -536,6 +540,8 @@ func (m *Manager) emit(t *thread, entry Entry) {
 			return
 		}
 	}
+	// The entry says it now.
+	t.progress = nil
 	if t.state.Next > MaxEntries {
 		return
 	}

@@ -239,6 +239,8 @@ type piTurn struct {
 	// refused why it did not take the prompt.
 	settled, aborted bool
 	failure, refused string
+	// args is the start of the call being written.
+	args []byte
 }
 
 type piCall struct {
@@ -264,6 +266,12 @@ type piRecord struct {
 	Args    json.RawMessage `json:"args"`
 	Result  json.RawMessage `json:"result"`
 	IsError bool            `json:"isError"`
+	// What a reply being written adds (message_update): a piece of text, of a thought or of a call's arguments.
+	Update struct {
+		Type  string `json:"type"`
+		Tool  string `json:"toolName"`
+		Delta string `json:"delta"`
+	} `json:"assistantMessageEvent"`
 	// An extension's dialog.
 	Method  string   `json:"method"`
 	Title   string   `json:"title"`
@@ -331,6 +339,11 @@ func (p *piTurn) line(raw []byte) bool {
 			p.settled = true
 			return true
 		}
+	case "turn_start":
+		// Pi asks its model: nothing comes until it has read the whole context.
+		m.writing(t, Progress{Doing: DoingReading})
+	case "message_update":
+		p.update(r.Update.Type, r.Update.Tool, r.Update.Delta)
 	case "message_end":
 		p.message(r.Message)
 	case "tool_execution_start":
@@ -346,11 +359,45 @@ func (p *piTurn) line(raw []byte) bool {
 	return false
 }
 
+// update counts what Pi's reply adds, and says what it is: its words go nowhere before the reply ends. Called with the
+// lock held.
+func (p *piTurn) update(kind, tool, delta string) {
+	what, step, _ := strings.Cut(kind, "_")
+	doing := map[string]string{"thinking": DoingThinking, "text": DoingReply, "toolcall": DoingTool}[what]
+	if doing == "" || step != "start" && step != "delta" {
+		return
+	}
+	var now Progress
+	if step == "start" {
+		now = Progress{Doing: doing}
+		p.args = nil
+		if doing == DoingTool {
+			if now.Tool = tool; tool == "" || len(tool) > maxToolName {
+				now.Tool = "a tool"
+			}
+		}
+	} else {
+		if p.t.progress == nil || p.t.progress.Doing != doing {
+			return
+		}
+		now = *p.t.progress
+		now.Chars += Length(delta)
+		if doing == DoingTool && now.Summary == "" && len(p.args) < maxProgressArgs {
+			p.args = append(p.args, delta...)
+			if path := pathSoFar(p.args); path != "" {
+				now.Summary = cut(p.t.masker.Text(firstLine(relative(path, p.dir))), MaxSummary)
+			}
+		}
+	}
+	p.m.writing(p.t, now)
+}
+
 // message is a reply of Pi's, once ended: its text, and why it failed if it did. Called with the lock held.
 func (p *piTurn) message(msg piMessage) {
 	if msg.Role != "assistant" {
 		return
 	}
+	p.t.progress = nil
 	var texts []string
 	for _, part := range msg.Content {
 		if part.Type == "text" && strings.TrimSpace(part.Text) != "" {

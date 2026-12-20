@@ -98,6 +98,11 @@ type harness struct {
 	claude   func() (string, error)
 	agents   func(ctx context.Context) []drive.MachineAgent
 	replaced func() bool
+	// pi and progressEvery too.
+	pi            func() (string, error)
+	progressEvery time.Duration
+	// ping is how often the daemon pings, and how long it waits for the answer; zero is 20 ms.
+	ping time.Duration
 	// sleep stands for a wait that lasts; nil lasts no time.
 	sleep func(ctx context.Context, d time.Duration) bool
 }
@@ -125,10 +130,17 @@ func (h *harness) run() error {
 		// Nor any of its agents.
 		agents = func(context.Context) []drive.MachineAgent { return nil }
 	}
+	ping := h.ping
+	if ping == 0 {
+		ping = 20 * time.Millisecond
+	}
 	return Run(ctx, Options{
 		Home:    h.home,
 		Version: "0.1.6",
 		OS:      "linux",
+		Pi:      h.pi,
+
+		ProgressEvery: h.progressEvery,
 		Dial: func(_ context.Context, url, token string) (Conn, int, error) {
 			h.mu.Lock()
 			h.dials = append(h.dials, dial{url, token})
@@ -152,8 +164,8 @@ func (h *harness) run() error {
 		},
 		Now:         func() time.Time { return h.now() },
 		Jitter:      func(d time.Duration) time.Duration { return d },
-		PingEvery:   20 * time.Millisecond,
-		PongWait:    20 * time.Millisecond,
+		PingEvery:   ping,
+		PongWait:    ping,
 		Scan:        h.scan,
 		Claude:      claude,
 		Antigravity: claude,
