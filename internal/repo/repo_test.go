@@ -3,6 +3,7 @@ package repo
 import (
 	"os"
 	"path/filepath"
+	"runtime"
 	"testing"
 )
 
@@ -146,6 +147,9 @@ func TestNameSurvivesABrokenGitFolder(t *testing.T) {
 }
 
 func TestNameKeepsAColonInAFolderName(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("no colon in a Windows folder name")
+	}
 	dir := filepath.Join(t.TempDir(), "a:b")
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		t.Fatal(err)

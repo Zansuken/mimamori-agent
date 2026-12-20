@@ -274,7 +274,7 @@ func TestFlushFollowsTheServersChatSwitchAndSendsTheChatAfterTheEvents(t *testin
 	_ = credentials.Save(home, credentials.Credentials{API: server.URL, Token: "mima_test", MachineID: "m1"})
 	transcript := filepath.Join(t.TempDir(), "s.jsonl")
 	_ = os.WriteFile(transcript, []byte(`{"type":"user","uuid":"u1","timestamp":"t","message":{"content":"hi"}}`+"\n"), 0o600)
-	chat.Track(home, []byte(`{"transcript_path":"`+transcript+`"}`), "claude-code", "s")
+	chat.Track(home, []byte(fmt.Sprintf(`{"transcript_path":%q}`, transcript)), "claude-code", "s")
 
 	queue(t, home, t0, "evt_1")
 	opts := Options{Home: home, Client: server.Client(), Clock: &fakeClock{now: t0}}
@@ -371,7 +371,7 @@ const usageLine = `{"type":"assistant","timestamp":"2026-12-07T12:00:00.000Z","m
 func TestFlushSendsUsageOnlyWhileTheTeamAllowsIt(t *testing.T) {
 	home := t.TempDir()
 	transcript := filepath.Join(t.TempDir(), "s.jsonl")
-	usage.Track(home, []byte(`{"transcript_path":"`+transcript+`"}`), "claude-code", "s", nil)
+	usage.Track(home, []byte(fmt.Sprintf(`{"transcript_path":%q}`, transcript)), "claude-code", "s", nil)
 	_ = os.WriteFile(transcript, []byte(usageLine), 0o600)
 	flush := func(server *httptest.Server, id string) {
 		_ = credentials.Save(home, credentials.Credentials{API: server.URL, Token: "mima_test", MachineID: "m1"})
@@ -417,7 +417,7 @@ func TestFlushClosesTheGateWhenTheServerRefusesUsage(t *testing.T) {
 	// The cache still says on: the server changed its mind since the last events.
 	_ = state.Save(home, state.State{Scope: &state.Scope{Activity: true, Usage: true}})
 	transcript := filepath.Join(t.TempDir(), "s.jsonl")
-	usage.Track(home, []byte(`{"transcript_path":"`+transcript+`"}`), "claude-code", "s", nil)
+	usage.Track(home, []byte(fmt.Sprintf(`{"transcript_path":%q}`, transcript)), "claude-code", "s", nil)
 	_ = os.WriteFile(transcript, []byte(usageLine), 0o600)
 	sendUsage(context.Background(), Options{Home: home, Client: server.Client(), Clock: &fakeClock{now: t0}})
 	if state.Load(home).UsageAllowed() {

@@ -8,6 +8,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync"
 	"testing"
@@ -169,22 +170,30 @@ func TestANoteWhoseTranscriptIsOldOrGoneIsDeleted(t *testing.T) {
 	}
 }
 
+// abs is a path made absolute on Windows too, where one needs its drive.
+func abs(path string) string {
+	if runtime.GOOS == "windows" {
+		return "C:" + path
+	}
+	return path
+}
+
 func TestTrackNotesOnceAndOnlyTheKnownTools(t *testing.T) {
 	home := t.TempDir()
-	Track(home, []byte(`{"transcript_path":"/a/one.jsonl"}`), "claude-code", "s")
-	Track(home, []byte(`{"transcript_path":"/a/two.jsonl"}`), "claude-code", "s")
-	Track(home, []byte(`{"transcript_path":"/a/x.jsonl"}`), "other", "o")
+	Track(home, []byte(`{"transcript_path":"`+abs("/a/one.jsonl")+`"}`), "claude-code", "s")
+	Track(home, []byte(`{"transcript_path":"`+abs("/a/two.jsonl")+`"}`), "claude-code", "s")
+	Track(home, []byte(`{"transcript_path":"`+abs("/a/x.jsonl")+`"}`), "other", "o")
 	Track(home, []byte(`{"transcript_path":"relative.jsonl"}`), "claude-code", "r")
 	notes, _ := filepath.Glob(filepath.Join(Dir(home), "*.json"))
 	if len(notes) != 1 {
 		t.Fatalf("notes: %v", notes)
 	}
 	note, _ := load(notes[0])
-	if note.Path != "/a/one.jsonl" || note.Offset != 0 {
+	if note.Path != abs("/a/one.jsonl") || note.Offset != 0 {
 		t.Errorf("note %+v", note)
 	}
-	Track(home, []byte(`{"transcript_path":"/a/c.jsonl"}`), "cursor", "c")
-	Track(home, []byte(`{"transcript_path":"/a/g/chat_history.jsonl"}`), "grok", "g")
+	Track(home, []byte(`{"transcript_path":"`+abs("/a/c.jsonl")+`"}`), "cursor", "c")
+	Track(home, []byte(`{"transcript_path":"`+abs("/a/g/chat_history.jsonl")+`"}`), "grok", "g")
 	if notes, _ := filepath.Glob(filepath.Join(Dir(home), "*.json")); len(notes) != 3 {
 		t.Errorf("notes: %v", notes)
 	}

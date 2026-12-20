@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -163,9 +164,13 @@ func (m *testMachine) uninstall(t *testing.T, yes bool) string {
 	return m.out.String()
 }
 
+// hookBin is the installed mima as the hooks' command lines call it. These tests install for macOS, whose quoting
+// touches a Windows test folder's path: TestAPathWithASpaceIsQuoted checks the quoting itself.
+func hookBin(home string) string { return shellWord(BinPath(home, "darwin"), "darwin") }
+
 func TestPluginFilesCallTheInstalledBinaryOnEveryHook(t *testing.T) {
 	home := "/Users/ada"
-	bin := BinPath(home, "darwin")
+	bin := hookBin(home)
 
 	claude := renderClaude(home, "darwin")
 	for path, raw := range claude {
@@ -222,8 +227,21 @@ func TestAPathWithASpaceIsQuoted(t *testing.T) {
 		Hooks map[string][]struct{ Command string }
 	}
 	mustUnmarshal(t, raw, &hooks)
-	if got := hooks.Hooks["stop"][0].Command; got != `"/Users/Ada Lovelace/.mimamori/bin/mima" hook --via cursor` {
+	path := strings.ReplaceAll(filepath.FromSlash("/Users/Ada Lovelace/.mimamori/bin/mima"), `\`, `\\`)
+	if got := hooks.Hooks["stop"][0].Command; got != `"`+path+`" hook --via cursor` {
 		t.Errorf("command = %s", got)
+	}
+}
+
+// On Windows the hooks call mima with forward slashes, which both Git Bash and cmd read.
+func TestAWindowsPathIsWrittenWithForwardSlashes(t *testing.T) {
+	for path, want := range map[string]string{
+		`C:\Users\ada\.mimamori\bin\mima.exe`:          `C:/Users/ada/.mimamori/bin/mima.exe`,
+		`C:\Users\Ada Lovelace\.mimamori\bin\mima.exe`: `"C:/Users/Ada Lovelace/.mimamori/bin/mima.exe"`,
+	} {
+		if got := shellWord(path, "windows"); got != want {
+			t.Errorf("shellWord(%s) = %s, want %s", path, got, want)
+		}
 	}
 }
 
@@ -263,7 +281,7 @@ func TestInstallTwiceAddsNothingMore(t *testing.T) {
 	if raw, err := os.ReadFile(BinPath(m.home, "darwin")); err != nil || string(raw) != "mima binary v1" {
 		t.Errorf("binary not copied: %q %v", raw, err)
 	}
-	if info, err := os.Stat(BinPath(m.home, "darwin")); err != nil || info.Mode().Perm()&0o100 == 0 {
+	if info, err := os.Stat(BinPath(m.home, "darwin")); err != nil || runtime.GOOS != "windows" && info.Mode().Perm()&0o100 == 0 {
 		t.Errorf("binary not executable: %v", err)
 	}
 	assertTree(t, marketplace, renderClaude(m.home, "darwin"))

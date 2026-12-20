@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 	"sync"
 	"testing"
 	"time"
@@ -31,7 +32,7 @@ func TestAppendWritesOneLinePerEvent(t *testing.T) {
 		t.Errorf("lines = %q", lines)
 	}
 	info, _ := os.Stat(dir)
-	if info.Mode().Perm() != 0o700 {
+	if runtime.GOOS != "windows" && info.Mode().Perm() != 0o700 {
 		t.Errorf("spool folder mode = %o, want 700", info.Mode().Perm())
 	}
 }

@@ -43,7 +43,7 @@ func TestInstallAddsGeminiHooksOnce(t *testing.T) {
 		t.Errorf("asked to trust the hooks:\n%s", out)
 	}
 	_, hooks := readGeminiSettings(t, m)
-	want := BinPath(m.home, "darwin") + " hook --via gemini"
+	want := hookBin(m.home) + " hook --via gemini"
 	for _, h := range geminiHooks {
 		if got := commandsOf(hooks[h.event]); len(got) != 1 || got[0] != want {
 			t.Errorf("%s: %v", h.event, got)
@@ -77,7 +77,7 @@ func TestInstallKeepsThePersonsOwnGeminiSettingsAndHooks(t *testing.T) {
 		!strings.Contains(string(doc["hooksConfig"]), "notifications") {
 		t.Errorf("settings lost: %v", doc)
 	}
-	mine := BinPath(m.home, "darwin") + " hook --via gemini"
+	mine := hookBin(m.home) + " hook --via gemini"
 	if got := commandsOf(hooks["AfterAgent"]); len(got) != 2 || got[0] != "notify.sh" || got[1] != mine {
 		t.Errorf("AfterAgent: %v", got)
 	}

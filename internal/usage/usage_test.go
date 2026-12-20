@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"runtime"
 	"strings"
 	"sync"
 	"testing"
@@ -270,16 +271,24 @@ func TestSendRetriesLaterAndStopsWhenUsageIsOff(t *testing.T) {
 	}
 }
 
+// abs is a path made absolute on Windows too, where one needs its drive.
+func abs(path string) string {
+	if runtime.GOOS == "windows" {
+		return "C:" + path
+	}
+	return path
+}
+
 func TestTrackNotesOnlyClaudeCodeWithAnAbsoluteTranscript(t *testing.T) {
 	home := t.TempDir()
-	Track(home, []byte(`{"transcript_path":"/x/c1.jsonl"}`), "cursor", "c1", nil)
+	Track(home, []byte(`{"transcript_path":"`+abs("/x/c1.jsonl")+`"}`), "cursor", "c1", nil)
 	Track(home, []byte(`{"transcript_path":"relative.jsonl"}`), "claude-code", "s1", nil)
 	Track(home, []byte(`{}`), "claude-code", "s2", nil)
-	Track(home, []byte(`{"transcript_path":"/x/s3.jsonl"}`), "claude-code", "", nil)
+	Track(home, []byte(`{"transcript_path":"`+abs("/x/s3.jsonl")+`"}`), "claude-code", "", nil)
 	if notes, _ := filepath.Glob(filepath.Join(Dir(home), "*.json")); len(notes) != 0 {
 		t.Errorf("noted %v", notes)
 	}
-	Track(home, []byte(`{"transcript_path":"/x/s4.jsonl"}`), "claude-code", "s4", nil)
+	Track(home, []byte(`{"transcript_path":"`+abs("/x/s4.jsonl")+`"}`), "claude-code", "s4", nil)
 	if notes, _ := filepath.Glob(filepath.Join(Dir(home), "*.json")); len(notes) != 1 {
 		t.Errorf("noted %v", notes)
 	}

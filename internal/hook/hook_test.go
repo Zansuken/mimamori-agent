@@ -5,6 +5,8 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"regexp"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -37,7 +39,14 @@ func linkedHome(t *testing.T) string {
 	return home
 }
 
+// rooted finds a transcript's absolute path in a hook's input.
+var rooted = regexp.MustCompile(`"(transcript_path|transcriptPath)":"/`)
+
 func run(home, via, input string, s *starter) string {
+	if runtime.GOOS == "windows" {
+		// Absolute there too, where a path needs its drive.
+		input = rooted.ReplaceAllString(input, `"$1":"C:/`)
+	}
 	var out bytes.Buffer
 	Run(Options{
 		Via:         via,
@@ -490,7 +499,7 @@ func TestTheCodexHookRecordsTheChatOnlyWhileItIsShared(t *testing.T) {
 			t.Errorf("line %d = %s, want %s", i, lines[i], w)
 		}
 	}
-	if info, _ := os.Stat(logs[0]); info.Mode().Perm() != 0o600 {
+	if info, _ := os.Stat(logs[0]); runtime.GOOS != "windows" && info.Mode().Perm() != 0o600 {
 		t.Errorf("log mode %v", info.Mode().Perm())
 	}
 }

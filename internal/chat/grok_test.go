@@ -2,6 +2,7 @@ package chat
 
 import (
 	"fmt"
+	"path/filepath"
 	"strings"
 	"testing"
 )
@@ -72,7 +73,7 @@ func TestAGrokReplyStillBeingWrittenWaitsForTheNextRead(t *testing.T) {
 }
 
 func TestSourceReadsGroksUpdateStream(t *testing.T) {
-	if got := source(Note{Tool: "grok", Path: "/h/.grok/sessions/x/s/chat_history.jsonl"}); got != "/h/.grok/sessions/x/s/updates.jsonl" {
+	if got := source(Note{Tool: "grok", Path: "/h/.grok/sessions/x/s/chat_history.jsonl"}); got != filepath.FromSlash("/h/.grok/sessions/x/s/updates.jsonl") {
 		t.Errorf("got %s", got)
 	}
 	if got := source(Note{Tool: "grok", Path: "/h/s/updates.jsonl"}); got != "/h/s/updates.jsonl" {

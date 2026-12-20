@@ -43,7 +43,7 @@ func TestInstallAddsCodexHooksOnce(t *testing.T) {
 		t.Errorf("output:\n%s", out)
 	}
 	hooks := readCodexHooks(t, m)
-	want := BinPath(m.home, "darwin") + " hook --via codex"
+	want := hookBin(m.home) + " hook --via codex"
 	for _, h := range codexHooks {
 		if got := commandsOf(hooks[h.event]); len(got) != 1 || got[0] != want {
 			t.Errorf("%s: %v", h.event, got)
@@ -70,7 +70,7 @@ func TestInstallKeepsThePersonsOwnCodexHooks(t *testing.T) {
 	writeFile(t, codexHooksFile(m), own)
 	m.install(t, true)
 	hooks := readCodexHooks(t, m)
-	mine := BinPath(m.home, "darwin") + " hook --via codex"
+	mine := hookBin(m.home) + " hook --via codex"
 	if got := commandsOf(hooks["Stop"]); len(got) != 2 || got[0] != "python3 ~/.codex/hooks/stop.py" || got[1] != mine {
 		t.Errorf("Stop: %v", got)
 	}
