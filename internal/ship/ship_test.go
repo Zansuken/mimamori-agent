@@ -8,6 +8,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/Zansuken/mimamori-agent/internal/changes"
 	"github.com/Zansuken/mimamori-agent/internal/ship/fakegh"
 )
 
@@ -246,6 +247,34 @@ func TestView(t *testing.T) {
 	ok(t, failure)
 	if pull.Number != 8 || pull.State != "open" {
 		t.Errorf("after a merge: %+v", pull)
+	}
+}
+
+// Fetched from one repository and pushed to another, through one remote.
+func TestThePullRequestFollowsThePushURL(t *testing.T) {
+	for name, c := range map[string]struct{ push, parent, repo, label string }{
+		"its fork":           {"git@github.com:me/api.git", "acme/api", "github.com/acme/api", "me:mimamori/1"},
+		"another repository": {"https://github.com/acme/other.git", "", "github.com/acme/other", "mimamori/1"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			p, ctx := newPlace(t), context.Background()
+			p.git(p.dir, "remote", "set-url", "origin", "https://github.com/acme/api.git")
+			p.git(p.dir, "remote", "set-url", "--push", "origin", c.push)
+			fakegh.Write(p.fake, fakegh.State{Parent: c.parent})
+			gh, failure := p.gh.At(ctx, p.dir, "origin")
+			ok(t, failure)
+			_, failure = gh.Open(ctx, p.dir, "mimamori/1", "Fix it", "", "dev")
+			ok(t, failure)
+			if got := fakegh.Read(p.fake); got.Repo != c.repo || got.Label != c.label {
+				t.Errorf("opened in %q for %q", got.Repo, got.Label)
+			}
+		})
+	}
+	p, ctx := newPlace(t), context.Background()
+	p.git(p.dir, "remote", "set-url", "origin", "https://github.com/acme/api.git")
+	p.git(p.dir, "remote", "set-url", "--push", "origin", "https://gitlab.com/acme/api.git")
+	if changes.OnGitHub(ctx, p.dir, "origin") {
+		t.Error("pushed elsewhere, no pull request can be opened")
 	}
 }
 

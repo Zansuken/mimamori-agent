@@ -159,22 +159,44 @@ func OnGitHub(ctx context.Context, dir, remote string) bool {
 	return GitHubRepo(ctx, dir, remote) != ""
 }
 
-// GitHubRepo is the remote's repository on GitHub, as host/owner/name; "" elsewhere.
+// GitHubRepo is the repository on GitHub that a push to remote goes to, as host/owner/name; "" elsewhere.
 func GitHubRepo(ctx context.Context, dir, remote string) string {
-	// As written, and as the member's own settings rewrite it.
-	if repo := gitHubRepo(line(ctx, dir, "config", "--get", "remote."+remote+".url")); repo != "" {
-		return repo
+	if pushed := lines(ctx, dir, "config", "--get-all", "remote."+remote+".pushurl"); len(pushed) > 0 {
+		return firstGitHubRepo(append(pushed, lines(ctx, dir, "remote", "get-url", "--push", "--all", remote)...))
 	}
-	return gitHubRepo(line(ctx, dir, "remote", "get-url", remote))
+	return fetchedRepo(ctx, dir, remote)
 }
 
-// GitHubRepos is every repository on GitHub dir has a remote for, each once.
+func fetchedRepo(ctx context.Context, dir, remote string) string {
+	// As written, and as the member's own settings rewrite it.
+	return firstGitHubRepo([]string{line(ctx, dir, "config", "--get", "remote."+remote+".url"), line(ctx, dir, "remote", "get-url", remote)})
+}
+
+func firstGitHubRepo(urls []string) string {
+	for _, url := range urls {
+		if repo := gitHubRepo(url); repo != "" {
+			return repo
+		}
+	}
+	return ""
+}
+
+func lines(ctx context.Context, dir string, args ...string) []string {
+	out, err := output(ctx, dir, nil, args...)
+	if err != nil {
+		return nil
+	}
+	return strings.Fields(out)
+}
+
+// GitHubRepos is every repository on GitHub dir fetches from or pushes to, each once.
 func GitHubRepos(ctx context.Context, dir string) []string {
 	var repos []string
-	for _, remote := range strings.Fields(line(ctx, dir, "remote")) {
-		repo := GitHubRepo(ctx, dir, remote)
-		if repo != "" && !slices.ContainsFunc(repos, func(other string) bool { return strings.EqualFold(other, repo) }) {
-			repos = append(repos, repo)
+	for _, remote := range lines(ctx, dir, "remote") {
+		for _, repo := range []string{fetchedRepo(ctx, dir, remote), GitHubRepo(ctx, dir, remote)} {
+			if repo != "" && !slices.ContainsFunc(repos, func(other string) bool { return strings.EqualFold(other, repo) }) {
+				repos = append(repos, repo)
+			}
 		}
 	}
 	return repos
