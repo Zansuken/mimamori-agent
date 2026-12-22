@@ -277,6 +277,8 @@ func inTerminal(ctx context.Context, opts Options, term Terminal) error {
 	}
 	on := asked.Account + " on " + name
 
+	site := environment(opts.API)
+
 	var d *display
 	if colours(opts) {
 		if restore, err := term.Raw(); err == nil {
@@ -288,7 +290,7 @@ func inTerminal(ctx context.Context, opts Options, term Terminal) error {
 	var given answer
 	cancelled := false
 	if d == nil {
-		given = askPlain(ctx, term, opts.Timing, asked.Team, on)
+		given = askPlain(ctx, term, opts.Timing, asked.Team, on, site)
 	} else {
 		images, width, height := d.probe(ctx, opts.Timing.Probe)
 		d.render = screen.Renderer{
@@ -301,7 +303,7 @@ func inTerminal(ctx context.Context, opts Options, term Terminal) error {
 				d.look.Flanks[i] = &tint
 			}
 		}
-		given, cancelled = d.ask(ctx, opts.Timing, asked.Team, on)
+		given, cancelled = d.ask(ctx, opts.Timing, asked.Team, on, site)
 	}
 
 	if given == no {

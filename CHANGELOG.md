@@ -19,6 +19,8 @@ What each `mima` release changes in what leaves the machine, and how it behaves.
   terminal is a no, and keys typed before the question shows are dropped. With no terminal to answer in,
   the browser approves as before and driving stays off. Run again on a linked machine, it asks nothing and changes
   nothing that works. `mima login`, `mima install` and `mima serve enable` work as before.
+- **Staging and local are named (MIM-129).** Nothing new leaves the machine. How it behaves: when `mima setup` talks to a
+  Mimamori that is not production, its question says which one, "Mimamori Staging" or "Mimamori Local".
 
 ## 0.1.28 (2026-12-20)
 

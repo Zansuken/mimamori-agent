@@ -168,11 +168,14 @@ func (d *display) draw(texts func(column int) []screen.Text) {
 	}
 }
 
-func questionTexts(team, on string, at int) func(int) []screen.Text {
+func questionTexts(team, on, site string, at int) func(int) []screen.Text {
 	return func(column int) []screen.Text {
 		texts := []screen.Text{
 			{Row: 0, Text: "Connect this computer to " + team + "?", Style: screen.Title},
 			{Row: 1, Text: on, Style: screen.Dim},
+		}
+		if site != "" {
+			texts = append(texts, screen.Text{Row: 2, Text: site, Style: screen.Title})
 		}
 		for i, choice := range choices {
 			line := screen.Text{Row: 3 + i, Text: "   " + choice.label}
@@ -188,14 +191,14 @@ func questionTexts(team, on string, at int) func(int) []screen.Text {
 
 // ask shows the question and waits for its answer. Ctrl+C, a closed terminal, the context's end and the time limit are
 // a no, and cancelled says the no was not chosen on the screen.
-func (d *display) ask(ctx context.Context, timing Timing, team, on string) (given answer, cancelled bool) {
+func (d *display) ask(ctx context.Context, timing Timing, team, on, site string) (given answer, cancelled bool) {
 	at := 0
 	d.drop(timing.Quiet)
 	d.born = time.Now()
 	ticker := time.NewTicker(timing.Frame)
 	defer ticker.Stop()
 	limit := time.After(timing.Answer)
-	d.draw(questionTexts(team, on, at))
+	d.draw(questionTexts(team, on, site, at))
 	for {
 		select {
 		case <-ctx.Done():
@@ -203,7 +206,7 @@ func (d *display) ask(ctx context.Context, timing Timing, team, on string) (give
 		case <-limit:
 			return no, true
 		case <-ticker.C:
-			d.draw(questionTexts(team, on, at))
+			d.draw(questionTexts(team, on, site, at))
 		case chunk, open := <-d.input:
 			if !open {
 				return no, true
@@ -227,17 +230,21 @@ func (d *display) ask(ctx context.Context, timing Timing, team, on string) (give
 				case "\r", "\n":
 					return choices[at].answer, false
 				}
-				d.draw(questionTexts(team, on, at))
+				d.draw(questionTexts(team, on, site, at))
 			}
 		}
 	}
 }
 
 // askPlain is the same question as text, answered with a number: for a terminal without colours or arrow keys.
-func askPlain(ctx context.Context, term Terminal, timing Timing, team, on string) answer {
+func askPlain(ctx context.Context, term Terminal, timing Timing, team, on, site string) answer {
 	// Whatever was typed before now is not an answer.
 	term.Flush()
-	say(term, "\nConnect this computer to %s?\n%s\n\n", screen.Clean(team), screen.Clean(on))
+	say(term, "\nConnect this computer to %s?\n%s\n", screen.Clean(team), screen.Clean(on))
+	if site != "" {
+		say(term, "%s\n", site)
+	}
+	say(term, "\n")
 	for i, choice := range choices {
 		say(term, "  %d. %s\n     %s\n", i+1, choice.label, choice.means)
 	}
