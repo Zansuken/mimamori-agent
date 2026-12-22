@@ -57,7 +57,7 @@ func (j *job) run(ctx context.Context, done func(int)) *failure {
 		err = errors.New("Mimamori gave no token")
 	}
 	if err != nil {
-		next := "Run the command again; if it says the code was used, copy a new one from your Setup page."
+		next := "Run the command again; if it says the code was used, copy a new one from your Welcome page."
 		var refused refusal
 		if errors.As(err, &refused) {
 			next = newCommand

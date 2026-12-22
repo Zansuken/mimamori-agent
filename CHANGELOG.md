@@ -4,7 +4,7 @@ What each `mima` release changes in what leaves the machine, and how it behaves.
 
 ## 0.1.29
 
-- **One command sets a machine up (MIM-107, decisions 0091 and 0092).** The command of your Setup page carries a code,
+- **One command sets a machine up (MIM-107, decisions 0091 and 0092).** The command of your Welcome page carries a code,
   good once, for about 15 minutes, for you and your team, and the install script hands it to `mima setup`. What leaves
   the machine: before you answer, that code and the step `mima` is at, nothing else, not even the machine's name or
   system. Mimamori answers with the team and the account the question names. After a yes, the machine's short hostname

@@ -81,7 +81,7 @@ func main() {
 
 func usage() {
 	fmt.Fprintln(os.Stderr, `Usage:
-  mima setup      link, hooks and driving in one question (the command of your Setup page)
+  mima setup      link, hooks and driving in one question (the command of your Welcome page)
   mima login      link this machine to your Mimamori team (--api <url>, --name <name>, --token-from-env)
   mima install    add Mimamori's plugin to Claude Code and Cursor (--yes: don't ask)
   mima uninstall  remove Mimamori's plugin from them (--yes: don't ask)
@@ -136,7 +136,7 @@ func runLogin(args []string) int {
 	return 0
 }
 
-// runSetup is `mima setup` (MIM-107), which the install scripts start with the Setup page's code in MIMA_CODE. The
+// runSetup is `mima setup` (MIM-107), which the install scripts start with the Welcome page's code in MIMA_CODE. The
 // code is never an argument, which other users of the machine could list, and leaves the environment before anything is
 // started, so no other program gets it.
 func runSetup(args []string) int {

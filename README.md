@@ -63,7 +63,7 @@ PostModelRequest hook, and Gemini CLI each reply's model and counts from its ses
 
 ## Install
 
-One command sets the machine up: copy it from your Setup page, in Settings, Machines. It carries a setup code, good once
+One command sets the machine up: copy it from your Welcome page (in Mimamori: Settings, Machines, Add a computer). It carries a setup code, good once
 for about 15 minutes.
 
 ```sh

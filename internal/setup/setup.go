@@ -1,4 +1,4 @@
-// Package setup is `mima setup` (MIM-107, decisions 0091 and 0092): the one command of the Setup page. It asks one
+// Package setup is `mima setup` (MIM-107, decisions 0091 and 0092): the one command of the Welcome page. It asks one
 // question in the terminal, then links the machine, adds the hooks and turns driving on if the person said so.
 //
 // Before the yes, only the setup code and the step leave the machine. The code and the machine token are never printed.
@@ -106,7 +106,7 @@ func Run(ctx context.Context, opts Options) error {
 	opts.API = strings.TrimRight(opts.API, "/")
 	opts.Code = strings.ToUpper(strings.TrimSpace(opts.Code))
 	if opts.Code == "" {
-		return errors.New("there is no setup code: copy the command from your Setup page, in Settings, Machines")
+		return errors.New("there is no setup code: copy the command from Mimamori: Settings, Machines, Add a computer")
 	}
 
 	creds, err := credentials.Load(opts.Home)
@@ -136,7 +136,7 @@ func fail(out io.Writer, step, why, next string) error {
 	return ErrFailed
 }
 
-const newCommand = "Copy a new command from your Setup page."
+const newCommand = "Copy a new command from your Welcome page in Mimamori."
 
 const codexTrust = "Codex runs a hook only once you trust it: type /hooks in Codex once and trust Mimamori's hooks."
 
@@ -180,7 +180,7 @@ func alreadyLinked(ctx context.Context, opts Options, creds credentials.Credenti
 	case errors.As(err, &refused) && refused.spent():
 		say(opts.Out, "The code in this command cannot be used again, and there is nothing left to answer.\n")
 	case err != nil:
-		say(opts.Out, "The Setup page could not be told: %s.\n", err)
+		say(opts.Out, "Your Welcome page could not be told: %s.\n", err)
 	}
 
 	say(opts.Out, "This computer is already linked as %q to %s.\n", creds.Name, screen.Clean(team))
