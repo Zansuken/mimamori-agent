@@ -139,6 +139,53 @@ func TestRunReportsFoldersAndKeepsLinks(t *testing.T) {
 	}
 }
 
+// Decision 0095: the folder used last is said only once the server asked for it on this connection.
+func TestRunMarksTheLatestFolderOnlyOnceAsked(t *testing.T) {
+	h := newHarness(t, "mimr_one")
+	conn := newFakeConn()
+	h.stopAfter = 1
+	h.scan = func() gitfolders.Report {
+		return gitfolders.Report{V: 1, Folders: []gitfolders.Folder{{Path: "~/code/api", Latest: true}}}
+	}
+	h.next = func(n int) (Conn, int, error) {
+		if n == 1 {
+			go func() {
+				waitFor(t, func() bool { return countPrefix(conn.wrote(), `{"type":"git-folders"`) == 1 })
+				conn.reads <- readResult{text: `{"type":"scan"}`}
+				waitFor(t, func() bool { return countPrefix(conn.wrote(), `{"type":"git-folders"`) == 2 })
+				conn.reads <- readResult{text: `{"type":"scan","latest":true}`}
+				waitFor(t, func() bool { return countPrefix(conn.wrote(), `{"type":"git-folders"`) == 3 })
+				conn.reads <- readResult{err: errors.New("network gone")}
+			}()
+			return conn, 0, nil
+		}
+		return nil, 0, errors.New("down")
+	}
+	if err := h.run(); err != nil {
+		t.Fatal(err)
+	}
+	var marked []bool
+	for _, text := range conn.wrote() {
+		if strings.HasPrefix(text, `{"type":"git-folders"`) {
+			marked = append(marked, strings.Contains(text, `"latest":true`))
+		}
+	}
+	if !reflect.DeepEqual(marked, []bool{false, false, true}) {
+		t.Errorf("latest in each report = %v", marked)
+	}
+}
+
+func TestParseCommandReadsAScan(t *testing.T) {
+	plain, err := ParseCommand(`{"type":"scan"}`)
+	if err != nil || plain.Latest {
+		t.Errorf("command %+v, %v", plain, err)
+	}
+	asked, err := ParseCommand(`{"type":"scan","latest":true}`)
+	if err != nil || !asked.Latest {
+		t.Errorf("command %+v, %v", asked, err)
+	}
+}
+
 func countPrefix(texts []string, prefix string) int {
 	n := 0
 	for _, text := range texts {

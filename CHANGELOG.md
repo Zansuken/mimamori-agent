@@ -4,6 +4,10 @@ What each `mima` release changes in what leaves the machine, and how it behaves.
 
 ## 0.1.29
 
+- **The folder you used last (MIM-118, decision 0095).** With driving on, when Mimamori asks while you have its page
+  open, the list of your Git folders marks one as used last, so the first job starts on it. What leaves the machine:
+  that one mark, never a time or an order. How it behaves: `mima` reads the modification times of each repository's
+  `.git/logs/HEAD` and `.git/HEAD`, as files, inside the folders it already reads and through no link.
 - **One command sets a machine up (MIM-107, decisions 0091 and 0092).** The command of your Welcome page carries a code,
   good once, for about 15 minutes, for you and your team, and the install script hands it to `mima setup`. What leaves
   the machine: before you answer, that code and the step `mima` is at, nothing else, not even the machine's name or

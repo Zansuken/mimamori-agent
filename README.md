@@ -150,6 +150,10 @@ system folders. For each folder it sends only its path relative to your home fol
 remote (`origin`, else the only remote; never a user, a credential or a port), and nothing outside your home folder.
 Mimamori sends back which project each folder is linked to, kept in `~/.mimamori/links.json`.
 
+When a page of yours asks, the list also marks the one repository you used last (decision 0095), so the first job can
+start on it: the newest modification time of `.git/logs/HEAD` or `.git/HEAD`, read as a file. No time leaves the
+machine, only the mark.
+
 For a linked folder, Mimamori may ask for the project's logo, once a day at most (decision 0077). The service looks for
 `favicon.svg`, `icon.svg`, `logo.svg`, `apple-touch-icon.png`, `icon.png`, `logo.png`, `favicon.png` or
 `favicon.ico`, in the repository's root, `public`, `static`, `assets`, `app`, `src/app`, `src/assets` or

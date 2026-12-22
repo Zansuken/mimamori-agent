@@ -27,10 +27,24 @@ const (
 	MaxRemote = 300
 )
 
-// Folder is one Git folder: its path relative to home (`~/code/api`) and its remote, nil when it has none.
+// Folder is one Git folder: its path relative to home (`~/code/api`) and its remote, nil when it has none. Latest
+// marks the one used last (decision 0095).
 type Folder struct {
 	Path   string  `json:"path"`
 	Remote *string `json:"remote"`
+	Latest Flag    `json:"latest,omitempty"`
+}
+
+// Flag is a field the contract carries only as `true`: false is left out, and refused when written.
+type Flag bool
+
+// UnmarshalJSON takes `true` and nothing else.
+func (f *Flag) UnmarshalJSON(raw []byte) error {
+	if string(raw) != "true" {
+		return errors.New("a flag is true or absent")
+	}
+	*f = true
+	return nil
 }
 
 // Report is the machine's whole list of Git folders.
@@ -171,7 +185,13 @@ func (r Report) Validate() error {
 		return fmt.Errorf("%d folders", len(r.Folders))
 	}
 	seen := make(map[string]bool, len(r.Folders))
+	latest := 0
 	for _, folder := range r.Folders {
+		if folder.Latest {
+			if latest++; latest > 1 {
+				return errors.New("two latest folders")
+			}
+		}
 		if !ValidPath(folder.Path) {
 			return fmt.Errorf("path %q", folder.Path)
 		}

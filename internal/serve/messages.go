@@ -38,6 +38,8 @@ type Link struct {
 type Command struct {
 	Type  string
 	Links []Link
+	// Latest is a scan's: mark the folder used last (decision 0095).
+	Latest bool
 	// Project is a logo's: which linked project; Hash is the SHA-256 of the copy the room holds, empty for none.
 	Project string
 	Hash    string
@@ -87,7 +89,17 @@ func ParseCommand(text string) (Command, error) {
 		return Command{}, err
 	}
 	switch head.Type {
-	case "scan", "agents-ask":
+	case "scan":
+		var ask struct {
+			Type string `json:"type"`
+			// Latest asks the report to mark the folder used last (decision 0095).
+			Latest gitfolders.Flag `json:"latest"`
+		}
+		if err := strict(text, &ask); err != nil {
+			return Command{}, err
+		}
+		return Command{Type: head.Type, Latest: bool(ask.Latest)}, nil
+	case "agents-ask":
 		var ask struct {
 			Type string `json:"type"`
 		}

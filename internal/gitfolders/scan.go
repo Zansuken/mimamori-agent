@@ -5,6 +5,7 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+	"time"
 
 	"github.com/Zansuken/mimamori-agent/internal/repo"
 )
@@ -21,7 +22,8 @@ var skipInHome = map[string]bool{"AppData": true, "Application Data": true, "Lib
 // Scan is the machine's Git folders report (MIM-80, decision 0071): the declared folders (decision 0050) when there
 // are any, else the home folder, each walked MaxDepth levels down. It reads the file system only, never runs git and
 // never touches the network. Only folders in the home folder are reported, by their home-relative path, with the
-// normalized remote of decision 0068: `origin`, else the only remote, else none.
+// normalized remote of decision 0068: `origin`, else the only remote, else none. One is marked the latest used
+// (decision 0095); the daemon sends that mark only when it was asked for.
 func Scan(home string, declared []string) Report {
 	report := Report{V: Version, Folders: []Folder{}}
 	if home == "" {
@@ -39,9 +41,13 @@ func Scan(home string, declared []string) Report {
 	}
 	w := walker{home: home, seen: map[string]bool{}}
 	for _, root := range roots {
+		w.root = root
 		w.walk(root, 0)
 	}
 	sort.Slice(w.folders, func(i, j int) bool { return w.folders[i].Path < w.folders[j].Path })
+	for i := range w.folders {
+		w.folders[i].Latest = Flag(w.folders[i].Path == w.latest)
+	}
 	report.Folders = append(report.Folders, w.folders...)
 	return report
 }
@@ -50,6 +56,11 @@ type walker struct {
 	home    string
 	seen    map[string]bool
 	folders []Folder
+	// root is the scanned folder being walked: a repository's times are read inside it only.
+	root string
+	// latest is the path of the folder used last so far (decision 0095), at latestAt; its time never leaves here.
+	latest   string
+	latestAt time.Time
 }
 
 func (w *walker) full() bool { return len(w.folders) >= MaxFolders }
@@ -91,6 +102,38 @@ func (w *walker) add(dir, gitDir string) {
 	}
 	w.seen[path] = true
 	w.folders = append(w.folders, Folder{Path: path, Remote: remoteOf(gitDir)})
+	if at, ok := usedAt(gitDir, w.root); ok && at.After(w.latestAt) {
+		w.latest, w.latestAt = path, at
+	}
+}
+
+// usedAt is when the repository was last worked in (decision 0095): the newest time of its reflog (commits, checkouts,
+// pulls) and of HEAD. Never the index, which any `git status` rewrites. Read only when the Git folder is inside root,
+// and through no link: false when nothing can be read.
+func usedAt(gitDir, root string) (time.Time, bool) {
+	realDir, err := filepath.EvalSymlinks(gitDir)
+	if err != nil {
+		return time.Time{}, false
+	}
+	realRoot, err := filepath.EvalSymlinks(root)
+	if err != nil {
+		return time.Time{}, false
+	}
+	rel, err := filepath.Rel(realRoot, realDir)
+	if err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+		return time.Time{}, false
+	}
+	files := []string{filepath.Join(realDir, "HEAD")}
+	if logs, err := os.Lstat(filepath.Join(realDir, "logs")); err == nil && logs.IsDir() {
+		files = append(files, filepath.Join(realDir, "logs", "HEAD"))
+	}
+	var newest time.Time
+	for _, file := range files {
+		if info, err := os.Lstat(file); err == nil && info.Mode().IsRegular() && info.ModTime().After(newest) {
+			newest = info.ModTime()
+		}
+	}
+	return newest, !newest.IsZero()
 }
 
 // remoteOf is the folder's remote by decision 0068's rule, normalized: nil when it has none Mimamori can name.

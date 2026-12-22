@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"math/rand/v2"
 	"net/http"
+	"slices"
 	"strings"
 	"time"
 
@@ -398,6 +399,9 @@ func session(ctx context.Context, opts Options, api, token string, threads *driv
 	// starts again once it ends, so the report sent last is never older than the request.
 	scan := newReport(ctx, func() gitfolders.Report { return opts.Scan() })
 	scan.ask()
+	// Which folder was used last is said only once this connection's server has asked (decision 0095): an older server
+	// refuses the field.
+	latest := false
 	// So are the agents: each is started to say what it is.
 	agents := newReport(ctx, func() []drive.MachineAgent { return opts.Agents(ctx) })
 	agents.ask()
@@ -452,6 +456,7 @@ func session(ctx context.Context, opts Options, api, token string, threads *driv
 			case err != nil:
 				opts.Log("a message from the server was refused: %v", err)
 			case command.Type == "scan":
+				latest = latest || command.Latest
 				scan.ask()
 			case command.Type == "agents-ask":
 				agents.ask()
@@ -514,6 +519,9 @@ func session(ctx context.Context, opts Options, api, token string, threads *driv
 			}
 		case report := <-scan.ready:
 			scan.done()
+			if !latest {
+				report = withoutLatest(report)
+			}
 			message, _ := json.Marshal(NewGitFolders(report))
 			if err := conn.Write(ctx, string(message)); err != nil {
 				return err
@@ -543,6 +551,15 @@ func session(ctx context.Context, opts Options, api, token string, threads *driv
 			return errors.New("no pong")
 		}
 	}
+}
+
+// withoutLatest is the report with no folder marked as used last, its own left as it was.
+func withoutLatest(report gitfolders.Report) gitfolders.Report {
+	report.Folders = slices.Clone(report.Folders)
+	for i := range report.Folders {
+		report.Folders[i].Latest = false
+	}
+	return report
 }
 
 // report is something slow the daemon reads off its loop, one at a time: asked for while one is read, it is read again
