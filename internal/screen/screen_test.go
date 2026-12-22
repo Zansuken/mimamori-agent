@@ -86,3 +86,19 @@ func TestWritesTwoHundredAndFiftySixColours(t *testing.T) {
 		t.Error("24-bit colours were written")
 	}
 }
+
+func TestTheLastCornerHasTheWindowsColour(t *testing.T) {
+	// Nothing is written in the last corner: only clearing the window in its own colour paints it.
+	for _, indexed := range []bool{false, true} {
+		r := renderer(Image)
+		r.Indexed = indexed
+		want := "\x1b[0;" + colourCode(48, pack(night), indexed) + "m\x1b[2J"
+		if out := r.Frame(80, 40, look(), texts); !strings.HasPrefix(out, want) {
+			t.Errorf("indexed %v: the window starts with %q", indexed, out[:40])
+		}
+	}
+	// The message of a small window keeps the terminal's own colours: they stay readable on a light one.
+	if out := renderer(Image).Frame(40, 12, look(), texts); !strings.HasPrefix(out, "\x1b[0m\x1b[2J") {
+		t.Errorf("small window: %q", out)
+	}
+}

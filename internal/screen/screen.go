@@ -91,6 +91,10 @@ func (r *Renderer) Frame(cols, rows int, look Look, texts []Text) string {
 		r.was = make([]cell, max(0, cols*rows))
 		r.still, r.sent, r.small = nil, nil, false
 		out = "\x1b[0m\x1b[2J"
+		if Fits(cols, rows) {
+			// clearing in the window's own colour also paints the last corner, where nothing is written
+			out = "\x1b[0;" + colourCode(48, pack(night), r.Indexed) + "m\x1b[2J"
+		}
 	}
 	if !Fits(cols, rows) {
 		if r.small {
@@ -164,7 +168,7 @@ func (r *Renderer) Frame(cols, rows int, look Look, texts []Text) string {
 	for _, text := range texts {
 		write(now, cols, rows, left+text.Col, first+text.Row, text, look.Tint)
 	}
-	// the last corner stays empty: writing there makes some terminals scroll
+	// nothing is written in the last corner: writing there makes some terminals scroll
 	now[len(now)-1].skip = true
 
 	out += changes(r.was, now, cols, r.Indexed)
