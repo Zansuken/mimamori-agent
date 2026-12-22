@@ -2,6 +2,20 @@
 
 What each `mima` release changes in what leaves the machine, and how it behaves.
 
+## 0.1.29
+
+- **One command sets a machine up (MIM-107, decisions 0091 and 0092).** The command of your Setup page carries a code,
+  good once, for about 15 minutes, for you and your team, and the install script hands it to `mima setup`. What leaves
+  the machine: before you answer, that code and the step `mima` is at, nothing else, not even the machine's name or
+  system. Mimamori answers with the team and the account the question names. After a yes, the machine's short hostname
+  and its OS, as `mima login` sends them, then the step, the coding tools found, and which step failed (saving the link,
+  the hooks or driving), never a message or a path. After a no, only the code and the step. How it behaves: one question,
+  asked in the terminal itself, with three answers. The first links the machine, adds the hooks and turns driving on, as
+  `mima serve enable` does; the second leaves driving off; the third does nothing. No answer, Ctrl+C or a closed
+  terminal is a no, and keys typed before the question shows are dropped. With no terminal to answer in,
+  the browser approves as before and driving stays off. Run again on a linked machine, it asks nothing and changes
+  nothing that works. `mima login`, `mima install` and `mima serve enable` work as before.
+
 ## 0.1.28 (2026-12-20)
 
 - **A driven thread's changes (MIM-76, decision 0088).** What leaves the machine: after each turn of a thread you drive,

@@ -63,12 +63,22 @@ PostModelRequest hook, and Gemini CLI each reply's model and counts from its ses
 
 ## Install
 
+One command sets the machine up: copy it from your Setup page, in Settings, Machines. It carries a setup code, good once
+for about 15 minutes.
+
 ```sh
-curl -fsSL https://mimamori.dev/install | sh          # macOS, Linux
-irm https://mimamori.dev/install.ps1 | iex             # Windows (PowerShell)
+curl -fsSL https://mimamori.dev/install | MIMA_CODE=XXXX-XXXX-XXXX sh          # macOS, Linux
+$env:MIMA_CODE = "XXXX-XXXX-XXXX"; irm https://mimamori.dev/install.ps1 | iex  # Windows (PowerShell)
 ```
 
-Then `mima login` and `mima install`.
+The script installs `mima` and starts `mima setup`, which asks one question in the terminal, naming the team, your
+account and this machine: yes, and let Mimamori start agents here (link, hooks and driving); yes, only show my agents
+(link and hooks); or no (nothing). Before your answer, only the code and the step leave the machine (decision 0092).
+No answer, Ctrl+C or a closed terminal is a no. With no terminal to answer in, the browser approves as `mima login`
+does, and driving stays off. Run again on a linked machine, it asks nothing.
+
+The same can be done step by step: without a code, the script installs `mima` alone; then run `mima login` and
+`mima install`.
 
 `mima login` opens a page where you approve this machine for your team. It sends the machine's short
 hostname (or the name given with `--name`) and its OS, once; the token it gets back is kept in
@@ -108,7 +118,8 @@ has none.
 
 ## Driving (`mima serve`)
 
-`mima serve enable` lets Mimamori start and steer your agents on this machine, for you only (decision 0066). It asks
+`mima serve enable`, or the first answer of `mima setup` (decision 0091), lets Mimamori start and steer your agents on
+this machine, for you only (decision 0066). It asks
 Mimamori for a runner token, which only opens this machine's command channel, keeps it in
 `~/.mimamori/credentials.json` beside the machine token, then installs a background service at the user level, with no
 administrator rights: a systemd user unit on Linux (`~/.config/systemd/user/mimamori-serve.service`), a LaunchAgent on

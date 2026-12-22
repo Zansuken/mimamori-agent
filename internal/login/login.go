@@ -63,7 +63,7 @@ func Run(ctx context.Context, opts Options) error {
 		say(opts.Out, "The previous link stays on the Machines page until someone revokes it there.\n")
 	}
 	host, _ := opts.Hostname()
-	name := machineName(opts.Name, host)
+	name := MachineName(opts.Name, host)
 
 	var code deviceCode
 	if status, err := post(ctx, opts.Client, api+"/api/auth/device/code", "", map[string]string{"client_id": ClientID}, &code); err != nil || status != http.StatusOK {
@@ -100,26 +100,26 @@ func Run(ctx context.Context, opts Options) error {
 		return fmt.Errorf("could not save the link in %s: %w", credentials.Path(opts.Home), err)
 	}
 	say(opts.Out, "Linked as %q to %s. Next: mima install.\n", creds.Name, teamOr(creds.Team))
-	foldersHint(ctx, opts, creds)
+	FoldersHint(ctx, opts.Client, opts.Home, opts.Out, creds)
 	return nil
 }
 
-// foldersHint asks the server for the team's choices, and says how to declare folders when the team sends only
+// FoldersHint asks the server for the team's choices, and says how to declare folders when the team sends only
 // declared ones and this machine has none (MIM-38): without one, it sends nothing.
-func foldersHint(ctx context.Context, opts Options, creds credentials.Credentials) {
+func FoldersHint(ctx context.Context, client *http.Client, home string, out io.Writer, creds credentials.Credentials) {
 	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
-	declared := len(folders.Load(opts.Home))
-	linked, scope := link.Check(ctx, opts.Client, creds, declared)
+	declared := len(folders.Load(home))
+	linked, scope := link.Check(ctx, client, creds, declared)
 	if linked != link.Linked || scope == nil {
 		return
 	}
-	st := state.Load(opts.Home)
+	st := state.Load(home)
 	st.Scope = scope
-	_ = state.Save(opts.Home, st)
+	_ = state.Save(home, st)
 	if st.DeclaredOnly() && declared == 0 {
-		say(opts.Out, "%s sends only the folders you declare: until you add one, this machine sends nothing.\n", teamOr(creds.Team))
-		say(opts.Out, "Add each folder whose projects belong to the team: mima scope add <folder>\n")
+		say(out, "%s sends only the folders you declare: until you add one, this machine sends nothing.\n", teamOr(creds.Team))
+		say(out, "Add each folder whose projects belong to the team: mima scope add <folder>\n")
 	}
 }
 
@@ -181,8 +181,8 @@ func post(ctx context.Context, client *http.Client, url, bearer string, body, ou
 	return res.StatusCode, nil
 }
 
-// machineName is the name given with --name, or the hostname before its first dot (decision 0019).
-func machineName(given, host string) string {
+// MachineName is the name given with --name, or the hostname before its first dot (decision 0019).
+func MachineName(given, host string) string {
 	name := strings.TrimSpace(given)
 	if name == "" {
 		name, _, _ = strings.Cut(strings.TrimSpace(host), ".")

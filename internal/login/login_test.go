@@ -274,11 +274,11 @@ func TestMachineName(t *testing.T) {
 		"":                               "computer",
 		strings.Repeat("a", 80) + ".lan": strings.Repeat("a", 64),
 	} {
-		if got := machineName("", host); got != want {
+		if got := MachineName("", host); got != want {
 			t.Errorf("machineName(%q) = %q, want %q", host, got, want)
 		}
 	}
-	if got := machineName("Mine", "studio.local"); got != "Mine" {
+	if got := MachineName("Mine", "studio.local"); got != "Mine" {
 		t.Errorf("a given name: %q", got)
 	}
 }

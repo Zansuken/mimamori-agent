@@ -31,8 +31,10 @@ import (
 	"github.com/Zansuken/mimamori-agent/internal/login"
 	"github.com/Zansuken/mimamori-agent/internal/send"
 	"github.com/Zansuken/mimamori-agent/internal/serve"
+	"github.com/Zansuken/mimamori-agent/internal/setup"
 	"github.com/Zansuken/mimamori-agent/internal/state"
 	"github.com/Zansuken/mimamori-agent/internal/status"
+	"github.com/Zansuken/mimamori-agent/internal/tty"
 	"github.com/Zansuken/mimamori-agent/internal/update"
 )
 
@@ -55,6 +57,8 @@ func main() {
 		runFlush()
 	case "login":
 		os.Exit(runLogin(os.Args[2:]))
+	case "setup":
+		os.Exit(runSetup(os.Args[2:]))
 	case "install":
 		os.Exit(runInstall(os.Args[2:], install.Install))
 	case "uninstall":
@@ -77,6 +81,7 @@ func main() {
 
 func usage() {
 	fmt.Fprintln(os.Stderr, `Usage:
+  mima setup      link, hooks and driving in one question (the command of your Setup page)
   mima login      link this machine to your Mimamori team (--api <url>, --name <name>, --token-from-env)
   mima install    add Mimamori's plugin to Claude Code and Cursor (--yes: don't ask)
   mima uninstall  remove Mimamori's plugin from them (--yes: don't ask)
@@ -126,6 +131,79 @@ func runLogin(args []string) int {
 	})
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "mima login:", err)
+		return 1
+	}
+	return 0
+}
+
+// runSetup is `mima setup` (MIM-107), which the install scripts start with the Setup page's code in MIMA_CODE. The
+// code is never an argument, which other users of the machine could list, and leaves the environment before anything is
+// started, so no other program gets it.
+func runSetup(args []string) int {
+	flags := flag.NewFlagSet("mima setup", flag.ContinueOnError)
+	api := flags.String("api", envOr("MIMA_API", defaultAPI), "Mimamori's address")
+	supported := flags.Bool("supported", false, "exit at once: tells the install scripts this mima has setup")
+	if err := flags.Parse(args); err != nil {
+		return 2
+	}
+	if *supported {
+		return 0
+	}
+	code := os.Getenv("MIMA_CODE")
+	_ = os.Unsetenv("MIMA_CODE")
+
+	opts, err := installOptions()
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "mima setup:", err)
+		return 1
+	}
+	service, err := serveOptions(opts.Home)
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "mima setup:", err)
+		return 1
+	}
+	// A closed terminal is a no, like Ctrl+C.
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM, syscall.SIGHUP)
+	defer stop()
+	err = setup.Run(ctx, setup.Options{
+		API:      *api,
+		Code:     code,
+		Home:     opts.Home,
+		OS:       runtime.GOOS,
+		Hostname: os.Hostname,
+		Getenv:   os.Getenv,
+		Out:      os.Stdout,
+		Client:   &http.Client{Timeout: 15 * time.Second},
+		Open: func() (setup.Terminal, error) {
+			// Never a typed nil: the caller tells "no terminal" by the error.
+			term, err := tty.Open()
+			if err != nil {
+				return nil, err
+			}
+			return term, nil
+		},
+		Browser: func(ctx context.Context) error {
+			return login.Run(ctx, login.Options{
+				API:      *api,
+				Home:     opts.Home,
+				Hostname: os.Hostname,
+				OS:       runtime.GOOS,
+				Out:      os.Stdout,
+				Open:     browser.Open,
+				Confirm:  func(string) bool { return false },
+				Sleep:    time.Sleep,
+				Client:   &http.Client{Timeout: 15 * time.Second},
+			})
+		},
+		Install: opts,
+		Serve:   service,
+		Timing:  setup.DefaultTiming,
+	})
+	switch {
+	case errors.Is(err, setup.ErrFailed):
+		return 1
+	case err != nil:
+		fmt.Fprintln(os.Stderr, "mima setup:", err)
 		return 1
 	}
 	return 0
