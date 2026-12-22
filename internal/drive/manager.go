@@ -137,6 +137,8 @@ type thread struct {
 	comparedAt time.Time
 	// reporting is a comparison running, again one asked for meanwhile, cleaning its worktree being removed.
 	reporting, again, cleaning bool
+	// beginning is its folder just made and its start not known yet: a comparison asked for meanwhile runs after.
+	beginning bool
 	// shipping is a ship running, which stopShip ends (ship.go).
 	shipping bool
 	stopShip context.CancelFunc
@@ -564,6 +566,7 @@ func (m *Manager) ready(t *thread, st state) (string, string) {
 		}
 		m.mu.Lock()
 		t.state.Dir = dir
+		t.beginning = true
 		m.save(t)
 		m.mu.Unlock()
 	} else if _, err := os.Stat(dir); st.Worktree && errors.Is(err, os.ErrNotExist) {
@@ -572,6 +575,15 @@ func (m *Manager) ready(t *thread, st state) (string, string) {
 		}
 	}
 	m.begins(t, dir)
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if t.beginning {
+		t.beginning = false
+		if t.again {
+			t.again = false
+			m.report(t)
+		}
+	}
 	return dir, ""
 }
 

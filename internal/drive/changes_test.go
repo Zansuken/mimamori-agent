@@ -142,6 +142,35 @@ func TestAWorktreeReportsItsChanges(t *testing.T) {
 	}
 }
 
+// Its changes looked at as soon as it has a folder, a thread is compared once its start is known, during its first turn
+// (MIM-130).
+func TestALookWhileTheThreadBegins(t *testing.T) {
+	for _, worktree := range []bool{true, false} {
+		t.Run(fmt.Sprintf("worktree %v", worktree), func(t *testing.T) {
+			s := newRepo(t)
+			s.m.Start(id, "~/code/api", worktree, "sleep", "default", "accept-all")
+			var first Report
+			s.until("a report during the turn", func() bool {
+				s.m.Look(id)
+				reports := s.m.Reports()
+				if len(reports) == 0 {
+					return false
+				}
+				first = reports[0]
+				return true
+			})
+			if c := first.Changes; c.Reason != nil {
+				t.Errorf("reason %s", *c.Reason)
+			} else if worktree && (c.Base == nil || *c.Base != "dev") {
+				t.Errorf("base %v", c.Base)
+			}
+			if s.m.Idle() {
+				t.Error("the turn had ended")
+			}
+		})
+	}
+}
+
 // In the project's folder, only what changed since the thread began is reported, never the member's earlier work.
 func TestAFolderReportsWhatChangedSinceTheThread(t *testing.T) {
 	s := newRepo(t)

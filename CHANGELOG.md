@@ -21,6 +21,8 @@ What each `mima` release changes in what leaves the machine, and how it behaves.
   nothing that works. `mima login`, `mima install` and `mima serve enable` work as before.
 - **Staging and local are named (MIM-129).** Nothing new leaves the machine. How it behaves: when `mima setup` talks to a
   Mimamori that is not production, its question says which one, "Mimamori Staging" or "Mimamori Local".
+- **A new thread's changes (MIM-130).** Nothing new leaves the machine. How it behaves: when you look at a thread's
+  changes while it begins, `mima` compares once it knows where the thread starts, instead of saying Git did not answer.
 
 ## 0.1.28 (2026-12-20)
 

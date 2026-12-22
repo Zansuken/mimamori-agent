@@ -135,12 +135,12 @@ func (m *Manager) begins(t *thread, dir string) {
 }
 
 // report compares the thread's folder again, in the background: one comparison at a time, and one more after it when
-// asked meanwhile. Called with the lock held.
+// asked meanwhile, or while the thread begins. Called with the lock held.
 func (m *Manager) report(t *thread) {
 	if m.closing || t.cleaning || t.state.Dir == "" {
 		return
 	}
-	if t.reporting {
+	if t.reporting || t.beginning {
 		t.again = true
 		return
 	}
