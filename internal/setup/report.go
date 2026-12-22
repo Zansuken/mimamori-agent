@@ -61,7 +61,7 @@ func (r refusal) Error() string {
 	case "code-unknown":
 		return "this command's code is not one this Mimamori made"
 	case "team-locked":
-		return "your team's subscription has lapsed: the owner can renew it on the Billing page"
+		return "your team is paused: its trial or subscription ended. The owner can pay in Seats & billing"
 	case "other-account":
 		return "this command is from another account"
 	}

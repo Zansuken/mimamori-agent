@@ -94,7 +94,7 @@ func requestRunnerToken(ctx context.Context, client *http.Client, creds credenti
 	case body.Error == "cloud-machine":
 		return "", errors.New("a Claude Code cloud environment can't be driven: run this on your own machine")
 	case body.Error == "team-locked":
-		return "", errors.New("your team's subscription has lapsed: the owner can renew it on the Billing page")
+		return "", errors.New("your team is paused: its trial or subscription ended. The owner can pay in Seats & billing")
 	}
 	return "", fmt.Errorf("unexpected answer from Mimamori (%d): try again in a moment", resp.StatusCode)
 }

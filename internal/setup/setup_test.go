@@ -18,6 +18,7 @@ import (
 
 	"github.com/Zansuken/mimamori-agent/internal/credentials"
 	"github.com/Zansuken/mimamori-agent/internal/install"
+	"github.com/Zansuken/mimamori-agent/internal/login"
 	"github.com/Zansuken/mimamori-agent/internal/serve"
 )
 
@@ -25,6 +26,7 @@ const (
 	testCode     = "K7QF-2M9D-X4TB"
 	machineToken = "mima_SECRETmachinetokenSECRET"
 	runnerToken  = "mimr_SECRETrunnertokenSECRET"
+	revokedToken = "mima_SECRETrevokedtokenSECRET"
 	attributesNo = "\x1b[?1;2c" // a terminal without Sixel
 	questionLine = "Connect this computer to Acme?"
 	plainPrompt  = "Type 1, 2 or 3, then press Enter: "
@@ -135,6 +137,8 @@ type fakeAPI struct {
 	refuse string
 	// runner is the status of /api/machines/runner, 0 for 201.
 	runner int
+	// denied: the person says no on the browser's approval page.
+	denied bool
 }
 
 func (f *fakeAPI) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -152,7 +156,26 @@ func (f *fakeAPI) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	switch r.URL.Path {
 	case "/api/events":
+		if r.Header.Get("Authorization") == "Bearer "+revokedToken {
+			reply(401, map[string]string{"error": "unlinked"})
+			return
+		}
 		reply(202, map[string]any{})
+	case "/api/auth/device/code":
+		reply(200, map[string]any{
+			"device_code": "dev-123", "user_code": "ABCD1234", "interval": 1, "expires_in": 600,
+			"verification_uri_complete": "http://" + r.Host + "/device?user_code=ABCD1234",
+		})
+	case "/api/auth/device/token":
+		if f.denied {
+			reply(400, map[string]string{"error": "access_denied"})
+			return
+		}
+		reply(200, map[string]any{"access_token": "device-access-token"})
+	case "/api/machines":
+		reply(201, map[string]any{
+			"token": machineToken, "machine": map[string]string{"id": "m-1", "name": "maya-mbp"}, "team": "Acme",
+		})
 	case "/api/machines/runner":
 		if f.runner != 0 {
 			reply(f.runner, map[string]string{"error": "no"})
@@ -566,6 +589,52 @@ func TestWithoutATerminalTheBrowserAsks(t *testing.T) {
 	}
 	if w.opts.Serve.Service.Installed() {
 		t.Error("driving was turned on without the question")
+	}
+}
+
+// revoked leaves a link on disk that the server no longer knows, on a computer with no terminal, whose browser
+// fallback is the real one.
+func revoked(t *testing.T) *world {
+	t.Helper()
+	w := newWorld(t, nil)
+	old := credentials.Credentials{API: w.opts.API, Token: revokedToken, Name: "maya-mbp", Team: "Acme"}
+	if err := credentials.Save(w.home, old); err != nil {
+		t.Fatal(err)
+	}
+	w.opts.Browser = BrowserLogin(login.Options{
+		API: w.opts.API, Home: w.home, Hostname: w.opts.Hostname, OS: "linux", Out: &w.out,
+		Open:   func(string) error { w.browser++; return nil },
+		Sleep:  func(time.Duration) {},
+		Client: w.opts.Client,
+	})
+	return w
+}
+
+func TestARevokedLinkWithoutATerminalIsApprovedAgain(t *testing.T) {
+	w := revoked(t)
+	if err := Run(context.Background(), w.opts); err != nil {
+		t.Fatalf("Run: %v\n%s", err, w.out.String())
+	}
+	creds, err := credentials.Load(w.home)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if w.browser != 1 || creds.Token != machineToken {
+		t.Errorf("browser asked %d times, new link = %v", w.browser, creds.Token == machineToken)
+	}
+	if !w.hooksAdded() {
+		t.Error("the hooks are missing")
+	}
+}
+
+func TestARefusedApprovalIsNoSuccess(t *testing.T) {
+	w := revoked(t)
+	w.api.denied = true
+	if err := Run(context.Background(), w.opts); !errors.Is(err, ErrFailed) {
+		t.Fatalf("err = %v", err)
+	}
+	if w.hooksAdded() {
+		t.Error("the hooks were added though nothing is linked")
 	}
 }
 

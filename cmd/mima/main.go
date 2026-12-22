@@ -182,19 +182,16 @@ func runSetup(args []string) int {
 			}
 			return term, nil
 		},
-		Browser: func(ctx context.Context) error {
-			return login.Run(ctx, login.Options{
-				API:      *api,
-				Home:     opts.Home,
-				Hostname: os.Hostname,
-				OS:       runtime.GOOS,
-				Out:      os.Stdout,
-				Open:     browser.Open,
-				Confirm:  func(string) bool { return false },
-				Sleep:    time.Sleep,
-				Client:   &http.Client{Timeout: 15 * time.Second},
-			})
-		},
+		Browser: setup.BrowserLogin(login.Options{
+			API:      *api,
+			Home:     opts.Home,
+			Hostname: os.Hostname,
+			OS:       runtime.GOOS,
+			Out:      os.Stdout,
+			Open:     browser.Open,
+			Sleep:    time.Sleep,
+			Client:   &http.Client{Timeout: 15 * time.Second},
+		}),
 		Install: opts,
 		Serve:   service,
 		Timing:  setup.DefaultTiming,

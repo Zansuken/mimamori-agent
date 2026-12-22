@@ -216,6 +216,14 @@ func codexLast(out io.Writer, tools []string) {
 	}
 }
 
+// BrowserLogin is Options.Browser: `mima login` for a machine with no link that works here (Run rules that out first).
+// A link left on disk, revoked or made for another Mimamori, is replaced without asking: the approval in the browser is
+// the consent, and login.Run returns nil only once the new link is saved.
+func BrowserLogin(opts login.Options) func(context.Context) error {
+	opts.Confirm = func(string) bool { return true }
+	return func(ctx context.Context) error { return login.Run(ctx, opts) }
+}
+
 // inBrowser is today's way, where there is no terminal to answer in: the browser approves, and driving stays off. The
 // code is not used and nothing is reported with it.
 func inBrowser(ctx context.Context, opts Options) error {
