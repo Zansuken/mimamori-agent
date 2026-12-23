@@ -2,7 +2,7 @@
 
 What each `mima` release changes in what leaves the machine, and how it behaves.
 
-## 0.1.29
+## 0.1.29 (2026-12-23)
 
 - **The folder you used last (MIM-118, decision 0095).** With driving on, when Mimamori asks while you have its page
   open, the list of your Git folders marks one as used last, so the first job starts on it. What leaves the machine:
