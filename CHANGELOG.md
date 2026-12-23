@@ -4,6 +4,12 @@ What each `mima` release changes in what leaves the machine, and how it behaves.
 
 ## 0.1.30 (not released)
 
+- **Starting a thread from a GitHub issue (MIM-111, decision 0103).** With driving on, New thread can list and search
+  the open issues of a linked project and fill your message with the one you pick. What leaves the machine, only when you
+  ask: at most 30 numbers, titles, label names and dates, then the picked issue's number, title, address and text (10,000
+  characters at most), all masked, else one code. How it behaves: `mima` runs your own `gh issue list` and
+  `gh issue view` for the repository of the linked folder, three reads at a time, removes hidden comments and invisible
+  characters, never lists a pull request, writes nothing on GitHub and keeps nothing.
 - **Merging a thread's pull request (MIM-112, decision 0102).** Only when you order it, for a thread of yours. What
   leaves the machine: with what was already said of an open pull request, its head commit, whether it is a draft or
   queued, whether a merge queue holds its branch and the merge methods the repository allows; after an order, how it

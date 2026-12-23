@@ -213,6 +213,13 @@ chats and usage read nothing of it from before. The changes are counted from tha
 what it read in the terminal, `mima` first reads the session's transcript for the secrets to mask, `.env` files
 included, and keeps them in memory only.
 
+When you open "Start from an issue" in New thread, search there or pick an issue (decision 0103), `mima serve` runs
+your own `gh issue list` or `gh issue view` for the GitHub repository of the linked folder: the one its branch is
+pushed to, or its parent when that is a fork and the parent is a remote too. It sends the numbers, titles, labels and
+dates of at most 30 open issues, then the title, address and text of the picked one, 10,000 characters at most, with
+hidden comments and invisible characters removed and recognized secrets masked. Otherwise it sends one code. It never
+lists a pull request, reads no comment, writes nothing on GitHub, and keeps and logs none of it.
+
 An Antigravity thread runs your own `agy`, signed in as you, through its ACP server: one `agy acp` process per turn
 (decision 0078). `mima` never reads or relays your Google credential; sign in with `agy acp --login`. It drives agy in
 two modes: Accept edits, where agy changes files in the project and the system's temporary folder without asking and asks before a
