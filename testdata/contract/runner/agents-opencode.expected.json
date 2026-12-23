@@ -1,0 +1,45 @@
+{
+  "type": "agents",
+  "agents": [
+    {
+      "agent": "claude-code",
+      "installed": true,
+      "version": "2.1.50",
+      "signedIn": null,
+      "models": [
+        {
+          "id": "default",
+          "name": "Default"
+        },
+        {
+          "id": "opus",
+          "name": "Opus"
+        },
+        {
+          "id": "sonnet",
+          "name": "Sonnet"
+        },
+        {
+          "id": "haiku",
+          "name": "Haiku"
+        }
+      ]
+    },
+    {
+      "agent": "opencode",
+      "installed": true,
+      "version": "1.19.6",
+      "signedIn": true,
+      "models": [
+        {
+          "id": "openai/gpt-6-luna",
+          "name": "GPT-6 Luna"
+        },
+        {
+          "id": "opencode/big-pickle",
+          "name": "Big Pickle"
+        }
+      ]
+    }
+  ]
+}

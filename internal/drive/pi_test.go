@@ -380,8 +380,8 @@ func TestProbePi(t *testing.T) {
 	record := filepath.Join(t.TempDir(), "pi.jsonl")
 	t.Setenv("MIMA_FAKE_PI", record)
 	none := func() (string, error) { return "", os.ErrNotExist }
-	agents := Probe(t.Context(), t.TempDir(), none, none, os.Executable, none)
-	if len(agents) != 4 || agents[2].Agent != AgentPi {
+	agents := Probe(t.Context(), t.TempDir(), none, none, os.Executable, none, none)
+	if len(agents) != 5 || agents[2].Agent != AgentPi {
 		t.Fatalf("agents %+v", agents)
 	}
 	pi := agents[2]

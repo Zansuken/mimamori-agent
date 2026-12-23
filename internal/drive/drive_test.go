@@ -44,6 +44,9 @@ func TestMain(m *testing.M) {
 	if record := os.Getenv("MIMA_FAKE_PI"); record != "" {
 		os.Exit(playPi(record))
 	}
+	if record := os.Getenv("MIMA_FAKE_OPENCODE"); record != "" {
+		os.Exit(playOpenCode(record))
+	}
 	if record := os.Getenv("MIMA_FAKE_AGY"); record != "" {
 		os.Exit(playAgy(record))
 	}
@@ -204,6 +207,7 @@ func (s *setup) open() {
 		Links:       func() []string { return s.links },
 		Claude:      os.Executable,
 		Antigravity: os.Executable,
+		OpenCode:    os.Executable,
 		Gh: func() (string, error) {
 			if os.Getenv("MIMA_FAKE_GH") == "" {
 				return "", errors.New("no gh")

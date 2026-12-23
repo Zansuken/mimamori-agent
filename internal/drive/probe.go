@@ -59,9 +59,9 @@ func version(text string) *string {
 	return &text
 }
 
-// Probe asks the machine's agents what they are, until ctx ends. findClaude, findAntigravity, findPi and findCodex are nil
-// for the real ones.
-func Probe(ctx context.Context, home string, findClaude, findAntigravity, findPi, findCodex func() (string, error)) []MachineAgent {
+// Probe asks the machine's agents what they are, until ctx ends. The finds are nil for the
+// real ones.
+func Probe(ctx context.Context, home string, findClaude, findAntigravity, findPi, findCodex, findOpenCode func() (string, error)) []MachineAgent {
 	if findClaude == nil {
 		findClaude = func() (string, error) { return FindClaude(home) }
 	}
@@ -74,14 +74,18 @@ func Probe(ctx context.Context, home string, findClaude, findAntigravity, findPi
 	if findCodex == nil {
 		findCodex = func() (string, error) { return FindCodex(home) }
 	}
+	if findOpenCode == nil {
+		findOpenCode = func() (string, error) { return FindOpenCode(home) }
+	}
 	ctx, cancel := context.WithTimeout(ctx, probeWait)
 	defer cancel()
-	agents := make([]MachineAgent, 4)
+	agents := make([]MachineAgent, 5)
 	var all sync.WaitGroup
 	all.Go(func() { agents[0] = probeClaude(ctx, findClaude) })
 	all.Go(func() { agents[1] = probeAntigravity(ctx, home, findAntigravity) })
 	all.Go(func() { agents[2] = probePi(ctx, home, findPi) })
 	all.Go(func() { agents[3] = probeCodex(ctx, home, findCodex) })
+	all.Go(func() { agents[4] = probeOpenCode(ctx, home, findOpenCode) })
 	all.Wait()
 	return agents
 }

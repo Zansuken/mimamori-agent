@@ -140,8 +140,8 @@ request shows in the thread with Approve and Deny, and waits: only your answer l
 questions and its plans wait there for your answer too (decision 0076).
 
 On each connection, and when you open New thread, at most once a minute, the service tells Mimamori which agents this machine
-can drive (decision 0079): for Claude Code and Antigravity, whether it is installed, its version, whether someone is
-signed in (Antigravity only), and the models it offers. Never the account, its plan, a credential, a path or any other
+can drive (decision 0079): for Claude Code, Codex, Antigravity, Pi and OpenCode, whether it is installed, its version,
+whether someone is signed in (not for Claude Code or Pi), and the models it offers. Never the account, its plan, a credential, a path or any other
 program. To learn Antigravity's, it opens a session of `agy acp` in `~/.mimamori/agents` and closes it, with no prompt: it
 spends none of your quota. Only you see the list, and turning driving off deletes it.
 
@@ -227,6 +227,15 @@ command or a change elsewhere, and Plan. What agy asks shows in the thread with 
 agy permission rules still apply, so a command you allowed there does not ask. A denial ends its turn. A mode you change
 during a turn applies from your next message. Stop asks agy to cancel, then kills its process tree after 2 seconds. The
 service starts agy with `MIMAMORI_THREAD`, the thread's id, so the hook reports the thread and not a second session.
+
+An OpenCode thread runs your own `opencode`, signed in as you, through ACP: one `opencode acp` process per turn
+(decision 0107). `mima` never reads or relays your credentials; sign in with `opencode auth login`. It has four modes:
+Ask each time, Accept edits, Plan and Accept everything. `mima` gives OpenCode the matching permissions through the
+environment of that process and a small plugin in `~/.mimamori`, checks they apply before it sends your message, and
+writes nothing in your settings or the project's. What your own settings deny stays denied. The project's
+`opencode.json` and `.opencode/` are left out of a driven thread; its `AGENTS.md` is still read. An approval is for that
+one time, and a denial ends the turn. Subagents, questions, slash commands and usage are not offered. A teammate can read
+a shared thread but not act on it, as OpenCode's terms keep your account to you.
 
 A prompt may carry up to five images (decision 0073). `mima serve` downloads them from Mimamori with the runner token,
 which reads the images of this machine's own threads only, and gives them to the agent on its standard input. `mima`

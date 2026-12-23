@@ -1,0 +1,957 @@
+package drive
+
+import (
+	"context"
+	"crypto/rand"
+	_ "embed"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"io"
+	"net/url"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"regexp"
+	"runtime"
+	"slices"
+	"strconv"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/Zansuken/mimamori-agent/internal/acp"
+	"github.com/Zansuken/mimamori-agent/internal/credentials"
+	"github.com/Zansuken/mimamori-agent/internal/mask"
+)
+
+// OpenCode (MIM-114, decision 0107), driven through the ACP server of the member's own `opencode`: one `opencode acp`
+// process per turn. OpenCode allows nearly everything by itself: the process is given an agent of `mima`'s own, whose
+// rules ask (opencode_rules.go), and a plugin that closes what rules can't (opencode_gate.mjs). Both are checked before
+// each prompt, and a turn that would not be held does not run.
+
+//go:embed opencode_gate.mjs
+var openCodeGate []byte
+
+// openCodePlan tells the model what its agent can't do in Plan: OpenCode's own plan mode says it, an agent of `mima`'s
+// does not, and a model left to find out looks for a way again and again.
+const openCodePlan = "You are in Plan mode: you can read and search, not change files or run commands, and no tool " +
+	"here will. Do not look for another way. Answer with what you would do, or say what you could not do.\n"
+
+const (
+	openCodeMissing   = "OpenCode is not installed on this machine"
+	openCodeSignedOut = "OpenCode is not signed in on this machine. Run `opencode auth login` there, then send your message again."
+	openCodeSilent    = "OpenCode did not answer"
+	openCodeNoResult  = "OpenCode ended without a result"
+	openCodeProtocol  = "This version of OpenCode speaks another protocol than this mima"
+	openCodeNoMode    = "OpenCode has no such permission mode"
+	openCodeGone      = "OpenCode no longer has this conversation on this machine. Start a new thread."
+	openCodeSlash     = "Mimamori doesn't run OpenCode's slash commands. Write your message without the leading /."
+	openCodeLoose     = "OpenCode did not keep to Mimamori's permission settings, so the turn was stopped. Check that your OpenCode and mima are up to date."
+)
+
+type openCode struct{ m *Manager }
+
+func (d openCode) noResult() string { return openCodeNoResult }
+
+// mode changes the waiting messages' only: the running process keeps the rules it started with.
+func (d openCode) mode(t *thread, mode string) {
+	antigravity(d).mode(t, mode)
+}
+
+// interrupt, answer and reply are ACP's, as Antigravity's. OpenCode asks no question `mima` can relay.
+func (d openCode) interrupt(t *thread) { antigravity(d).interrupt(t) }
+
+func (d openCode) answer(t *thread, a ask, approve, always bool) string {
+	return antigravity(d).answer(t, a, approve, always)
+}
+
+func (d openCode) reply(*thread, ask, []Reply, []string) bool { return false }
+
+// FindOpenCode is the member's own `opencode`. On Windows npm leaves a script beside the program: the program is run.
+func FindOpenCode(home string) (string, error) {
+	candidates := []string{filepath.Join(home, ".opencode", "bin", "opencode")}
+	if runtime.GOOS != "windows" {
+		candidates = append(candidates, "/opt/homebrew/bin/opencode", "/usr/local/bin/opencode")
+	} else {
+		candidates = append(candidates, filepath.Join(home, "AppData", "Roaming", "npm", "opencode"))
+	}
+	path, err := findProgram("opencode", candidates...)
+	if err != nil {
+		return "", err
+	}
+	if runtime.GOOS == "windows" && !strings.EqualFold(filepath.Ext(path), ".exe") {
+		program := filepath.Join(filepath.Dir(path), "node_modules", "opencode-ai", "bin", "opencode.exe")
+		if info, err := os.Stat(program); err == nil && !info.IsDir() {
+			return program, nil
+		}
+	}
+	return path, nil
+}
+
+// openCodeEnv is the environment of an `opencode` that `mima` starts: the machine's, without what would leave its plugin
+// or its settings out, and never updating itself.
+func openCodeEnv(more ...string) []string {
+	env := slices.DeleteFunc(os.Environ(), func(v string) bool {
+		name, _, _ := strings.Cut(v, "=")
+		switch strings.ToUpper(name) {
+		case "OPENCODE_PURE", "OPENCODE_DISABLE_PROJECT_CONFIG", "MIMA_OPENCODE_GATE":
+			return true
+		case "OPENCODE_CONFIG_CONTENT":
+			return slices.ContainsFunc(more, func(v string) bool { return strings.HasPrefix(v, "OPENCODE_CONFIG_CONTENT=") })
+		}
+		return false
+	})
+	return append(append(env, "OPENCODE_DISABLE_PROJECT_CONFIG=1", "OPENCODE_DISABLE_AUTOUPDATE=1"), more...)
+}
+
+// openCodeSays runs a command of OpenCode that answers and ends.
+func openCodeSays(ctx context.Context, path, dir string, env []string, args ...string) ([]byte, error) {
+	cmd := exec.CommandContext(ctx, path, args...)
+	cmd.Dir, cmd.Env = dir, env
+	cmd.WaitDelay = time.Second
+	detach(cmd)
+	return cmd.Output()
+}
+
+var (
+	ansiCodes   = regexp.MustCompile("\x1b\\[[0-9;]*m")
+	authCounted = regexp.MustCompile(`([0-9]+) (?:credentials?|environment variables?)\b`)
+)
+
+// openCodeCredentials is how many sign-ins and keys `opencode auth list` counts, nil when it does not say. `mima` never
+// opens the file they are in.
+func openCodeCredentials(ctx context.Context, path, dir string) *int {
+	out, err := openCodeSays(ctx, path, dir, openCodeEnv(), "auth", "list")
+	if err != nil {
+		return nil
+	}
+	found := authCounted.FindAllStringSubmatch(ansiCodes.ReplaceAllString(string(out), ""), -1)
+	if found == nil {
+		return nil
+	}
+	total := 0
+	for _, f := range found {
+		n, _ := strconv.Atoi(f[1])
+		total += n
+	}
+	return &total
+}
+
+// openCodeRun is what one turn gives its process.
+type openCodeRun struct {
+	agent, mark, loaded string
+	env                 []string
+}
+
+// prepare writes the plugin, reads the member's settings, and checks that OpenCode would ask with what `mima` gives it.
+// The second value is why it can't run, or "".
+func (d openCode) prepare(ctx context.Context, t *thread, path, dir, mode, model string) (openCodeRun, string) {
+	m := d.m
+	var run openCodeRun
+	own := filepath.Join(credentials.Dir(m.opts.Home), "agents", "opencode")
+	plugin := filepath.Join(own, "gate.mjs")
+	var raw [12]byte
+	_, _ = rand.Read(raw[:])
+	run.agent = "mima-" + hex.EncodeToString(raw[:])
+	run.loaded = filepath.Join(own, "loaded-"+run.agent)
+	if err := writeOwn(plugin, openCodeGate); err != nil {
+		m.opts.Log("thread %s: the OpenCode plugin was not written: %v", t.id, err)
+		return run, openCodeLoose
+	}
+	failed := func(why string, err error) (openCodeRun, string) {
+		if n := openCodeCredentials(ctx, path, dir); n != nil && *n == 0 {
+			return run, openCodeSignedOut
+		}
+		m.opts.Log("thread %s: %s: %v", t.id, why, err)
+		if ctx.Err() != nil {
+			return run, openCodeSilent
+		}
+		return run, openCodeLoose
+	}
+	out, err := openCodeSays(ctx, path, dir, openCodeEnv(), "debug", "config")
+	if err != nil {
+		return failed("opencode debug config", err)
+	}
+	var settings openCodeMember
+	if err := json.Unmarshal(out, &settings); err != nil {
+		// Its words may hold the member's keys: only that it did not read is logged.
+		return failed("opencode debug config", errors.New("not JSON"))
+	}
+	shell, mark := openCodeShell(settings.Shell)
+	run.mark = mark
+	instructions := openCodeInstructions(dir)
+	if mode == "plan" {
+		note := filepath.Join(own, "plan.md")
+		if err := writeOwn(note, []byte(openCodePlan)); err != nil {
+			return failed("the Plan mode note was not written", err)
+		}
+		instructions = append(instructions, note)
+	}
+	content, err := openCodeContentOf(os.Getenv("OPENCODE_CONFIG_CONTENT"), run.agent, model, mode, shell,
+		fileURL(plugin), instructions, settings.denials())
+	if err != nil {
+		return failed("OPENCODE_CONFIG_CONTENT", errors.New("not JSON"))
+	}
+	gate, _ := json.Marshal(map[string]any{"mode": mode, "mark": mark, "loaded": run.loaded, "mcp": settings.mcpPrefixes()})
+	run.env = openCodeEnv("OPENCODE_CONFIG_CONTENT="+content, "MIMA_OPENCODE_GATE="+string(gate), ThreadEnv+"="+t.id)
+
+	out, err = openCodeSays(ctx, path, dir, run.env, "debug", "agent", run.agent)
+	if err != nil {
+		return failed("opencode debug agent", err)
+	}
+	var shown struct {
+		Permission openCodeRules `json:"permission"`
+	}
+	if err := json.Unmarshal(out, &shown); err != nil || !holds(shown.Permission, mode) {
+		return failed("opencode debug agent", errors.New("its rules are not the mode's"))
+	}
+	return run, ""
+}
+
+// holds says whether the rules OpenCode shows are no looser than the mode's.
+func holds(rules openCodeRules, mode string) bool {
+	want := openCodePermissions(mode, nil)
+	raw, err := json.Marshal(want)
+	if err != nil || len(rules) == 0 {
+		return false
+	}
+	expected := flattenPermission(raw)
+	strictness := map[string]int{"allow": 0, "ask": 1, "deny": 2}
+	for _, probe := range [][2]string{
+		{"bash", "git push"}, {"edit", "a.txt"}, {"webfetch", "https://example.com"}, {"external_directory", "/elsewhere/*"},
+		{"task", "general"}, {"question", "*"}, {"a_tool_of_nobody", "*"},
+	} {
+		if strictness[rules.decide(probe[0], probe[1])] < strictness[expected.decide(probe[0], probe[1])] {
+			return false
+		}
+	}
+	return true
+}
+
+func writeOwn(path string, content []byte) error {
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+		return err
+	}
+	return os.WriteFile(path, content, 0o600)
+}
+
+func fileURL(path string) string {
+	path = filepath.ToSlash(path)
+	if !strings.HasPrefix(path, "/") {
+		path = "/" + path
+	}
+	return (&url.URL{Scheme: "file", Path: path}).String()
+}
+
+func (d openCode) turn(t *thread, msg message, dir string) (string, string) {
+	m := d.m
+	path, err := m.opts.OpenCode()
+	if err != nil {
+		return StatusFailed, openCodeMissing
+	}
+	switch msg.mode {
+	case "ask", "accept-edits", "plan", "accept-all":
+	default:
+		return StatusFailed, openCodeNoMode
+	}
+	// OpenCode runs such a message as a command, whose template may run a shell without asking.
+	if strings.HasPrefix(strings.TrimSpace(msg.text), "/") {
+		return StatusFailed, openCodeSlash
+	}
+	images, err := m.download(t, msg)
+	if err != nil {
+		m.opts.Log("thread %s: an image was not downloaded: %v", t.id, err)
+		return StatusFailed, noImage
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), setupWait)
+	defer cancel()
+	m.mu.Lock()
+	if t.stopping || m.closing {
+		m.mu.Unlock()
+		return StatusStopped, ""
+	}
+	t.cancel = cancel
+	m.mu.Unlock()
+	run, failure := d.prepare(ctx, t, path, dir, msg.mode, msg.model)
+	m.mu.Lock()
+	t.cancel = nil
+	stopped := t.stopping || m.closing
+	m.mu.Unlock()
+	switch {
+	case stopped:
+		return StatusStopped, ""
+	case failure != "":
+		return StatusFailed, failure
+	}
+	defer func() { _ = os.Remove(run.loaded) }()
+
+	cmd := exec.Command(path, "acp")
+	cmd.Dir, cmd.Env = dir, run.env
+	play := &openCodeTurn{m: m, t: t, dir: dir, mode: msg.mode, model: msg.model, run: run, calls: map[string]*openCodeCall{}}
+	out, exited, status, failure := m.launch(t, cmd, "OpenCode", func() {
+		play.client = acp.New(t.stdin.send, play)
+		t.acp = play.client
+	})
+	if status != "" {
+		return status, failure
+	}
+	defer t.stdin.close()
+	read := make(chan struct{})
+	go func() {
+		defer close(read)
+		for {
+			line, err := out.ReadBytes('\n')
+			play.client.Read(line)
+			if err != nil {
+				play.client.Close()
+				_, _ = io.Copy(io.Discard, out)
+				return
+			}
+		}
+	}()
+
+	reason, failed := play.converse(msg, images)
+
+	m.mu.Lock()
+	play.flush()
+	t.prompting = false
+	stopping := t.stopping || m.closing
+	loose := play.loose
+	m.mu.Unlock()
+	if stopping || loose {
+		go killTree(cmd, t.done)
+	} else {
+		t.stdin.close()
+	}
+	var ended error
+	select {
+	case ended = <-exited:
+	case <-time.After(stopGrace):
+		go killTree(cmd, t.done)
+		ended = <-exited
+	}
+	<-read
+
+	if loose {
+		return StatusFailed, openCodeLoose
+	}
+	if failed != nil {
+		var refusal *acp.Error
+		var shown shownError
+		// Signed out, OpenCode refuses the model rather than saying so.
+		asking, done := context.WithTimeout(context.Background(), probeWait)
+		defer done()
+		if errors.As(failed, &refusal) {
+			if n := openCodeCredentials(asking, path, dir); n != nil && *n == 0 {
+				return StatusFailed, openCodeSignedOut
+			}
+		}
+		switch {
+		case errors.As(failed, &shown):
+			return StatusFailed, shown.Error()
+		case errors.Is(failed, acp.ErrClosed) && ended != nil:
+			return StatusFailed, exitFailure("opencode", ended)
+		case errors.Is(failed, acp.ErrClosed):
+			return StatusFailed, openCodeNoResult
+		case errors.Is(failed, context.DeadlineExceeded):
+			return StatusFailed, openCodeSilent
+		case errors.As(failed, &refusal):
+			return StatusFailed, cut(t.masker.Text(refusal.Error()), MaxTurnError)
+		}
+		return StatusFailed, failed.Error()
+	}
+	switch reason {
+	case "end_turn":
+		return StatusDone, ""
+	case "cancelled":
+		return StatusStopped, ""
+	}
+	return StatusFailed, "OpenCode stopped: " + reason
+}
+
+// openCodeTurn reads one turn's updates into entries, and holds what OpenCode asks for the member.
+type openCodeTurn struct {
+	m      *Manager
+	t      *thread
+	client *acp.Client
+	dir    string
+	mode   string
+	model  string
+	run    openCodeRun
+	// text is the message being written, and message its id: an entry once it ends.
+	text    strings.Builder
+	message string
+	calls   map[string]*openCodeCall
+	// loose: OpenCode did something it had to ask for without asking. The turn ends.
+	loose bool
+}
+
+type openCodeCall struct {
+	name  string
+	input map[string]any
+	// shown: its tool entry is out; ended: its result is; asked: its own permission was asked for, whatever else was.
+	shown, ended, asked bool
+}
+
+type openCodeOption struct {
+	ID    string `json:"configId,omitempty"`
+	Value string `json:"currentValue"`
+	Name  string `json:"id"`
+}
+
+// converse opens the session, makes it `mima`'s agent and plays the prompt. It returns why OpenCode stopped.
+func (p *openCodeTurn) converse(msg message, images [][]byte) (string, error) {
+	ctx := context.Background()
+	var hello struct {
+		Protocol int `json:"protocolVersion"`
+	}
+	err := setupCall(ctx, p.client, "initialize", map[string]any{
+		"protocolVersion": acp.Version,
+		// No file system and no terminal of ours: OpenCode uses its own, under the rules it was given.
+		"clientCapabilities": map[string]any{},
+		"clientInfo":         map[string]string{"name": "mimamori", "version": "1"},
+	}, &hello)
+	if err != nil {
+		return "", err
+	}
+	if hello.Protocol != acp.Version {
+		return "", shownError(openCodeProtocol)
+	}
+	p.m.mu.Lock()
+	session := p.t.state.Session
+	p.m.mu.Unlock()
+	fresh := session == ""
+	if fresh {
+		var opened struct {
+			ID string `json:"sessionId"`
+		}
+		if err := setupCall(ctx, p.client, "session/new", map[string]any{"cwd": p.dir, "mcpServers": []any{}}, &opened); err != nil {
+			return "", err
+		}
+		if opened.ID == "" {
+			return "", shownError(openCodeNoResult)
+		}
+		session = opened.ID
+	} else if err := setupCall(ctx, p.client, "session/resume", map[string]any{"sessionId": session, "cwd": p.dir, "mcpServers": []any{}}, nil); err != nil {
+		var refusal *acp.Error
+		if errors.As(err, &refusal) {
+			return "", shownError(openCodeGone)
+		}
+		return "", err
+	}
+	// A session keeps the agent and model of its last turn: both are set, and read back.
+	if value, err := p.set(ctx, session, "mode", p.run.agent); err != nil {
+		return "", err
+	} else if value != p.run.agent {
+		return "", shownError(openCodeLoose)
+	}
+	if msg.model != "default" {
+		if value, err := p.set(ctx, session, "model", msg.model); err != nil {
+			return "", err
+		} else if value != msg.model {
+			return "", shownError(openCodeNoModel)
+		}
+	}
+	if _, err := os.Stat(p.run.loaded); err != nil {
+		return "", shownError(openCodeLoose)
+	}
+	type block struct {
+		Type     string `json:"type"`
+		Text     string `json:"text,omitempty"`
+		MimeType string `json:"mimeType,omitempty"`
+		Data     []byte `json:"data,omitempty"`
+	}
+	var prompt []block
+	for i, image := range images {
+		prompt = append(prompt, block{Type: "image", MimeType: msg.images[i].Type, Data: image})
+	}
+	if msg.text != "" {
+		prompt = append(prompt, block{Type: "text", Text: msg.text})
+	}
+	p.m.mu.Lock()
+	if p.t.stopping || p.m.closing {
+		p.m.mu.Unlock()
+		return "cancelled", nil
+	}
+	p.t.prompting = true
+	if fresh {
+		p.t.state.Session = session
+		p.m.save(p.t)
+	}
+	p.m.mu.Unlock()
+	var end struct {
+		Reason string `json:"stopReason"`
+	}
+	err = p.client.Call(ctx, "session/prompt", map[string]any{"sessionId": session, "prompt": prompt}, &end)
+	return end.Reason, err
+}
+
+const openCodeNoModel = "OpenCode did not take this model"
+
+// set sets one of the session's options and returns what OpenCode says it now is.
+func (p *openCodeTurn) set(ctx context.Context, session, option, value string) (string, error) {
+	var said struct {
+		Options []openCodeOption `json:"configOptions"`
+	}
+	err := setupCall(ctx, p.client, "session/set_config_option",
+		map[string]string{"sessionId": session, "configId": option, "value": value}, &said)
+	for _, o := range said.Options {
+		if o.Name == option {
+			return o.Value, err
+		}
+	}
+	return "", err
+}
+
+type openCodeUpdate struct {
+	Kind    string          `json:"sessionUpdate"`
+	Message string          `json:"messageId"`
+	Content json.RawMessage `json:"content"`
+	ID      string          `json:"toolCallId"`
+	Title   string          `json:"title"`
+	Input   map[string]any  `json:"rawInput"`
+	Output  struct {
+		Output   string `json:"output"`
+		Error    string `json:"error"`
+		Metadata struct {
+			Exit *int `json:"exit"`
+		} `json:"metadata"`
+	} `json:"rawOutput"`
+	Status string `json:"status"`
+}
+
+func (p *openCodeTurn) Notification(method string, params json.RawMessage) {
+	p.m.mu.Lock()
+	defer p.m.mu.Unlock()
+	var v struct {
+		Update openCodeUpdate `json:"update"`
+	}
+	if method != "session/update" || !p.t.prompting || p.loose || json.Unmarshal(params, &v) != nil {
+		return
+	}
+	switch u := v.Update; u.Kind {
+	case "agent_message_chunk":
+		var content struct {
+			Type string `json:"type"`
+			Text string `json:"text"`
+		}
+		if json.Unmarshal(u.Content, &content) != nil || content.Type != "text" {
+			return
+		}
+		if u.Message != p.message {
+			p.flush()
+			p.message = u.Message
+		}
+		p.text.WriteString(content.Text)
+	case "tool_call", "tool_call_update":
+		p.tool(u)
+	}
+}
+
+// flush emits the message written so far. Called with the lock held.
+func (p *openCodeTurn) flush() {
+	text := strings.Trim(p.text.String(), "\r\n")
+	p.text.Reset()
+	if strings.TrimSpace(text) == "" {
+		return
+	}
+	p.m.emit(p.t, Entry{Kind: KindText, At: stamp(p.m.opts.Now()), Text: cut(p.t.masker.Text(text), MaxText), Model: p.model})
+}
+
+// tool reads a call's update into its entries: the call once, its result once. Called with the lock held.
+func (p *openCodeTurn) tool(u openCodeUpdate) {
+	if u.ID == "" || len(u.ID) > maxToolID {
+		return
+	}
+	c := p.calls[u.ID]
+	if c == nil {
+		c = &openCodeCall{}
+		p.calls[u.ID] = c
+	}
+	if c.ended {
+		return
+	}
+	// Its first word is the tool's name; what comes after says what it did.
+	if c.name == "" && u.Kind == "tool_call" {
+		c.name = u.Title
+	}
+	if len(u.Input) > 0 {
+		c.input = u.Input
+	}
+	if c.name == "" || len(c.name) > maxToolName {
+		return
+	}
+	ended := u.Status == "completed" || u.Status == "failed"
+	// A shell call is first told with its folder only: its command comes with its request, or its next update.
+	if _, command := c.input["command"]; (len(c.input) == 0 || (c.name == "bash" && !command)) && !ended {
+		return
+	}
+	p.flush()
+	at := stamp(p.m.opts.Now())
+	masker := &p.t.masker
+	if !c.shown {
+		c.shown = true
+		input := p.plain(c.input)
+		p.m.emit(p.t, Entry{
+			Kind:    KindTool,
+			At:      at,
+			ID:      u.ID,
+			Name:    c.name,
+			Summary: cut(masker.Text(firstLine(openCodeSummary(c.name, input, p.dir))), MaxSummary),
+			Input:   cut(openCodeInput(input, masker), MaxInput),
+		})
+	}
+	if !ended {
+		return
+	}
+	c.ended = true
+	// OpenCode no longer waits for an answer about it.
+	p.m.withdraw(p.t, func(a ask) bool { return a.call == u.ID })
+	output := u.Output.Output
+	if output == "" {
+		output = u.Output.Error
+	}
+	if c.name == "read" && touchesEnv(c.input) {
+		output = masker.EnvFile(readNumber.ReplaceAllString(output, "$1\t"))
+	}
+	failed := u.Status == "failed" || (u.Output.Metadata.Exit != nil && *u.Output.Metadata.Exit != 0)
+	p.m.emit(p.t, Entry{Kind: KindToolResult, At: at, ID: u.ID, Output: cutMarked(masker.Text(output), MaxOutput), IsError: failed})
+	if u.Status == "completed" && !c.asked && p.mustAsk(c.name) {
+		p.stray("a " + c.name + " call ran without asking")
+	}
+}
+
+var openCodeEdits = []string{"edit", "write", "apply_patch", "multiedit", "patch"}
+
+// mustAsk says whether the mode makes a tool ask before each call, or never offers it.
+func (p *openCodeTurn) mustAsk(tool string) bool {
+	switch {
+	case p.mode == "accept-all":
+		return false
+	case tool == "bash":
+		return true
+	}
+	return p.mode != "accept-edits" && slices.Contains(openCodeEdits, tool)
+}
+
+// stray ends a turn that did not keep to the rules. Called with the lock held.
+func (p *openCodeTurn) stray(why string) {
+	p.loose = true
+	p.m.opts.Log("thread %s: %s", p.t.id, why)
+	p.m.withdraw(p.t, func(ask) bool { return true })
+	p.client.Close()
+}
+
+// plain is a call's input as its member reads it: without the line `mima` puts before each shell command.
+func (p *openCodeTurn) plain(input map[string]any) map[string]any {
+	command, ok := input["command"].(string)
+	if !ok {
+		return input
+	}
+	out := map[string]any{}
+	for name, value := range input {
+		out[name] = value
+	}
+	for strings.HasPrefix(command, p.run.mark+"\n") {
+		command = command[len(p.run.mark)+1:]
+	}
+	out["command"] = command
+	return out
+}
+
+var patchedFile = regexp.MustCompile(`(?m)^\*\*\* (?:Add|Update|Delete) File: (.+?)\r?$`)
+
+// openCodeFiles are the files a call names.
+func openCodeFiles(input map[string]any) []string {
+	var files []string
+	for _, name := range []string{"filePath", "filepath", "path"} {
+		if path, ok := input[name].(string); ok && path != "" {
+			files = append(files, path)
+		}
+	}
+	if patch, ok := input["patchText"].(string); ok {
+		for _, found := range patchedFile.FindAllStringSubmatch(patch, -1) {
+			files = append(files, found[1])
+		}
+	}
+	return files
+}
+
+func touchesEnv(input map[string]any) bool {
+	return slices.ContainsFunc(openCodeFiles(input), isEnvFile)
+}
+
+// openCodeSummary is a call in one line: the files it touches relative to the folder, a command's first line, an address.
+func openCodeSummary(name string, input map[string]any, dir string) string {
+	if command, ok := input["command"].(string); ok && command != "" {
+		return command
+	}
+	if files := openCodeFiles(input); len(files) > 0 {
+		for i, file := range files {
+			if filepath.IsAbs(file) {
+				files[i] = relative(file, dir)
+			}
+		}
+		return strings.Join(files, ", ")
+	}
+	for _, field := range []string{"url", "pattern", "query", "description"} {
+		if text, ok := input[field].(string); ok && text != "" {
+			return text
+		}
+	}
+	return name
+}
+
+// openCodeInput is a call's input as compact JSON, masked: a .env file's content by its values.
+func openCodeInput(input map[string]any, masker *mask.Masker) string {
+	if touchesEnv(input) {
+		hidden := map[string]any{}
+		for name, value := range input {
+			switch name {
+			case "filePath", "filepath", "path":
+				hidden[name] = value
+			case "diff", "patchText":
+				text, _ := value.(string)
+				hidden[name] = maskPatch(text, masker)
+			default:
+				hidden[name] = maskEnvValue(value, masker)
+			}
+		}
+		input = hidden
+	}
+	raw, err := json.Marshal(input)
+	if err != nil {
+		return "{}"
+	}
+	return masker.Text(string(raw))
+}
+
+// maskPatch masks a change to a .env file line by line, whatever sign it starts with.
+func maskPatch(text string, masker *mask.Masker) string {
+	lines := strings.Split(text, "\n")
+	for i, line := range lines {
+		if line == "" || strings.HasPrefix(line, "***") || strings.HasPrefix(line, "@@") ||
+			strings.HasPrefix(line, "---") || strings.HasPrefix(line, "+++") {
+			continue
+		}
+		sign := ""
+		if line[0] == '+' || line[0] == '-' || line[0] == ' ' {
+			sign, line = line[:1], line[1:]
+		}
+		lines[i] = sign + masker.EnvFile(line)
+	}
+	return strings.Join(lines, "\n")
+}
+
+// Request is OpenCode asking for a permission.
+func (p *openCodeTurn) Request(id json.RawMessage, method string, params json.RawMessage) bool {
+	if method != "session/request_permission" {
+		return false
+	}
+	var v struct {
+		Call struct {
+			ID    string         `json:"toolCallId"`
+			Title string         `json:"title"`
+			Kind  string         `json:"kind"`
+			Input map[string]any `json:"rawInput"`
+		} `json:"toolCall"`
+		Options []struct {
+			ID   string `json:"optionId"`
+			Kind string `json:"kind"`
+		} `json:"options"`
+	}
+	_ = json.Unmarshal(params, &v)
+	a := ask{call: v.Call.ID, title: v.Call.Title, rpc: append(json.RawMessage(nil), id...)}
+	for _, option := range v.Options {
+		switch {
+		case option.Kind == "allow_once" && a.allow == "":
+			a.allow = option.ID
+		case option.Kind == "reject_once" && a.deny == "":
+			a.deny = option.ID
+		}
+	}
+	p.m.mu.Lock()
+	defer p.m.mu.Unlock()
+	if p.t.stopping || !p.t.prompting || p.loose {
+		refuseAsk(p.client, a)
+		return true
+	}
+	input := v.Call.Input
+	if c := p.calls[a.call]; c != nil {
+		a.tool = c.name
+		if len(input) == 0 {
+			input = c.input
+		}
+		c.asked = c.asked || (v.Call.Kind == "execute" && c.name == "bash") || (v.Call.Kind == "edit" && slices.Contains(openCodeEdits, c.name))
+	}
+	if command, ok := input["command"].(string); ok && v.Call.Kind == "execute" && p.mode != "accept-all" &&
+		!strings.HasPrefix(command, p.run.mark+"\n") {
+		refuseAsk(p.client, a)
+		p.stray("a shell request without its line")
+		return true
+	}
+	if a.allow == "" || a.tool == "" || len(a.tool) > maxToolName {
+		// Nothing the member could answer lets it go ahead once.
+		p.m.opts.Log("thread %s: a permission request with nothing to allow once", p.t.id)
+		(openCode{p.m}).answer(p.t, a, false, false)
+		return true
+	}
+	// The line in the thread comes before what it asks for.
+	if len(input) > 0 {
+		p.tool(openCodeUpdate{ID: a.call, Input: input})
+	}
+	kind, plain := v.Call.Kind, p.plain(input)
+	a.request = func(masker *mask.Masker) string { return openCodeRequest(kind, a.title, plain, masker) }
+	p.flush()
+	a.id = newAskID()
+	p.t.asks = append(p.t.asks, a)
+	if len(p.t.asks) == 1 {
+		p.m.showAsk(p.t)
+	}
+	return true
+}
+
+// openCodeRequest is what a call asks for, whole.
+func openCodeRequest(kind, title string, input map[string]any, masker *mask.Masker) string {
+	text := func(name string) string { s, _ := input[name].(string); return s }
+	switch {
+	case kind == "execute" && text("command") != "":
+		return text("command")
+	case kind == "edit" && text("diff") != "":
+		if touchesEnv(input) {
+			return maskPatch(text("diff"), masker)
+		}
+		return text("diff")
+	case kind == "fetch" && text("url") != "":
+		return text("url")
+	case kind == "other" && (text("parentDir") != "" || input["directories"] != nil):
+		out := "Access outside the project folder:\n" + title
+		if text("filepath") != "" {
+			out += "\n" + text("filepath")
+		}
+		if text("command") != "" {
+			out += "\n\n" + text("command")
+		}
+		return out
+	}
+	if len(input) == 0 {
+		return title
+	}
+	return openCodeInput(input, masker)
+}
+
+// openCodeAside are the variants of a model that are billed apart or trade care for speed: never offered.
+var openCodeAside = regexp.MustCompile(`-(fast|flex|ultrafast|healthcare)$`)
+
+type openCodeModel struct {
+	id, name, released string
+}
+
+// openCodeListed reads `opencode models --verbose`: each model's id on a line of its own, then what it is, as JSON.
+func openCodeListed(out []byte) []openCodeModel {
+	var models []openCodeModel
+	var block strings.Builder
+	id := ""
+	for line := range strings.SplitSeq(strings.ReplaceAll(string(out), "\r", ""), "\n") {
+		switch {
+		case block.Len() > 0 || (id != "" && line == "{"):
+			block.WriteString(line + "\n")
+			if line != "}" {
+				continue
+			}
+			var v struct {
+				Name     string `json:"name"`
+				Released string `json:"release_date"`
+			}
+			if json.Unmarshal([]byte(block.String()), &v) == nil {
+				models = append(models, openCodeModel{id, v.Name, v.Released})
+			}
+			id = ""
+			block.Reset()
+		case strings.Contains(line, "/") && !strings.ContainsAny(line, ` {}"`):
+			id = line
+		}
+	}
+	return models
+}
+
+// openCodeModels are twenty of what OpenCode lists, which may be hundreds: the member's own first, then those of the
+// providers they signed in to, newest first, then OpenCode's own.
+func openCodeModels(listed []openCodeModel, mine string) []AgentModel {
+	rank := func(m openCodeModel) int {
+		switch {
+		case m.id == mine:
+			return 0
+		case !strings.HasPrefix(m.id, "opencode/"):
+			return 1
+		}
+		return 2
+	}
+	sorted := slices.Clone(listed)
+	slices.SortStableFunc(sorted, func(a, b openCodeModel) int {
+		if d := rank(a) - rank(b); d != 0 {
+			return d
+		}
+		return strings.Compare(b.released, a.released)
+	})
+	models := []AgentModel{}
+	seen := map[string]bool{}
+	for _, m := range sorted {
+		name := cut(strings.TrimSpace(m.name), maxModelName)
+		if name == "" {
+			name = cut(m.id, maxModelName)
+		}
+		if seen[m.id] || !ValidModel(m.id) || (openCodeAside.MatchString(m.id) && m.id != mine) || len(models) == MaxAgentModels {
+			continue
+		}
+		seen[m.id] = true
+		models = append(models, AgentModel{m.id, name})
+	}
+	return models
+}
+
+// probeOpenCode asks `opencode` for its version, its models and how many sign-ins it counts: no session is opened, no
+// model called, and the file of its sign-ins is never read.
+func probeOpenCode(ctx context.Context, home string, find func() (string, error)) MachineAgent {
+	agent := MachineAgent{Agent: AgentOpenCode, Models: []AgentModel{}}
+	path, err := find()
+	if err != nil {
+		return agent
+	}
+	agent.Installed = true
+	// A folder of its own: no project of the member's is opened.
+	dir := filepath.Join(credentials.Dir(home), "agents")
+	if os.MkdirAll(dir, 0o700) != nil {
+		return agent
+	}
+	var all sync.WaitGroup
+	var listed []openCodeModel
+	var settings openCodeMember
+	var credentialed *int
+	all.Go(func() {
+		if out, err := openCodeSays(ctx, path, dir, openCodeEnv(), "--version"); err == nil {
+			agent.Version = version(strings.TrimSpace(string(out)))
+		}
+	})
+	all.Go(func() {
+		if out, err := openCodeSays(ctx, path, dir, openCodeEnv(), "models", "--verbose"); err == nil {
+			listed = openCodeListed(out)
+		}
+	})
+	all.Go(func() {
+		if out, err := openCodeSays(ctx, path, dir, openCodeEnv(), "debug", "config"); err == nil {
+			_ = json.Unmarshal(out, &settings)
+		}
+	})
+	all.Go(func() { credentialed = openCodeCredentials(ctx, path, dir) })
+	all.Wait()
+	agent.Models = openCodeModels(listed, settings.Model)
+	// Signed in: a sign-in or a key it counts, or a model of a provider other than OpenCode's own free ones.
+	own := slices.ContainsFunc(listed, func(m openCodeModel) bool { return !strings.HasPrefix(m.id, "opencode/") })
+	if own || (credentialed != nil && len(listed) > 0) {
+		signedIn := own || *credentialed > 0
+		agent.SignedIn = &signedIn
+	}
+	return agent
+}

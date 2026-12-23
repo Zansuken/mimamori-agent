@@ -19,10 +19,11 @@ const (
 	AgentAntigravity = "antigravity"
 	AgentPi          = "pi"
 	AgentCodex       = "codex"
+	AgentOpenCode    = "opencode"
 )
 
 // Agents are those this mima drives.
-var Agents = []string{AgentClaude, AgentAntigravity, AgentPi, AgentCodex}
+var Agents = []string{AgentClaude, AgentAntigravity, AgentPi, AgentCodex, AgentOpenCode}
 
 // ValidAgent checks a thread's agent.
 func ValidAgent(agent string) bool { return oneOf(agent, Agents) }
@@ -55,6 +56,8 @@ func (m *Manager) driver(t *thread) driver {
 		return pi{m}
 	case AgentCodex:
 		return codex{m}
+	case AgentOpenCode:
+		return openCode{m}
 	}
 	return claude{m}
 }

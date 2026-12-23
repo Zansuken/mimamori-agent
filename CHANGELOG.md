@@ -4,6 +4,12 @@ What each `mima` release changes in what leaves the machine, and how it behaves.
 
 ## 0.1.30 (not released)
 
+- **Driving OpenCode (MIM-114, decision 0107).** With driving on, a thread can run your own `opencode`, in Ask each
+  time, Accept edits, Plan or Accept everything. What leaves the machine: a driven thread's content, as for the other
+  agents, and in the list of what the machine drives, whether OpenCode is installed, its version, whether it is signed
+  in and at most 20 model names. No usage. How it behaves: one `opencode acp` process per turn, with permissions given to
+  that process only, checked before your message is sent. Nothing is written in your OpenCode settings. The project's
+  `opencode.json` and `.opencode/` are left out. Subagents, questions and slash commands are refused.
 - **Starting a thread from a GitHub issue (MIM-111, decision 0103).** With driving on, New thread can list and search
   the open issues of a linked project and fill your message with the one you pick. What leaves the machine, only when you
   ask: at most 30 numbers, titles, label names and dates, then the picked issue's number, title, address and text (10,000
