@@ -1,0 +1,45 @@
+{
+  "type": "agents",
+  "agents": [
+    {
+      "agent": "claude-code",
+      "installed": true,
+      "version": "2.1.50",
+      "signedIn": null,
+      "models": [
+        {
+          "id": "default",
+          "name": "Default"
+        },
+        {
+          "id": "opus",
+          "name": "Opus"
+        },
+        {
+          "id": "sonnet",
+          "name": "Sonnet"
+        },
+        {
+          "id": "haiku",
+          "name": "Haiku"
+        }
+      ]
+    },
+    {
+      "agent": "grok",
+      "installed": true,
+      "version": "2.0.25",
+      "signedIn": true,
+      "models": [
+        {
+          "id": "grok-4.7",
+          "name": "grok-4.7"
+        },
+        {
+          "id": "grok-mini",
+          "name": "grok-mini"
+        }
+      ]
+    }
+  ]
+}

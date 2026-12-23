@@ -44,6 +44,8 @@ type Options struct {
 	Codex func() (string, error)
 	// OpenCode finds `opencode`, the same way (decision 0107).
 	OpenCode func() (string, error)
+	// Grok finds `grok`, the same way (decision 0108).
+	Grok func() (string, error)
 	// Gh finds the member's `gh`, the same way: it opens the pull requests (decision 0088).
 	Gh func() (string, error)
 	// Image downloads an image of a thread's prompt (decision 0073), until ctx ends. Nil: no image can be had.
@@ -197,6 +199,10 @@ func Open(opts Options) (*Manager, error) {
 	if opts.Pi == nil {
 		home := opts.Home
 		opts.Pi = func() (string, error) { return FindPi(home) }
+	}
+	if opts.Grok == nil {
+		home := opts.Home
+		opts.Grok = func() (string, error) { return FindGrok(home) }
 	}
 	if opts.OpenCode == nil {
 		home := opts.Home

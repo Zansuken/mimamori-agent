@@ -73,6 +73,8 @@ type Options struct {
 	Codex func() (string, error)
 	// OpenCode finds the member's `opencode`, the same way (decision 0107).
 	OpenCode func() (string, error)
+	// Grok finds the member's `grok`, the same way (decision 0108).
+	Grok func() (string, error)
 	// Gh finds the member's `gh`: it reads a project's issues (decision 0103), and opens a thread's pull request.
 	Gh func() (string, error)
 	// Agents asks the machine's agents what they are, until ctx ends (decision 0079).
@@ -104,6 +106,7 @@ func Run(ctx context.Context, opts Options) error {
 		Claude:      opts.Claude,
 		Antigravity: opts.Antigravity,
 		OpenCode:    opts.OpenCode,
+		Grok:        opts.Grok,
 		Pi:          opts.Pi,
 		Codex:       opts.Codex,
 		Gh:          opts.Gh,
@@ -256,9 +259,9 @@ func withDefaults(opts Options) Options {
 		opts.Log = func(string, ...any) {}
 	}
 	if opts.Agents == nil {
-		home, claude, antigravity, pi, codex, openCode := opts.Home, opts.Claude, opts.Antigravity, opts.Pi, opts.Codex, opts.OpenCode
+		home, claude, antigravity, pi, codex, openCode, grok := opts.Home, opts.Claude, opts.Antigravity, opts.Pi, opts.Codex, opts.OpenCode, opts.Grok
 		opts.Agents = func(ctx context.Context) []drive.MachineAgent {
-			return drive.Probe(ctx, home, claude, antigravity, pi, codex, openCode)
+			return drive.Probe(ctx, home, claude, antigravity, pi, codex, openCode, grok)
 		}
 	}
 	if opts.Scan == nil {

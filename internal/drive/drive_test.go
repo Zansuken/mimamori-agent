@@ -44,6 +44,12 @@ func TestMain(m *testing.M) {
 	if record := os.Getenv("MIMA_FAKE_PI"); record != "" {
 		os.Exit(playPi(record))
 	}
+	if len(os.Args) == 2 && os.Args[1] == "grok-gate" {
+		os.Exit(GrokGate(os.Getenv(GrokGateEnv), os.Stdin, os.Stdout))
+	}
+	if record := os.Getenv("MIMA_FAKE_GROK"); record != "" {
+		os.Exit(playGrok(record))
+	}
 	if record := os.Getenv("MIMA_FAKE_OPENCODE"); record != "" {
 		os.Exit(playOpenCode(record))
 	}
@@ -208,6 +214,7 @@ func (s *setup) open() {
 		Claude:      os.Executable,
 		Antigravity: os.Executable,
 		OpenCode:    os.Executable,
+		Grok:        os.Executable,
 		Gh: func() (string, error) {
 			if os.Getenv("MIMA_FAKE_GH") == "" {
 				return "", errors.New("no gh")

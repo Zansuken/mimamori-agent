@@ -24,6 +24,7 @@ import (
 	"github.com/Zansuken/mimamori-agent/internal/browser"
 	"github.com/Zansuken/mimamori-agent/internal/credentials"
 	"github.com/Zansuken/mimamori-agent/internal/detach"
+	"github.com/Zansuken/mimamori-agent/internal/drive"
 	"github.com/Zansuken/mimamori-agent/internal/flush"
 	"github.com/Zansuken/mimamori-agent/internal/folders"
 	"github.com/Zansuken/mimamori-agent/internal/hook"
@@ -71,6 +72,8 @@ func main() {
 		fmt.Println("mima", version)
 	case "update":
 		os.Exit(runUpdate())
+	case "grok-gate":
+		os.Exit(drive.GrokGate(os.Getenv(drive.GrokGateEnv), os.Stdin, os.Stdout))
 	case "serve":
 		os.Exit(runServe(os.Args[2:]))
 	default:

@@ -88,8 +88,14 @@ func queue(opts Options) {
 	if ev.Tool == "claude-code" && remoteSessionID.MatchString(opts.RemoteSession) {
 		ev.Session = opts.RemoteSession
 	}
-	if (ev.Tool == "antigravity" || ev.Tool == "codex" || ev.Tool == "opencode") && driveThread.MatchString(opts.Thread) {
+	// Grok writes a session's usage under its own id (decision 0046): usage is noted under it, driven or not.
+	own := ev.Session
+	if (ev.Tool == "antigravity" || ev.Tool == "codex" || ev.Tool == "opencode" || ev.Tool == "grok") && driveThread.MatchString(opts.Thread) {
 		ev.Session = opts.Thread
+	}
+	counted := ev.Session
+	if ev.Tool == "grok" {
+		counted = own
 	}
 	creds, err := credentials.Load(opts.Home)
 	st := state.Load(opts.Home)
@@ -102,7 +108,7 @@ func queue(opts Options) {
 		if declared := folders.Load(opts.Home); len(declared) > 0 {
 			if !folders.Covers(declared, event.Folder(raw)) {
 				chat.Untrack(opts.Home, ev.Tool, ev.Session)
-				usage.Untrack(opts.Home, ev.Tool, ev.Session)
+				usage.Untrack(opts.Home, ev.Tool, counted)
 				return
 			}
 		} else if st.DeclaredOnly() {
@@ -140,11 +146,11 @@ func queue(opts Options) {
 	}
 	// The team's Usage is on (decision 0042): note the transcript and its size, for flush. Nothing is read or sent here.
 	if st.UsageAllowed() && ev.Tool != "opencode" {
-		usage.Track(opts.Home, raw, ev.Tool, ev.Session, ev.Project)
+		usage.Track(opts.Home, raw, ev.Tool, counted, ev.Project)
 		// The editor's stop carries the turn's counts (MIM-49), Codex's PostModelRequest a request's (MIM-32): only those
 		// numbers are kept, for flush.
 		if ev.Kind == "stop" || usageOnly {
-			usage.Hold(opts.Home, raw, ev.Tool, ev.Session, ev.Project, now)
+			usage.Hold(opts.Home, raw, ev.Tool, counted, ev.Project, now)
 		}
 	}
 	if usageOnly {

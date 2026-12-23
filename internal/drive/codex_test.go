@@ -478,8 +478,8 @@ func TestProbeCodex(t *testing.T) {
 	record := filepath.Join(t.TempDir(), "codex.jsonl")
 	t.Setenv("MIMA_FAKE_CODEX", record)
 	none := func() (string, error) { return "", os.ErrNotExist }
-	agents := Probe(t.Context(), t.TempDir(), none, none, none, os.Executable, none)
-	if len(agents) != 5 || agents[3].Agent != AgentCodex {
+	agents := Probe(t.Context(), t.TempDir(), none, none, none, os.Executable, none, none)
+	if len(agents) != 6 || agents[3].Agent != AgentCodex {
 		t.Fatalf("agents %+v", agents)
 	}
 	codex := agents[3]

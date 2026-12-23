@@ -29,8 +29,8 @@ func TestProbe(t *testing.T) {
 			record := filepath.Join(t.TempDir(), "agy.jsonl")
 			t.Setenv("MIMA_FAKE_AGY", record)
 			t.Setenv("MIMA_FAKE_AGY_BROKEN", c.broken)
-			agents := Probe(context.Background(), t.TempDir(), none, c.find, none, none, none)
-			if len(agents) != 5 || agents[0].Agent != AgentClaude || agents[0].Installed || agents[1].Agent != AgentAntigravity {
+			agents := Probe(context.Background(), t.TempDir(), none, c.find, none, none, none, none)
+			if len(agents) != 6 || agents[0].Agent != AgentClaude || agents[0].Installed || agents[1].Agent != AgentAntigravity {
 				t.Fatalf("agents %+v", agents)
 			}
 			agy := agents[1]
@@ -88,7 +88,7 @@ func TestProbeOpenCode(t *testing.T) {
 			record := filepath.Join(t.TempDir(), "opencode.jsonl")
 			t.Setenv("MIMA_FAKE_OPENCODE", record)
 			t.Setenv("MIMA_FAKE_OPENCODE_BROKEN", c.broken)
-			agents := Probe(context.Background(), t.TempDir(), none, none, none, none, c.find)
+			agents := Probe(context.Background(), t.TempDir(), none, none, none, none, c.find, none)
 			found := agents[4]
 			signedIn, _ := json.Marshal(found.SignedIn)
 			ids := []string{}
