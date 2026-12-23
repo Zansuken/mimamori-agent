@@ -26,6 +26,43 @@ func (s *setup) opened() Ship {
 	return *s.m.threads[id].state.Ship
 }
 
+// look is the thread's page asking again: a whole report, the pull request read with it.
+func (s *setup) look() *ShipMerge {
+	s.t.Helper()
+	s.quiet(id)
+	s.m.mu.Lock()
+	s.m.threads[id].comparedAt = time.Time{}
+	s.m.mu.Unlock()
+	s.m.Look(id)
+	s.quiet(id)
+	s.m.mu.Lock()
+	defer s.m.mu.Unlock()
+	return s.m.threads[id].state.Ship.Merge
+}
+
+func newHead(fake, letter string) {
+	st := fakegh.Read(fake)
+	st.Head = strings.Repeat(letter, 40)
+	fakegh.Write(fake, st)
+}
+
+// The reason stays through the report that follows it and a later look, until the pull request changes after it.
+func TestAMergeFailureStaysUntilThePullRequestChanges(t *testing.T) {
+	s, _, fake := newShip(t)
+	o := s.mergeOrder()
+	newHead(fake, "c")
+	s.merge("", o, s.m.opts.Now())
+	for range 2 {
+		if merge := s.look(); merge == nil || merge.Failure == nil || !strings.Contains(merge.Failure.Detail, "newer commit") {
+			t.Fatalf("the reason is gone: %+v", merge)
+		}
+	}
+	newHead(fake, "d")
+	if merge := s.look(); merge != nil {
+		t.Errorf("a later commit leaves it: %+v", merge.Failure)
+	}
+}
+
 // fullHead gives the fake pull request the hash the order names.
 func (s *setup) mergeOrder() MergeOrder {
 	s.t.Helper()
@@ -93,6 +130,9 @@ func TestMergeRefused(t *testing.T) {
 			if merge == nil || merge.Failure == nil || !strings.Contains(merge.Failure.Detail, c.said) {
 				t.Errorf("merge %+v", merge)
 			}
+			if merge := s.look(); merge == nil || merge.Failure == nil || !strings.Contains(merge.Failure.Detail, c.said) {
+				t.Errorf("after a whole report %+v", merge)
+			}
 			if calls := fakegh.Read(fake).Calls; len(calls) != 0 {
 				t.Errorf("gh changed something: %v", calls)
 			}
@@ -128,5 +168,11 @@ func TestAMergeLeftRunningIsEndedByTheNextDaemon(t *testing.T) {
 	merge := s.m.threads[id].state.Ship.Merge
 	if merge == nil || merge.Failure == nil || !strings.Contains(merge.Failure.Detail, "stopped before") {
 		t.Errorf("merge %+v", merge)
+	}
+	s.m.mu.Unlock()
+	after := s.look()
+	s.m.mu.Lock()
+	if after == nil || after.Failure == nil {
+		t.Errorf("after a whole report %+v", after)
 	}
 }

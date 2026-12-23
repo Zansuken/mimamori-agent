@@ -97,6 +97,8 @@ type state struct {
 	Ship    *Ship `json:"ship,omitempty"`
 	ShipRev int   `json:"shipRev,omitempty"`
 	ShipDue bool  `json:"shipDue,omitempty"`
+	// MergeSeen is the pull request as it was known when its merge failed (merge.go), nil when it wasn't.
+	MergeSeen *seenPull `json:"mergeSeen,omitempty"`
 }
 
 // maxHandled bounds Handled: the room sends a command again within seconds only, the member a little later.
@@ -273,6 +275,7 @@ func Open(opts Options) (*Manager, error) {
 			merge := *next.Merge
 			merge.Failure = &ShipFailure{ship.Failed, mergeStopped}
 			next.Merge = &merge
+			t.state.MergeSeen = nil
 			m.setShip(t, next)
 			opts.Log("thread %s: merge ended with the daemon", id)
 		}

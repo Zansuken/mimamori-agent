@@ -340,7 +340,7 @@ func (m *Manager) follow(t *thread, st state) {
 	if pull != nil {
 		next.Pull = m.shown(t, pull)
 		keepMergeFields(next.Pull, pull, last)
-		next.Merge = settled(next.Merge, next.Pull)
+		next.Merge = m.settle(t, next.Merge, next.Pull)
 		if pull.State == "open" && next.Step == stepPull {
 			// Opened since, by hand or by the agent.
 			next.Step, next.Failure = stepDone, nil

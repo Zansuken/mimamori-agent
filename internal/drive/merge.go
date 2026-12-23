@@ -35,12 +35,35 @@ type ShipMerge struct {
 
 func (s *Ship) merging() bool { return s != nil && s.Merge != nil && s.Merge.Failure == nil }
 
-// settled is what is left of a merge once the pull request says where it is.
-func settled(merge *ShipMerge, pull *ShipPull) *ShipMerge {
-	switch {
-	case merge == nil, pull == nil, pull.Number != merge.Number:
+// seenPull is a pull request and the commit it was on.
+type seenPull struct {
+	Number int    `json:"number"`
+	Head   string `json:"head,omitempty"`
+}
+
+func seen(pull *ShipPull) *seenPull {
+	if pull == nil {
 		return nil
-	case pull.State != "open", pull.Queued, pull.Head != "" && pull.Head != merge.Head:
+	}
+	return &seenPull{pull.Number, pull.Head}
+}
+
+// settle is what is left of a merge once the pull request says where it is. Why one failed stays until the pull request
+// changes after the failure: its commit is compared with the one known then, not with the order's, which a moved head
+// already differs from. Unknown then, the first reading is what it is compared with. Called with the lock held.
+func (m *Manager) settle(t *thread, merge *ShipMerge, pull *ShipPull) *ShipMerge {
+	if merge == nil || pull == nil || pull.State != "open" || pull.Queued {
+		return nil
+	}
+	then := &seenPull{merge.Number, merge.Head}
+	if merge.Failure != nil {
+		if t.state.MergeSeen == nil || t.state.MergeSeen.Head == "" && t.state.MergeSeen.Number == pull.Number {
+			t.state.MergeSeen = seen(pull)
+			m.save(t)
+		}
+		then = t.state.MergeSeen
+	}
+	if pull.Number != then.Number || pull.Head != "" && pull.Head != then.Head {
 		return nil
 	}
 	return merge
@@ -89,6 +112,7 @@ func (m *Manager) MergeOnce(command, id string, order MergeOrder, at time.Time) 
 		next = *t.state.Ship
 	}
 	next.Merge = &ShipMerge{MergeOrder: order}
+	t.state.MergeSeen = nil
 	var url string
 	if next.Pull != nil && next.Pull.Number == order.Number {
 		url = next.Pull.URL
@@ -106,6 +130,7 @@ func (m *Manager) MergeOnce(command, id string, order MergeOrder, at time.Time) 
 	}
 	if why != "" {
 		next.Merge.Failure = &ShipFailure{ship.Failed, why}
+		t.state.MergeSeen = seen(next.Pull)
 		m.setShip(t, next)
 		return
 	}
@@ -134,6 +159,10 @@ func (m *Manager) MergeOnce(command, id string, order MergeOrder, at time.Time) 
 			merge := *last.Merge
 			merge.Failure = &ShipFailure{failure.Code, lastLines(t.masker.Text(failure.Detail), MaxShipDetail)}
 			last.Merge = &merge
+			// Unread, the next reading says what it is on.
+			if pull != nil {
+				t.state.MergeSeen = seen(last.Pull)
+			}
 			m.opts.Log("thread %s: merge stopped: %s", id, failure.Code)
 		} else {
 			last.Merge = nil
