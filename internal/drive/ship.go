@@ -154,6 +154,12 @@ func (m *Manager) ShipOnce(command, id string, order ShipOrder) {
 		m.setShip(t, next)
 		return
 	}
+	m.shipping(t, next, func(ctx context.Context) (Ship, *ship.Failure) { return m.ship(ctx, t, next, order) })
+}
+
+// shipping runs a ship or a push in the background and keeps how it ended. Called with the lock held.
+func (m *Manager) shipping(t *thread, next Ship, run func(context.Context) (Ship, *ship.Failure)) {
+	id := t.id
 	t.shipping = true
 	ctx, cancel := context.WithCancel(m.ctx)
 	t.stopShip = cancel
@@ -161,7 +167,7 @@ func (m *Manager) ShipOnce(command, id string, order ShipOrder) {
 	go func() {
 		defer m.turns.Done()
 		defer cancel()
-		last, failure := m.ship(ctx, t, next, order)
+		last, failure := run(ctx)
 		m.mu.Lock()
 		defer m.mu.Unlock()
 		t.shipping, t.stopShip = false, nil
@@ -183,15 +189,18 @@ func (m *Manager) ShipOnce(command, id string, order ShipOrder) {
 	}()
 }
 
+// offerShip keeps a running ship's state as the thread's.
+func (m *Manager) offerShip(t *thread, now Ship) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if !m.closing {
+		m.setShip(t, now)
+	}
+}
+
 // ship runs the steps, offering the state after each, and says the last one.
 func (m *Manager) ship(ctx context.Context, t *thread, now Ship, order ShipOrder) (Ship, *ship.Failure) {
-	offer := func() {
-		m.mu.Lock()
-		defer m.mu.Unlock()
-		if !m.closing {
-			m.setShip(t, now)
-		}
-	}
+	offer := func() { m.offerShip(t, now) }
 	step := func(act func(ctx context.Context) *ship.Failure) *ship.Failure {
 		ctx, cancel := context.WithTimeout(ctx, shipStep)
 		defer cancel()
@@ -271,8 +280,8 @@ func (m *Manager) shown(t *thread, p *ship.Pull) *ShipPull {
 		Into: p.Into, Conflict: p.Conflict}
 }
 
-// follow reads again whether the thread's worktree has something to ship, and its branch's pull request, whoever opened
-// it. What can't be read stays as it was.
+// follow reads again what of the thread's branch is pushed, whether its worktree has something left to ship, and its
+// branch's pull request, whoever pushed or opened it. What can't be read stays as it was.
 func (m *Manager) follow(t *thread, st state) {
 	ctx, cancel := context.WithTimeout(m.ctx, gitTime)
 	defer cancel()
@@ -280,14 +289,16 @@ func (m *Manager) follow(t *thread, st state) {
 		return
 	}
 	branch := changes.Branch(ctx, st.Dir)
-	remote := changes.Remote(ctx, st.Dir, branch)
-	if branch == "" || remote == "" {
+	if branch == "" {
 		return
 	}
+	// Without a remote, nothing is pushed, which is said too (decision 0098).
+	remote := changes.Remote(ctx, st.Dir, branch)
+	pushed := changes.RemoteHead(ctx, st.Dir, remote, branch)
 	// Never pushed, it has no pull request, and GitHub is not asked. Once merged, its remote branch is often deleted.
 	var pull *ship.Pull
 	known := st.Ship != nil && st.Ship.Pull != nil
-	if (known || changes.Pushed(ctx, st.Dir, remote, branch)) && !slices.Contains(changes.Into(ctx, st.Dir, st.Base), branch) && changes.OnGitHub(ctx, st.Dir, remote) {
+	if remote != "" && (known || pushed != "") && !slices.Contains(changes.Into(ctx, st.Dir, st.Base), branch) && changes.OnGitHub(ctx, st.Dir, remote) {
 		pull = m.view(ctx, st.Dir, remote, branch)
 	}
 	unshipped := changes.Unshipped(ctx, st.Dir, remote, branch, st.Base)
@@ -300,7 +311,7 @@ func (m *Manager) follow(t *thread, st state) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	last := t.state.Ship
-	if t.shipping || m.closing || last == nil && pull == nil {
+	if t.shipping || m.closing {
 		return
 	}
 	next := Ship{Step: stepDone}
@@ -308,6 +319,10 @@ func (m *Manager) follow(t *thread, st state) {
 		next = *last
 	}
 	next.Unshipped = unshipped
+	// A branch deleted once merged keeps the last commit known to have been pushed.
+	if pushed != "" && (next.Pushed == nil || *next.Pushed != pushed) {
+		next.Pushed = &pushed
+	}
 	if pull != nil {
 		next.Pull = m.shown(t, pull)
 		if pull.State == "open" && next.Step == stepPull {

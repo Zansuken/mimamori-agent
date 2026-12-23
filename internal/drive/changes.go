@@ -288,6 +288,9 @@ func (m *Manager) Rest(id string, gone bool) {
 	defer m.mu.Unlock()
 	t, ok := m.threads[id]
 	if !ok {
+		if gone {
+			m.forget(id)
+		}
 		return
 	}
 	if gone {

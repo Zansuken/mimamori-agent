@@ -61,8 +61,9 @@ func TestShip(t *testing.T) {
 	if r := s.latest(id); !r.Changes.Pulls {
 		t.Error("its remote is on GitHub")
 	}
-	if len(s.m.Ships()) != 0 {
-		t.Error("a ship before any")
+	// What is left to ship is said before any order (decision 0098).
+	if before := s.m.Ships(); len(before) != 1 || before[0].Ship.Order != nil || before[0].Ship.Pushed != nil || !before[0].Ship.Unshipped {
+		t.Errorf("before any ship %+v", before)
 	}
 	got := s.ship(order)
 	if got.Step != "done" || got.Failure != nil || got.Commit == nil || *got.Commit != *got.Pushed || got.Unshipped || *got.Order != order {

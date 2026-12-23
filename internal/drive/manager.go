@@ -69,6 +69,8 @@ type state struct {
 	// Agent is the thread's, empty for Claude Code; Session is the id Antigravity gave its session (decision 0078).
 	Agent   string `json:"agent,omitempty"`
 	Session string `json:"session,omitempty"`
+	// Continued says its worktree starts from a teammate's branch, fetched before the thread was (decision 0098).
+	Continued bool `json:"continued,omitempty"`
 	// Lost is a thread this machine did not know when a message came for it.
 	Lost bool `json:"lost,omitempty"`
 	// Handled are the ids of the last messages and stops taken (decision 0086): one that comes again runs nothing. A
@@ -155,8 +157,13 @@ type Manager struct {
 	changed chan struct{}
 	// progressed is signalled when a step's progress changed.
 	progressed chan struct{}
-	turns      sync.WaitGroup
-	closing    bool
+	// fetching are the threads whose branch is being fetched, brought the repository it was fetched into until they
+	// start, and fetched the answers not yet taken (continue.go).
+	fetching map[string]bool
+	brought  map[string]string
+	fetched  []Fetched
+	turns    sync.WaitGroup
+	closing  bool
 	// ctx ends when the daemon stops.
 	ctx    context.Context
 	cancel context.CancelFunc
@@ -199,7 +206,8 @@ func Open(opts Options) (*Manager, error) {
 	if opts.Log == nil {
 		opts.Log = func(string, ...any) {}
 	}
-	m := &Manager{opts: opts, threads: map[string]*thread{}, changed: make(chan struct{}, 1), progressed: make(chan struct{}, 1)}
+	m := &Manager{opts: opts, threads: map[string]*thread{}, changed: make(chan struct{}, 1), progressed: make(chan struct{}, 1),
+		fetching: map[string]bool{}, brought: map[string]string{}}
 	m.ctx, m.cancel = context.WithCancel(context.Background())
 	dir := m.dir()
 	if err := os.MkdirAll(dir, 0o700); err != nil {
@@ -294,10 +302,13 @@ func (m *Manager) ids() []string {
 	return ids
 }
 
-// Idle tells whether no turn and no ship runs, and no message waits for a turn, in any thread.
+// Idle tells whether no turn, no ship and no fetch runs, and no message waits for a turn, in any thread.
 func (m *Manager) Idle() bool {
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	if len(m.fetching) > 0 {
+		return false
+	}
 	for _, t := range m.threads {
 		if t.busy || t.shipping {
 			return false
@@ -314,8 +325,19 @@ func (m *Manager) Start(id, path string, worktree bool, prompt, model, mode stri
 
 // StartAgent is Start with the thread's agent, "" being Claude Code.
 func (m *Manager) StartAgent(agent, id, path string, worktree bool, prompt, model, mode string, images ...Image) {
-	if agent == AgentClaude {
-		agent = ""
+	m.start(id, state{Agent: agent, Path: path, Worktree: worktree}, message{text: prompt, model: model, mode: mode, images: images})
+}
+
+// StartFrom is StartAgent for a thread that continues another: its new worktree starts from the branch Fetch brought,
+// and its changes are counted from base, or without one from the linked folder's branch.
+func (m *Manager) StartFrom(agent, id, path, base, prompt, model, mode string, images ...Image) {
+	m.start(id, state{Agent: agent, Path: path, Worktree: true, Continued: true, Base: base},
+		message{text: prompt, model: model, mode: mode, images: images})
+}
+
+func (m *Manager) start(id string, from state, msg message) {
+	if from.Agent == AgentClaude {
+		from.Agent = ""
 	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -326,9 +348,10 @@ func (m *Manager) StartAgent(agent, id, path string, worktree bool, prompt, mode
 		m.opts.Log("thread %s: already started", id)
 		return
 	}
-	t := &thread{id: id, state: state{Agent: agent, Path: path, Worktree: worktree}}
+	delete(m.brought, id)
+	t := &thread{id: id, state: from}
 	m.threads[id] = t
-	m.begin(t, message{text: prompt, model: model, mode: mode, images: images})
+	m.begin(t, msg)
 }
 
 // Send is the member's next message: it waits for the running turn if any, else starts a turn.
@@ -561,7 +584,7 @@ func (m *Manager) ready(t *thread, st state) (string, string) {
 	dir := st.Dir
 	if dir == "" {
 		var failure string
-		if dir, failure = m.prepare(t.id, st.Path, st.Worktree); failure != "" {
+		if dir, failure = m.prepare(t.id, st.Path, st.Worktree, st.Continued); failure != "" {
 			return "", failure
 		}
 		m.mu.Lock()
@@ -607,8 +630,9 @@ func (m *Manager) restore(id string, st state) string {
 	return ""
 }
 
-// prepare finds the thread's folder: the one linked at path, or a new worktree made from it.
-func (m *Manager) prepare(id, path string, worktree bool) (string, string) {
+// prepare finds the thread's folder: the one linked at path, or a new worktree made from it, at the folder's commit or,
+// continued, at the branch fetched for it.
+func (m *Manager) prepare(id, path string, worktree, continued bool) (string, string) {
 	folder, ok := m.linked(path)
 	if !ok {
 		return "", notLinked
@@ -623,8 +647,16 @@ func (m *Manager) prepare(id, path string, worktree bool) (string, string) {
 	if err := os.MkdirAll(filepath.Dir(tree), 0o700); err != nil {
 		return "", "could not make the worktree: " + err.Error()
 	}
-	if err := m.opts.Git("-C", folder, "worktree", "add", "-b", treeBranch(id), tree); err != nil {
+	args := []string{"-C", folder, "worktree", "add", "-b", treeBranch(id), tree}
+	if continued {
+		args = append(args, fetchedRef(id))
+	}
+	if err := m.opts.Git(args...); err != nil {
 		return "", err.Error()
+	}
+	if continued {
+		// Its branch holds it now.
+		_ = m.opts.Git("-C", folder, "update-ref", "-d", fetchedRef(id))
 	}
 	return tree, ""
 }

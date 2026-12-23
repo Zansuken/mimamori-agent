@@ -3,6 +3,7 @@ package serve
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -24,6 +25,31 @@ func TestThreadFetchedMatchesTheContract(t *testing.T) {
 		if err := json.Compact(&want, raw); err != nil || string(got) != want.String() {
 			t.Errorf("%s: got %s\nwant %s", name, got, want.String())
 		}
+	}
+}
+
+// A fetch is answered by what it brought, not confirmed: the answer says it was taken.
+func TestAFetchIsAnsweredOverTheChannel(t *testing.T) {
+	h := newHarness(t, "mimr_one")
+	h.stopAfter = 1
+	answer := `{"type":"thread-fetched","thread":"` + threadID + `","command":"` + commandID + `","failure":"not-linked"}`
+	conn := newFakeConn()
+	h.next = func(n int) (Conn, int, error) {
+		if n != 1 {
+			return nil, 0, errors.New("down")
+		}
+		go func() {
+			conn.reads <- readResult{text: `{"type":"thread-fetch","thread":"` + threadID + `","command":"` + commandID + `","path":"~/code/api","branch":"main"}`}
+			waitFor(t, func() bool { return countPrefix(conn.wrote(), answer) == 1 })
+			conn.reads <- readResult{err: errors.New("network gone")}
+		}()
+		return conn, 0, nil
+	}
+	if err := h.run(); err != nil {
+		t.Fatal(err)
+	}
+	if countPrefix(conn.wrote(), answer) != 1 || countPrefix(conn.wrote(), `{"type":"thread-confirm"`) != 0 {
+		t.Errorf("wrote %q", conn.wrote())
 	}
 }
 

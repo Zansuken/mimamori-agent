@@ -336,6 +336,16 @@ func session(ctx context.Context, opts Options, api, token string, threads *driv
 		}
 		return nil
 	}
+	// What a fetch brought, or why not (decision 0098): answered once, asked again by the room if lost.
+	sendFetched := func() error {
+		for _, f := range threads.Fetched() {
+			message, _ := json.Marshal(NewThreadFetched(f.Thread, f.Command, f.Failure))
+			if err := conn.Write(ctx, string(message)); err != nil {
+				return err
+			}
+		}
+		return nil
+	}
 	// Then each thread's latest changes, and where its ship stands, that the room has not stored (decision 0088).
 	reported, shipped := map[string]int{}, map[string]int{}
 	sendReports := func() error {
@@ -474,7 +484,8 @@ func session(ctx context.Context, opts Options, api, token string, threads *driv
 			default:
 				// Each returns at once: the turns run off the loop, so a ping is never late.
 				runThreadCommand(opts, threads, command)
-				if command.ID != "" {
+				// A fetch is answered by what it brought, once it is done.
+				if command.ID != "" && command.Type != "thread-fetch" {
 					// Taken, now or the first time it came: the room stops waiting. Lost, it sends the command again.
 					message, _ := json.Marshal(NewThreadConfirm(command))
 					if err := conn.Write(ctx, string(message)); err != nil {
@@ -487,6 +498,9 @@ func session(ctx context.Context, opts Options, api, token string, threads *driv
 				return err
 			}
 			if err := sendReports(); err != nil {
+				return err
+			}
+			if err := sendFetched(); err != nil {
 				return err
 			}
 		case <-threads.Progressed():
@@ -606,7 +620,17 @@ func runThreadCommand(opts Options, threads *drive.Manager, command Command) {
 	switch command.Type {
 	case "thread-start":
 		opts.Log("thread %s: start", command.Thread)
+		if command.From != "" {
+			threads.StartFrom(command.Agent, command.Thread, command.Path, command.Base, command.Text, command.Model, command.Mode, command.Images...)
+			break
+		}
 		threads.StartAgent(command.Agent, command.Thread, command.Path, command.Worktree, command.Text, command.Model, command.Mode, command.Images...)
+	case "thread-fetch":
+		opts.Log("thread %s: fetch", command.Thread)
+		threads.Fetch(command.ID, command.Thread, command.Path, command.Branch, command.Base)
+	case "thread-push":
+		opts.Log("thread %s: push", command.Thread)
+		threads.PushOnce(command.ID, command.Thread, command.Branch, command.Message)
 	case "thread-send":
 		opts.Log("thread %s: send", command.Thread)
 		threads.SendOnce(command.ID, command.Thread, command.Text, command.Model, command.Mode, command.Images...)

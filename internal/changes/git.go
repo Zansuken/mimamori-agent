@@ -225,6 +225,17 @@ func gitHubRepo(url string) string {
 	return host + "/" + strings.Join(path[len(path)-2:], "/")
 }
 
+// Remotes are the repository's, by name.
+func Remotes(ctx context.Context, dir string) []string { return lines(ctx, dir, "remote") }
+
+// RemoteHead is the commit the remote has for the branch, shortened, as far as this repository knows; "" without one.
+func RemoteHead(ctx context.Context, dir, remote, branch string) string {
+	if remote == "" {
+		return ""
+	}
+	return line(ctx, dir, "rev-parse", "--short", "-q", "--verify", "refs/remotes/"+remote+"/"+branch+"^{commit}")
+}
+
 // Pushed tells whether the remote has the branch, as far as this repository knows.
 func Pushed(ctx context.Context, dir, remote, branch string) bool {
 	return line(ctx, dir, "rev-parse", "-q", "--verify", "refs/remotes/"+remote+"/"+branch) != ""
