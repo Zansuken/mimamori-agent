@@ -94,6 +94,12 @@ func playClaude(dir, prompt string, stdin *bufio.Reader) int {
 	envPath := filepath.Join(dir, ".env")
 	say := func(v string) { fmt.Println(v) }
 	switch strings.Fields(prompt + " reply")[0] {
+	case "quotes":
+		// As an agent that remembers a value it read before this turn, under its own session.
+		session := quote(sessionOf(os.Args))
+		say(`{"type":"assistant","session_id":` + session + `,"message":{"model":"claude-sonnet-5-5","content":[{"type":"text","text":"It is ` + envValue + `."}]}}`)
+		say(`{"type":"result","subtype":"success","is_error":false,"result":"Done.","session_id":` + session + `}`)
+		return 0
 	case "ask", "ask-two", "ask-question", "ask-withdrawn", "ask-late", "ask-plan", "ask-odd", "ask-lasting", "ask-mode", "ask-mode-refused":
 		return playAsks(prompt, stdin)
 	case "reply":

@@ -378,6 +378,81 @@ func TestALinkRemovedBeforeTheStart(t *testing.T) {
 	}
 }
 
+// envValue is an invented value with no shape of a secret, under a name that says none: only the .env rule knows it.
+const envValue = "violet-harbor-lantern"
+
+// readEnv is the agent reading a .env file in the terminal.
+func (s *terminal) readEnv(call, value string) *terminal {
+	read := map[string]any{"type": "tool_use", "id": call, "name": "Read", "input": map[string]any{"file_path": filepath.Join(s.start, ".env")}}
+	result := []any{map[string]any{"type": "tool_result", "tool_use_id": call, "content": "     1\tDB_HOST=" + value}}
+	return s.agent("msg_"+call, read).user(result)
+}
+
+// nowhere fails when a value shows in what was sent, or in what waits on disk to be.
+func (s *setup) nowhere(entries []Entry, values ...string) {
+	s.t.Helper()
+	sent, _ := json.Marshal(entries)
+	journals, _ := filepath.Glob(filepath.Join(s.home, ".mimamori", "threads", "*"))
+	for _, file := range journals {
+		raw, _ := os.ReadFile(file)
+		sent = append(sent, raw...)
+	}
+	for _, value := range values {
+		if strings.Contains(string(sent), value) {
+			s.t.Errorf("%q left the machine", value)
+		}
+	}
+}
+
+// What the terminal session read or was told is masked as in a thread driven from the start.
+func TestAContinuedSessionMasksWhatItRead(t *testing.T) {
+	s := newRepo(t)
+	const typed, sub = "quiet-orchid-meadow", "amber-willow-compass"
+	session := s.terminal(s.folder).
+		user("Use SMTP_PASSWORD="+typed).
+		readEnv("toolu_env", envValue).
+		user("Why is "+envValue+" refused?").
+		agent("msg_last", words("It is "+envValue+", with "+typed+" and "+sub+"."))
+	path := session.save()
+	// A subagent's reads are in a transcript of its own, beside the session's.
+	aside := s.terminal(s.folder).readEnv("toolu_sub", sub)
+	s.put(filepath.Join(strings.TrimSuffix(path, ".jsonl"), "subagents", "agent-a1.jsonl"), strings.Join(aside.lines, "\n")+"\n")
+
+	entries := s.continues("quotes go on")
+
+	if got := kinds(entries); got != "prompt,text,continued,prompt,text,turn" {
+		t.Fatalf("entries: %s", got)
+	}
+	if got := entries[0].Text; got != "Why is [masked] refused?" {
+		t.Errorf("the last message: %q", got)
+	}
+	if got := entries[1].Text; got != "It is [masked], with [masked] and [masked]." {
+		t.Errorf("the last reply: %q", got)
+	}
+	if got := entries[4].Text; got != "It is [masked]." {
+		t.Errorf("the first driven reply: %q", got)
+	}
+	s.nowhere(entries, envValue, typed, sub, "DB_HOST")
+}
+
+// A copy made again after a restart learns from the session again: nothing of it is remembered on disk.
+func TestACopyMadeAfterARestartStillMasks(t *testing.T) {
+	s := newRepo(t)
+	s.terminal(s.folder).readEnv("toolu_env", envValue).talk().save()
+	s.continues("lost go")
+	s.quiet(id)
+
+	s.m.Close()
+	s.open()
+	s.m.Send(id, "quotes again", "sonnet", "ask")
+	all := s.waitTurns(id, 2)
+
+	if reply := all[len(all)-2]; reply.Text != "It is [masked]." {
+		t.Errorf("the reply: %q", reply.Text)
+	}
+	s.nowhere(all, envValue)
+}
+
 // A copy Claude Code did not make is made again with the next message.
 func TestACopyThatFailedIsMadeAgain(t *testing.T) {
 	s := newRepo(t)

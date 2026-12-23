@@ -260,6 +260,29 @@ func samePath(a, b string) bool {
 	return err == nil && rel == "."
 }
 
+// learn gives the thread's masker what the terminal session read and was told, as a thread driven from the start would
+// have it: the agent of a copy remembers it all, and may quote it (decision 0099). Its subagents' transcripts too, whose
+// lines a turn also streams. The lines are read as a turn's are and dropped: nothing is kept but the values to mask.
+func (m *Manager) learn(t *thread, session string) {
+	file := m.transcript(session)
+	if file == "" {
+		return
+	}
+	subagents, _ := filepath.Glob(filepath.Join(strings.TrimSuffix(file, ".jsonl"), "subagents", "*.jsonl"))
+	for _, path := range append([]string{file}, subagents...) {
+		s := newStream("", m.opts.Now, &t.masker)
+		// A file that can't be read is one the copy won't have either.
+		_ = chat.EachLine(path, func(raw []byte) {
+			s.read(raw)
+			// A turn's stream has no prompt: the member's are learned as theirs are when sent from Mimamori.
+			var l streamLine
+			if json.Unmarshal(raw, &l) == nil && l.Type == "user" {
+				t.masker.Text(resultText(l.Message.Content))
+			}
+		})
+	}
+}
+
 // takeUp makes a continued thread ready for its first turn: the folder it runs in, and the session's last message and
 // reply as its first entries, the only ones that leave the machine (decision 0099). It says why it can't.
 func (m *Manager) takeUp(t *thread, st state, msg message) error {

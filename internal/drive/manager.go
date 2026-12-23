@@ -579,6 +579,11 @@ func (m *Manager) turn(t *thread, msg message) (string, string) {
 	msg.mode = t.mode
 	st := t.state
 	m.mu.Unlock()
+	// Until its copy is made, a continued thread's agent remembers only the terminal session, and the masker, in memory
+	// alone, may be new: it learns from that session before anything is sent (decision 0099).
+	if st.Resume != "" && !st.Started {
+		m.learn(t, st.Resume)
+	}
 	// A continued session's last message and reply come before the member's first one here.
 	var gone error
 	if st.Resume != "" && st.Dir == "" {

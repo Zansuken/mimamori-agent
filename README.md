@@ -199,7 +199,9 @@ linked project's id, never a path. The first turn is then `claude --resume <sess
 <thread>`, so your session's transcript is never written to; the next ones `--resume <thread>`, in the same folder,
 with no worktree. Only your last message and the agent's last text reply are sent, masked, then what is new: never an
 earlier message or tool call. The copy's transcript holds them all, so `mima` notes the moment of the copy, and shared
-chats and usage read nothing of it from before. The changes are counted from that moment too.
+chats and usage read nothing of it from before. The changes are counted from that moment too. As the agent may quote
+what it read in the terminal, `mima` first reads the session's transcript for the secrets to mask, `.env` files
+included, and keeps them in memory only.
 
 An Antigravity thread runs your own `agy`, signed in as you, through its ACP server: one `agy acp` process per turn
 (decision 0078). `mima` never reads or relays your Google credential; sign in with `agy acp --login`. It drives agy in
