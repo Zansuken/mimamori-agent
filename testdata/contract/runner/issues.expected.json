@@ -1,0 +1,21 @@
+{
+	"type": "issues",
+	"command": "6f1d2c3b-4a59-4e8d-9c7b-1a2b3c4d5e6f",
+	"issues": [
+		{
+			"number": 12,
+			"title": "The parser drops a line",
+			"labels": [
+				"bug",
+				"good first issue"
+			],
+			"createdAt": "2026-12-23T14:05:12Z"
+		},
+		{
+			"number": 9,
+			"title": "The parser drops a line",
+			"labels": [],
+			"createdAt": "2026-12-23T14:05:12Z"
+		}
+	]
+}

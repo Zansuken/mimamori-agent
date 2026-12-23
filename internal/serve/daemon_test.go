@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -98,6 +99,10 @@ type harness struct {
 	claude   func() (string, error)
 	agents   func(ctx context.Context) []drive.MachineAgent
 	replaced func() bool
+	// log takes what the daemon says.
+	log func(line string)
+	// gh too; nil finds none, never the machine's own.
+	gh func() (string, error)
 	// pi and progressEvery too.
 	pi            func() (string, error)
 	progressEvery time.Duration
@@ -130,6 +135,10 @@ func (h *harness) run() error {
 		// Nor any of its agents.
 		agents = func(context.Context) []drive.MachineAgent { return nil }
 	}
+	gh := h.gh
+	if gh == nil {
+		gh = func() (string, error) { return "", errors.New("no gh in the tests") }
+	}
 	ping := h.ping
 	if ping == 0 {
 		ping = 20 * time.Millisecond
@@ -139,6 +148,12 @@ func (h *harness) run() error {
 		Version: "0.1.6",
 		OS:      "linux",
 		Pi:      h.pi,
+		Gh:      gh,
+		Log: func(format string, args ...any) {
+			if h.log != nil {
+				h.log(fmt.Sprintf(format, args...))
+			}
+		},
 
 		ProgressEvery: h.progressEvery,
 		Dial: func(_ context.Context, url, token string) (Conn, int, error) {

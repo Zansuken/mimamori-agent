@@ -37,15 +37,19 @@ type Link struct {
 // `logo` (decision 0077), or a driven thread's `thread-start`, `thread-send`, `thread-stop`, `thread-answer`,
 // `thread-reply`, `thread-mode` or `thread-ack` (MIM-79, MIM-93, MIM-75), `thread-changes-ack`, `thread-look`,
 // `thread-rest`, `thread-ship` or `thread-ship-ack` (MIM-76), `thread-fetch` or `thread-push` (MIM-109), or
-// `session-find` (MIM-110).
+// `session-find` (MIM-110), or `issues-list` or `issue-read` (MIM-111).
 type Command struct {
 	Type  string
 	Links []Link
 	// Latest is a scan's: mark the folder used last (decision 0095).
 	Latest bool
-	// Project is a logo's: which linked project; Hash is the SHA-256 of the copy the room holds, empty for none.
+	// Project is a logo's or an issue question's: which linked project; Hash is the SHA-256 of the copy the room holds,
+	// empty for none.
 	Project string
 	Hash    string
+	// Search is an issues-list's words or number, never logged; Number is the issue an issue-read asks.
+	Search string
+	Number int
 	// Thread is a thread command's thread, and ID the command's own (decision 0086): confirmed once it is taken. Empty
 	// from a server that does not wait for that, and on a thread-ack.
 	Thread string
@@ -138,6 +142,8 @@ func ParseCommand(text string) (Command, error) {
 		return parseLogoAsk(text)
 	case "session-find":
 		return parseSessionFind(text)
+	case "issues-list", "issue-read":
+		return parseIssueAsk(head.Type, text)
 	case "thread-start", "thread-send", "thread-stop", "thread-answer", "thread-reply", "thread-mode", "thread-ack",
 		"thread-changes-ack", "thread-look", "thread-rest", "thread-ship", "thread-ship-ack", "thread-merge", "thread-fetch", "thread-push":
 		return parseThreadCommand(head.Type, text)

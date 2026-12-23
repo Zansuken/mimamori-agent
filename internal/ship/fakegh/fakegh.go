@@ -8,7 +8,9 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 )
 
@@ -27,8 +29,108 @@ type State struct {
 	MergeMode, Last                 string
 	Allowed                         []string
 	Draft, Queue, Queued, AutoMerge bool
+	// Issues are the repository's, the newest first, pull requests among them. IssuesMode is "", off or no-access.
+	Issues     []Issue
+	IssuesMode string
+	// Asked are the arguments of every run that reads issues.
+	Asked [][]string
 	// Calls are the arguments of every run that changes something.
 	Calls [][]string
+}
+
+// Issue is one of them. URL is made from the repository it is asked of, unless set.
+type Issue struct {
+	Number      int
+	Title, Body string
+	// State is OPEN or CLOSED.
+	State, Created, URL string
+	Labels              []string
+	Pull                bool
+}
+
+// asJSON is the issue as `gh --json` writes it, with every field it can be asked.
+func (i Issue) asJSON(repo string) map[string]any {
+	url := i.URL
+	if url == "" {
+		kind := "issues"
+		if i.Pull {
+			kind = "pull"
+		}
+		url = fmt.Sprintf("https://%s/%s/%d", repo, kind, i.Number)
+	}
+	labels := []map[string]any{}
+	for _, name := range i.Labels {
+		labels = append(labels, map[string]any{"id": "LA_1", "name": name, "description": "", "color": "d73a4a"})
+	}
+	return map[string]any{"number": i.Number, "title": i.Title, "body": i.Body, "state": i.State, "createdAt": i.Created,
+		"url": url, "labels": labels}
+}
+
+func only(all map[string]any, args []string) map[string]any {
+	for _, arg := range args {
+		if fields, ok := strings.CutPrefix(arg, "--json="); ok {
+			out := map[string]any{}
+			for _, field := range strings.Split(fields, ",") {
+				out[field] = all[field]
+			}
+			return out
+		}
+	}
+	return nil
+}
+
+func flag(args []string, name string) string {
+	for _, arg := range args {
+		if value, ok := strings.CutPrefix(arg, "--"+name+"="); ok {
+			return value
+		}
+	}
+	return ""
+}
+
+var quoted = regexp.MustCompile(`"([^"]*)"`)
+
+// issues answers `gh issue list` and `gh issue view`, with the real one's words when it can't.
+func issues(dir string, s State, args []string, say func(int, string) int) int {
+	s.Asked = append(s.Asked, args)
+	Write(dir, s)
+	repo := flag(args, "repo")
+	_, name, _ := strings.Cut(repo, "/")
+	switch s.IssuesMode {
+	case "off":
+		return say(1, "the '"+name+"' repository has disabled issues")
+	case "no-access":
+		return say(1, "GraphQL: Could not resolve to a Repository with the name '"+name+"'. (repository)")
+	}
+	if args[1] == "view" {
+		for _, issue := range s.Issues {
+			// As the real one: a pull request's number is answered too.
+			if fmt.Sprint(issue.Number) == args[2] {
+				out, _ := json.Marshal(only(issue.asJSON(repo), args))
+				fmt.Println(string(out))
+				return 0
+			}
+		}
+		return say(1, "GraphQL: Could not resolve to an issue or pull request with the number of "+args[2]+". (repository.issue)")
+	}
+	found := []map[string]any{}
+	limit, _ := strconv.Atoi(flag(args, "limit"))
+	words := quoted.FindAllStringSubmatch(flag(args, "search"), -1)
+next:
+	for _, issue := range s.Issues {
+		if issue.Pull || issue.State != "OPEN" || len(found) == limit {
+			continue
+		}
+		for _, word := range words {
+			if !strings.Contains(strings.ToLower(issue.Title+" "+issue.Body), strings.ToLower(word[1])) {
+				continue next
+			}
+		}
+		found = append(found, only(issue.asJSON(repo), args))
+	}
+	out, _ := json.Marshal(found)
+	fmt.Println(string(out))
+	return 0
 }
 
 func file(dir string) string { return filepath.Join(dir, "gh.json") }
@@ -100,6 +202,9 @@ func Play(dir string) int {
 	}
 	if s.Mode == "signed-out" {
 		return say(4, "To get started with GitHub CLI, please run:  gh auth login")
+	}
+	if len(args) > 1 && args[0] == "issue" && (args[1] == "list" || args[1] == "view") {
+		return issues(dir, s, args, say)
 	}
 	if len(args) > 2 && args[0] == "repo" && args[1] == "view" {
 		out := `{"parent":null}`

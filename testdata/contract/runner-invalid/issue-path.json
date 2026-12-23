@@ -1,0 +1,12 @@
+{
+	"type": "issue",
+	"command": "6f1d2c3b-4a59-4e8d-9c7b-1a2b3c4d5e6f",
+	"issue": {
+		"number": 12,
+		"title": "The parser drops a line",
+		"url": "https://github.com/acme/api/issues/12",
+		"body": "Steps:\n\n1. Paste two lines.",
+		"cut": false
+	},
+	"path": "/home/ana/api"
+}

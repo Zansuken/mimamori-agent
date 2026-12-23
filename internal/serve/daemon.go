@@ -15,6 +15,7 @@ import (
 	"github.com/Zansuken/mimamori-agent/internal/drive"
 	"github.com/Zansuken/mimamori-agent/internal/folders"
 	"github.com/Zansuken/mimamori-agent/internal/gitfolders"
+	"github.com/Zansuken/mimamori-agent/internal/ship"
 )
 
 // The reconnect delays: from a second, doubling, to five minutes; a connection that lasted StableAfter starts over.
@@ -70,6 +71,8 @@ type Options struct {
 	Pi func() (string, error)
 	// Codex finds the member's `codex`, the same way (decision 0083).
 	Codex func() (string, error)
+	// Gh finds the member's `gh`: it reads a project's issues (decision 0103), and opens a thread's pull request.
+	Gh func() (string, error)
 	// Agents asks the machine's agents what they are, until ctx ends (decision 0079).
 	Agents func(ctx context.Context) []drive.MachineAgent
 	// Replaced tells whether mima's binary is not the one this daemon runs anymore (MIM-91). Nil: never.
@@ -100,6 +103,7 @@ func Run(ctx context.Context, opts Options) error {
 		Antigravity: opts.Antigravity,
 		Pi:          opts.Pi,
 		Codex:       opts.Codex,
+		Gh:          opts.Gh,
 		Image: func(ctx context.Context, thread, image string) ([]byte, error) {
 			return downloadImage(ctx, home, thread, image)
 		},
@@ -216,6 +220,10 @@ func replaced(opts Options, threads *drive.Manager) error {
 }
 
 func withDefaults(opts Options) Options {
+	if opts.Gh == nil {
+		home := opts.Home
+		opts.Gh = func() (string, error) { return ship.FindGh(home) }
+	}
 	if opts.Dial == nil {
 		opts.Dial = Dial
 	}
@@ -455,6 +463,9 @@ func session(ctx context.Context, opts Options, api, token string, threads *driv
 		}
 	}()
 
+	// A project's issues are read off the loop, a few at a time: gh may take a while.
+	issueAnswers, issueTurns := make(chan any), make(chan struct{}, 3)
+
 	ticker := time.NewTicker(opts.PingEvery)
 	defer ticker.Stop()
 	var pongDue <-chan time.Time
@@ -495,6 +506,22 @@ func session(ctx context.Context, opts Options, api, token string, threads *driv
 				// Answered by what it found, not confirmed.
 				opts.Log("session: find")
 				threads.Find(command.ID, command.Session)
+			case command.Type == "issues-list", command.Type == "issue-read":
+				// Answered by what gh said, not confirmed. Neither the search nor anything of an issue is logged.
+				opts.Log("issues: %s", command.Type)
+				go func() {
+					select {
+					case issueTurns <- struct{}{}:
+					case <-ctx.Done():
+						return
+					}
+					answer := answerIssues(ctx, opts, command)
+					<-issueTurns
+					select {
+					case issueAnswers <- answer:
+					case <-ctx.Done():
+					}
+				}()
 			case command.Type == "logo":
 				select {
 				case logoAsks <- command:
@@ -538,6 +565,11 @@ func session(ctx context.Context, opts Options, api, token string, threads *driv
 					return err
 				}
 				shown[p.Thread] = p
+			}
+		case answer := <-issueAnswers:
+			message, _ := json.Marshal(answer)
+			if err := conn.Write(ctx, string(message)); err != nil {
+				return err
 			}
 		case answer := <-logos:
 			message, _ := json.Marshal(answer)
