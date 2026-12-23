@@ -34,7 +34,7 @@ type Link struct {
 // Command is a message from the room: `scan`, `agents-ask` (decision 0079), `links` with the machine's whole list,
 // `logo` (decision 0077), or a driven thread's `thread-start`, `thread-send`, `thread-stop`, `thread-answer`,
 // `thread-reply`, `thread-mode` or `thread-ack` (MIM-79, MIM-93, MIM-75), `thread-changes-ack`, `thread-look`,
-// `thread-rest`, `thread-ship` or `thread-ship-ack` (MIM-76).
+// `thread-rest`, `thread-ship` or `thread-ship-ack` (MIM-76), `thread-fetch` or `thread-push` (MIM-109).
 type Command struct {
 	Type  string
 	Links []Link
@@ -72,6 +72,13 @@ type Command struct {
 	Gone bool
 	// Order is a thread-ship's.
 	Order drive.ShipOrder
+	// From and Base are a thread-start's that continues another thread (decision 0098): the branch its worktree is made
+	// from, and the one its changes are compared with. Empty on any other start.
+	From string
+	Base string
+	// Branch is the branch a thread-fetch brings, or a thread-push expects; Message is a thread-push's commit message.
+	Branch  string
+	Message string
 }
 
 // maxProjectID bounds a project's id, as the server does.
@@ -122,7 +129,7 @@ func ParseCommand(text string) (Command, error) {
 	case "logo":
 		return parseLogoAsk(text)
 	case "thread-start", "thread-send", "thread-stop", "thread-answer", "thread-reply", "thread-mode", "thread-ack",
-		"thread-changes-ack", "thread-look", "thread-rest", "thread-ship", "thread-ship-ack":
+		"thread-changes-ack", "thread-look", "thread-rest", "thread-ship", "thread-ship-ack", "thread-fetch", "thread-push":
 		return parseThreadCommand(head.Type, text)
 	}
 	return Command{}, ErrUnknownCommand
@@ -180,6 +187,19 @@ type ThreadConfirm struct {
 // NewThreadConfirm confirms a command by its id.
 func NewThreadConfirm(command Command) ThreadConfirm {
 	return ThreadConfirm{Type: "thread-confirm", Thread: command.Thread, Command: command.ID}
+}
+
+// ThreadFetched answers a thread-fetch (decision 0098): the branch is here, or why not, never what git said.
+type ThreadFetched struct {
+	Type    string `json:"type"`
+	Thread  string `json:"thread"`
+	Command string `json:"command"`
+	Failure string `json:"failure,omitempty"`
+}
+
+// NewThreadFetched answers a fetch by its command's id; an empty failure says the branch is here.
+func NewThreadFetched(thread, command, failure string) ThreadFetched {
+	return ThreadFetched{Type: "thread-fetched", Thread: thread, Command: command, Failure: failure}
 }
 
 // ThreadProgress tells the room what a thread's running step is writing: how much, never the words (decision 0087).
@@ -260,6 +280,9 @@ func parseThreadCommand(kind, text string) (Command, error) {
 		} `json:"answers"`
 		Images *[]drive.Image `json:"images"`
 		Agent  *string        `json:"agent"`
+		From   *string        `json:"from"`
+		Base   *string        `json:"base"`
+		Branch *string        `json:"branch"`
 	}
 	if err := strict(text, &v); err != nil {
 		return Command{}, err
@@ -280,7 +303,7 @@ func parseThreadCommand(kind, text string) (Command, error) {
 		"rev": v.Rev != nil, "gone": v.Gone != nil,
 		"message": v.Message != nil, "title": v.Title != nil, "into": v.Into != nil,
 		"approval": v.Approval != nil, "approve": v.Approve != nil,
-		"question": v.Question != nil, "answers": v.Answers != nil}
+		"question": v.Question != nil, "answers": v.Answers != nil, "branch": v.Branch != nil}
 	want := map[string][]string{
 		"thread-start":  {"path", "worktree", "prompt", "model", "mode"},
 		"thread-send":   {"text", "model", "mode"},
@@ -295,6 +318,8 @@ func parseThreadCommand(kind, text string) (Command, error) {
 		"thread-rest":        {"gone"},
 		"thread-ship":        {"message", "title", "into"},
 		"thread-ship-ack":    {"rev"},
+		"thread-fetch":       {"path", "branch"},
+		"thread-push":        {"branch", "message"},
 	}[kind]
 	if v.Images != nil && kind != "thread-start" && kind != "thread-send" {
 		return Command{}, errors.New("a field of another command")
@@ -304,6 +329,14 @@ func parseThreadCommand(kind, text string) (Command, error) {
 	}
 	if v.Always != nil && kind != "thread-answer" {
 		return Command{}, errors.New("a field of another command")
+	}
+	if (v.From != nil && kind != "thread-start") || (v.Base != nil && kind != "thread-start" && kind != "thread-fetch") {
+		return Command{}, errors.New("a field of another command")
+	}
+	for _, branch := range []*string{v.From, v.Base, v.Branch} {
+		if branch != nil && !drive.ValidBranch(*branch) {
+			return Command{}, errors.New("not a branch name")
+		}
 	}
 	count := 0
 	for _, field := range want {
@@ -333,6 +366,18 @@ func parseThreadCommand(kind, text string) (Command, error) {
 			cmd.Agent = *v.Agent
 		}
 		cmd.Path, cmd.Worktree, cmd.Text = *v.Path, *v.Worktree, *v.Prompt
+		if v.From != nil {
+			if !*v.Worktree {
+				return Command{}, errors.New("a branch to start from, outside a worktree")
+			}
+			cmd.From = *v.From
+		}
+		if v.Base != nil {
+			if v.From == nil {
+				return Command{}, errors.New("a base without its branch")
+			}
+			cmd.Base = *v.Base
+		}
 	case "thread-send":
 		cmd.Text = *v.Text
 	case "thread-ack":
@@ -389,6 +434,24 @@ func parseThreadCommand(kind, text string) (Command, error) {
 	case "thread-ship":
 		cmd.Order = drive.ShipOrder{Message: *v.Message, Title: *v.Title, Into: *v.Into}
 		return cmd, validOrder(cmd.Order)
+	case "thread-fetch":
+		if cmd.ID == "" {
+			return Command{}, errors.New("a fetch is answered by its command id")
+		}
+		if !gitfolders.ValidPath(*v.Path) {
+			return Command{}, errors.New("the path is not a home-relative folder")
+		}
+		cmd.Path, cmd.Branch = *v.Path, *v.Branch
+		if v.Base != nil {
+			cmd.Base = *v.Base
+		}
+		return cmd, nil
+	case "thread-push":
+		if strings.TrimSpace(*v.Message) == "" || drive.Length(*v.Message) > drive.MaxCommitMessage {
+			return Command{}, errors.New("a commit message empty or too long")
+		}
+		cmd.Branch, cmd.Message = *v.Branch, *v.Message
+		return cmd, nil
 	}
 	if v.Images != nil {
 		if n := len(*v.Images); n == 0 || n > drive.MaxImages {
