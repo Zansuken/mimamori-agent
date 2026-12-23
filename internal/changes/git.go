@@ -85,12 +85,16 @@ func HasBranch(ctx context.Context, dir, branch string) bool {
 	return branch != "" && line(ctx, dir, "rev-parse", "-q", "--verify", "refs/heads/"+branch) != ""
 }
 
-// Start is the commit dir's branch left base at: base as it is here, or as origin has it, whichever it left last.
-// Without either, fallback.
-func Start(ctx context.Context, dir, base, fallback string) string {
+// Start is the commit dir's branch left base at: base as it is here, as origin has it, or as one of remotes does,
+// whichever it left last. Without any, fallback.
+func Start(ctx context.Context, dir, base, fallback string, remotes ...string) string {
 	args := []string{"merge-base", "HEAD"}
 	if base != "" {
-		for _, ref := range []string{"refs/heads/" + base, "refs/remotes/origin/" + base} {
+		refs := []string{"refs/heads/" + base, "refs/remotes/origin/" + base}
+		for _, remote := range remotes {
+			refs = append(refs, "refs/remotes/"+remote+"/"+base)
+		}
+		for _, ref := range refs {
 			if line(ctx, dir, "rev-parse", "-q", "--verify", ref) != "" {
 				args = append(args, ref)
 			}

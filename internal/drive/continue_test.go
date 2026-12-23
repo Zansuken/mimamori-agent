@@ -97,6 +97,48 @@ func TestAThreadContinuesFromTheLastPushedCommit(t *testing.T) {
 	}
 }
 
+// The base is counted as the remote that had the branch has it, whatever its name (decision 0098).
+func TestAContinuedThreadCountsItsChangesFromAnyRemotesBase(t *testing.T) {
+	// continued checks the changes of a thread that continues branch, from dev.
+	continued := func(s *setup, branch string) {
+		s.t.Helper()
+		if failure := s.bring("~/code/api", branch, "dev"); failure != "" {
+			s.t.Fatalf("fetch %s", failure)
+		}
+		s.m.StartFrom("", id, "~/code/api", "dev", "edit", "default", "accept-all")
+		s.waitTurns(id, 1)
+		s.quiet(id)
+		if got := names(s.latest(id).Changes); got != "added edited.txt|added pushed.txt" {
+			s.t.Errorf("changes %s", got)
+		}
+	}
+	t.Run("the only remote is not origin, and no local base", func(t *testing.T) {
+		s, _, _ := newContinue(t)
+		s.git(s.folder, "remote", "rename", "origin", "upstream")
+		s.git(s.folder, "update-ref", "-d", "refs/remotes/upstream/dev")
+		s.git(s.folder, "switch", "-q", "-c", "work")
+		s.git(s.folder, "branch", "-q", "-D", "dev")
+		continued(s, theirs)
+	})
+	t.Run("origin has an older base than the remote the branch comes from", func(t *testing.T) {
+		s, _, ownerDir := newContinue(t)
+		upstream, branch := filepath.ToSlash(t.TempDir()), "mimamori/5a6b7c8d"
+		s.git(upstream, "init", "-q", "--bare", "-b", "dev")
+		s.git(ownerDir, "switch", "-q", "dev")
+		s.put(filepath.Join(ownerDir, "newer.txt"), "on upstream's dev\n")
+		s.git(ownerDir, "add", "-A")
+		s.git(ownerDir, "commit", "-q", "-m", "newer dev")
+		s.git(ownerDir, "push", "-q", upstream, "dev")
+		s.git(ownerDir, "switch", "-q", "-c", branch)
+		s.put(filepath.Join(ownerDir, "pushed.txt"), "pushed\n")
+		s.git(ownerDir, "add", "-A")
+		s.git(ownerDir, "commit", "-q", "-m", "pushed work")
+		s.git(ownerDir, "push", "-q", upstream, branch)
+		s.git(s.folder, "remote", "add", "upstream", upstream)
+		continued(s, branch)
+	})
+}
+
 func TestAFetchThatFailsStartsNothing(t *testing.T) {
 	for name, c := range map[string]struct {
 		before       func(s *setup, remote string)

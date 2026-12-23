@@ -120,7 +120,7 @@ func (m *Manager) begins(t *thread, dir string) {
 				base = changes.Branch(ctx, folder)
 			}
 		}
-		from = changes.Start(ctx, dir, base, changes.Head(ctx, dir))
+		from = countedFrom(ctx, dir, st, base, changes.Head(ctx, dir))
 	} else {
 		var err error
 		if from, err = changes.Snapshot(ctx, dir, snapshotRef(t.id)); err != nil {
@@ -132,6 +132,16 @@ func (m *Manager) begins(t *thread, dir string) {
 	t.state.Base, t.state.From = base, from
 	m.save(t)
 	m.mu.Unlock()
+}
+
+// countedFrom is the commit a worktree thread's changes are counted from. A continued thread's base was fetched from the
+// remote that had its branch, origin or not (decision 0098): it is looked for on every one.
+func countedFrom(ctx context.Context, dir string, st state, base, fallback string) string {
+	var remotes []string
+	if st.Continued {
+		remotes = changes.Remotes(ctx, dir)
+	}
+	return changes.Start(ctx, dir, base, fallback, remotes...)
 }
 
 // report compares the thread's folder again, in the background: one comparison at a time, and one more after it when
@@ -262,7 +272,7 @@ func (m *Manager) compare(st state, masker *mask.Masker) (Changes, bool) {
 		c.Base = orNull(st.Base)
 		c.Into = changes.Into(ctx, st.Dir, st.Base)
 		c.Pulls = changes.OnGitHub(ctx, st.Dir, changes.Remote(ctx, st.Dir, branch))
-		from = changes.Start(ctx, st.Dir, st.Base, st.From)
+		from = countedFrom(ctx, st.Dir, st, st.Base, st.From)
 	}
 	failed := reasonFailed
 	if from == "" {
