@@ -90,7 +90,7 @@ func usage() {
   mima serve      let Mimamori start and steer your agents on this machine (enable, disable)
   mima update     update mima to its latest release now (it also updates itself when one comes out)
   mima version    print the version
-  mima hook       run by the plugins on each event (--via claude|cursor|codex|gemini|antigravity, JSON on stdin)
+  mima hook       run by the plugins on each event (--via claude|cursor|codex|gemini|antigravity|opencode, JSON on stdin)
   mima flush      started by the hook: sends the queued events, then exits`)
 }
 

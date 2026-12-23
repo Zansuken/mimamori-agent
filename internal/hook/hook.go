@@ -1,4 +1,4 @@
-// Package hook is `mima hook --via <claude|cursor|codex|gemini|antigravity>`, run by the plugins on every agent event.
+// Package hook is `mima hook --via <claude|cursor|codex|gemini|antigravity|opencode>`, run by the plugins on every agent event.
 //
 // Ironclad rule 2: the hook never slows or breaks an agent. It never touches the network: it maps the event (metadata
 // only), appends it to the spool, starts `mima flush` in the background if no sender runs, and returns. It prints
@@ -37,7 +37,7 @@ const MaxInput = 1 << 20
 
 // Options are what the hook runs with. Tests replace the clock, the ids and the sender's start.
 type Options struct {
-	Via         string // event.ViaClaude, event.ViaCursor, event.ViaCodex, event.ViaGemini, event.ViaAntigravity, or "" for a hook written before --via
+	Via         string // event.ViaClaude, event.ViaCursor, event.ViaCodex, event.ViaGemini, event.ViaAntigravity, event.ViaOpenCode, or "" for a hook written before --via
 	Stdin       io.Reader
 	Stdout      io.Writer
 	Home        string
@@ -88,7 +88,7 @@ func queue(opts Options) {
 	if ev.Tool == "claude-code" && remoteSessionID.MatchString(opts.RemoteSession) {
 		ev.Session = opts.RemoteSession
 	}
-	if (ev.Tool == "antigravity" || ev.Tool == "codex") && driveThread.MatchString(opts.Thread) {
+	if (ev.Tool == "antigravity" || ev.Tool == "codex" || ev.Tool == "opencode") && driveThread.MatchString(opts.Thread) {
 		ev.Session = opts.Thread
 	}
 	creds, err := credentials.Load(opts.Home)
@@ -115,7 +115,8 @@ func queue(opts Options) {
 		}
 	}
 	// The chat is shared (decision 0027): note where the transcript is, for flush. Nothing is read or sent here.
-	if st.Chat {
+	// OpenCode shares no chat and no usage (decision 0106).
+	if st.Chat && ev.Tool != "opencode" {
 		switch {
 		case ev.Tool == "codex":
 			// Codex's transcript is no stable interface: its hooks give the prompt, tool names and reply (MIM-32).
@@ -138,7 +139,7 @@ func queue(opts Options) {
 		}
 	}
 	// The team's Usage is on (decision 0042): note the transcript and its size, for flush. Nothing is read or sent here.
-	if st.UsageAllowed() {
+	if st.UsageAllowed() && ev.Tool != "opencode" {
 		usage.Track(opts.Home, raw, ev.Tool, ev.Session, ev.Project)
 		// The editor's stop carries the turn's counts (MIM-49), Codex's PostModelRequest a request's (MIM-32): only those
 		// numbers are kept, for flush.

@@ -26,6 +26,8 @@ const (
 	ViaGemini = "gemini"
 	// ViaAntigravity is Google Antigravity's global hooks (MIM-67, decision 0063): the app, agy and the editor.
 	ViaAntigravity = "antigravity"
+	// ViaOpenCode is OpenCode's plugin (MIM-114, decision 0106): it gives the hooks' names and only what Map reads.
+	ViaOpenCode = "opencode"
 )
 
 // Event is the shape sent to the server. Field order and names match packages/protocol.
@@ -55,7 +57,7 @@ const CustomSubagent = "custom"
 
 const maxSubagentRun = 80
 
-// builtinSubagents are the tools' own subagent names, lower-cased: Claude Code, Codex, Cursor and Gemini CLI's. Any
+// builtinSubagents are the tools' own subagent names, lower-cased: Claude Code, Codex, Cursor, Gemini CLI and OpenCode's. Any
 // other name was written by the member (or a plugin) and is sent as CustomSubagent.
 var builtinSubagents = map[string]bool{
 	"explore": true, "plan": true, "general-purpose": true, "claude": true, "statusline-setup": true,
@@ -63,6 +65,8 @@ var builtinSubagents = map[string]bool{
 	"default": true, "worker": true, "explorer": true,
 	"bash": true, "browser": true,
 	"codebase_investigator": true, "cli_help": true, "generalist": true, "browser_agent": true,
+	// OpenCode's; its "explore" is above.
+	"general": true,
 }
 
 // SubagentType keeps a built-in subagent name as the tool wrote it, and turns any other into CustomSubagent.
@@ -98,6 +102,8 @@ type input struct {
 	AgyToolCall       struct {
 		Name string `json:"name"`
 	} `json:"toolCall"`
+	// When OpenCode's plugin saw the event, in milliseconds: its hooks run side by side (decision 0106).
+	PluginAt int64 `json:"mimamori_at"`
 }
 
 // kinds maps Claude Code and Cursor hook names to event kinds. Any other hook is ignored.
@@ -154,7 +160,7 @@ func GrokToolName(name string) string {
 	return name
 }
 
-// Map builds the event for a hook input, given the plugin the hook comes from (ViaClaude, ViaCursor, ViaCodex, ViaGemini, ViaAntigravity, or "" for a hook
+// Map builds the event for a hook input, given the plugin the hook comes from (ViaClaude, ViaCursor, ViaCodex, ViaGemini, ViaAntigravity, ViaOpenCode, or "" for a hook
 // written before --via existed). ok is false when Mimamori does not follow the hook, when Cursor runs a Claude Code
 // hook (its own plugin already sends that event), and for the Stop grok sends after SessionEnd. A Claude Code hook run
 // by the grok terminal, told apart by grok's own `hookEventName` field, gives tool `grok` (decision 0021).
@@ -185,6 +191,12 @@ func Map(raw []byte, via string, now time.Time, newID func() string) (ev Event, 
 		tool = "codex"
 	} else if via == ViaGemini {
 		tool = "gemini"
+	} else if via == ViaOpenCode {
+		tool = "opencode"
+		// Only a recent time is taken: any other would reorder the session's events.
+		if seen := time.UnixMilli(in.PluginAt); seen.After(now.Add(-time.Minute)) && !seen.After(now) {
+			now = seen
+		}
 	} else if via == ViaCursor || (via == "" && in.CursorVersion != nil) {
 		tool = "cursor"
 	} else if in.GrokEventName != "" {

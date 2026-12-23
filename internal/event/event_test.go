@@ -32,6 +32,9 @@ func viaFor(path string) string {
 	if filepath.Base(filepath.Dir(path)) == "cursor" || strings.HasPrefix(name, "cursor-") {
 		return ViaCursor
 	}
+	if filepath.Base(filepath.Dir(path)) == "opencode" {
+		return ViaOpenCode
+	}
 	return ViaClaude
 }
 
