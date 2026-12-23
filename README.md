@@ -182,6 +182,15 @@ hooks, and never asks for or sends a credential. It never forces a push and neve
 first step that fails and sends the last lines of what was said, masked; a retry skips what is done. Then it reads the
 pull request's state with `gh pr view`, after each turn and when you open the thread's changes.
 
+A teammate can continue one of your threads on their own machine (decision 0098). Before the new thread exists, their
+`mima serve` fetches your branch, and the branch it started from, from the remote of their linked folder into
+`refs/mimamori/from/`, with their own Git sign-in and without touching their branches or checkout. It makes the new
+worktree at that commit, then deletes the ref. It answers with one code (done, not linked, no remote, branch gone, fetch
+failed), never what `git` said. On your machine, for a "Team can unblock" thread, a teammate may ask for a push: `git
+add -A`, a commit with the message Mimamori writes, and a push of the thread's branch, never forced, never onto the
+base, with no pull request, and never during a turn. After each turn and look, `mima serve` also says what is pushed of
+a worktree's branch and whether work is left.
+
 An Antigravity thread runs your own `agy`, signed in as you, through its ACP server: one `agy acp` process per turn
 (decision 0078). `mima` never reads or relays your Google credential; sign in with `agy acp --login`. It drives agy in
 two modes: Accept edits, where agy changes files in the project and the system's temporary folder without asking and asks before a
