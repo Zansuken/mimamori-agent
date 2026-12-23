@@ -182,6 +182,11 @@ hooks, and never asks for or sends a credential. It never forces a push and neve
 first step that fails and sends the last lines of what was said, masked; a retry skips what is done. Then it reads the
 pull request's state with `gh pr view`, after each turn and when you open the thread's changes.
 
+On your order, `mima serve` merges a thread's pull request with your own `gh` (decision 0102), only at the commit
+Mimamori showed you (`--match-head-commit`), or adds it to the merge queue of the target branch. It never passes
+`--admin` or `--auto` and deletes no branch. For this it also says the pull request's head commit, whether it is a draft
+or queued, and the merge methods the repository allows (`gh api graphql`), and, if GitHub refused, what it said, masked.
+
 A teammate can continue one of your threads on their own machine (decision 0098). Before the new thread exists, their
 `mima serve` fetches your branch, and the branch it started from, from the remote of their linked folder into
 `refs/mimamori/from/`, with their own Git sign-in and without touching their branches or checkout. It makes the new

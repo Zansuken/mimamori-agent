@@ -4,6 +4,15 @@ What each `mima` release changes in what leaves the machine, and how it behaves.
 
 ## 0.1.30 (not released)
 
+- **Merging a thread's pull request (MIM-112, decision 0102).** Only when you order it, for a thread of yours. What
+  leaves the machine: with what was already said of an open pull request, its head commit, whether it is a draft or
+  queued, whether a merge queue holds its branch and the merge methods the repository allows; after an order, how it
+  went and, if GitHub refused, what it said, masked, 1,000 characters at most. How it behaves: `mima` reads the state
+  again, then runs your own `gh pr merge` with `--match-head-commit`, or adds the pull request to the merge queue. It
+  never passes `--admin` or `--auto`, deletes no branch, and turns auto-merge off again if GitHub turned it on. It
+  refuses a moved head, a draft, a conflict, another target branch, an order more than 3 minutes old, and while a turn
+  or a ship runs.
+
 - **Continuing a terminal session (MIM-110, decision 0099).** With driving on, you can continue one of your own Claude
   Code sessions from Mimamori, in a copy. What leaves the machine, only once you ask: one code, or the id of the linked
   project the session ran in; then your last message and the agent's last text reply, masked, with their times and the

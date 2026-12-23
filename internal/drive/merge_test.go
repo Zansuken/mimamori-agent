@@ -60,7 +60,7 @@ func TestMergeRefused(t *testing.T) {
 		age    time.Duration
 		said   string
 	}{
-		"a late order": {age: 4 * time.Minute, said: "too late"},
+		"a late order":         {age: 4 * time.Minute, said: "too late"},
 		"another pull request": {before: func(_ *setup, _ string, o *MergeOrder) { o.Number = 9 }, said: "no longer knows"},
 		"a head that moved": {before: func(_ *setup, fake string, _ *MergeOrder) {
 			st := fakegh.Read(fake)
