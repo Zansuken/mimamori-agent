@@ -99,6 +99,7 @@ var toolCodes = map[string]string{
 	install.Codex:       "codex",
 	install.Gemini:      "gemini",
 	install.Antigravity: "antigravity",
+	install.OpenCode:    "opencode",
 }
 
 // Run sets the machine up. It returns ErrFailed for a failure it has already explained.
