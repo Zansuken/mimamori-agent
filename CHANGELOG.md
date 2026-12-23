@@ -12,7 +12,12 @@ What each `mima` release changes in what leaves the machine, and how it behaves.
   never passes `--admin` or `--auto`, deletes no branch, and turns auto-merge off again if GitHub turned it on. It
   refuses a moved head, a draft, a conflict, another target branch, an order more than 3 minutes old, and while a turn
   or a ship runs.
-
+- **OpenCode in the live view (MIM-114, decision 0106).** `mima install` and `mima setup` find OpenCode and add one
+  plugin, `plugins/mimamori.js` in its global config folder; `mima uninstall` removes that file only, and a file of
+  that name `mima` did not write is left alone. Restart OpenCode once. What leaves the machine: the same events as for
+  the other tools, with the tool `opencode`, and after `mima setup`'s yes, that OpenCode was found. No usage and no
+  shared chat. How it behaves: the plugin reads no prompt, reply, title, command or tool input; it starts `mima hook`
+  in the background and never waits for it.
 - **Continuing a terminal session (MIM-110, decision 0099).** With driving on, you can continue one of your own Claude
   Code sessions from Mimamori, in a copy. What leaves the machine, only once you ask: one code, or the id of the linked
   project the session ran in; then your last message and the agent's last text reply, masked, with their times and the

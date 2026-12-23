@@ -1,12 +1,12 @@
 # mima
 
 The Mimamori agent: links a machine to [Mimamori](https://mimamori.dev) and runs as the hook of
-Claude Code, Cursor, Codex CLI, Gemini CLI and Google Antigravity, so a team sees which agents are working, done or waiting for someone.
+Claude Code, Cursor, Codex CLI, Gemini CLI, Google Antigravity and OpenCode, so a team sees which agents are working, done or waiting for someone.
 
 ## What it sends
 
 Metadata only, never content. Each event holds: an event id, the time, the tool (`claude-code`,
-`cursor`, `grok`, `codex`, `gemini` or `antigravity`), the session id, the project's **name** (the git repository's name, read from its
+`cursor`, `grok`, `codex`, `gemini`, `antigravity` or `opencode`), the session id, the project's **name** (the git repository's name, read from its
 `origin` remote, else the folder's; never a path, a remote URL or its owner), the kind of event, and the
 name of the tool the agent uses (`Edit`, `Bash`…) without its input. Inside a subagent it also holds the tool's own
 id for that run and the subagent's type: a built-in name (`Explore`, `Plan`…) or `custom`, never the name of one you
@@ -15,6 +15,9 @@ wrote. A stop says how many background tasks still run, a count only.
 Never sent: prompts, agent replies, file content, shell commands, file paths. The tests enforce it:
 every fixture hides content in strings containing `SECRET`, and none may reach an event
 (`internal/event/event_test.go`).
+
+OpenCode sends events only, never usage or chat: it has a plugin instead of command hooks, which hands `mima hook`
+nothing but the event's name, ids, the folder, a tool's name and a subagent's name (decision 0106).
 
 **Driven threads, the one exception.** A thread you start and drive from Mimamori, through `mima serve` on a machine
 where you enabled it, sends its content: prompts, replies, tool calls with their input and output, the approvals and
@@ -98,6 +101,8 @@ asking (`--yes` skips the question):
   your other settings and hooks, after a backup. Nothing to trust: start a new Gemini session.
 - Antigravity (app, `agy` CLI and editor): a `mimamori` hook in `~/.gemini/config/hooks.json`, beside
   your other hooks, after a backup. Start a new conversation to load it.
+- OpenCode: one file, `plugins/mimamori.js` in OpenCode's global config folder (`$XDG_CONFIG_HOME/opencode`, else
+  `~/.config/opencode`). A file of that name that `mima` did not write is left alone. Restart OpenCode to load it.
 
 Every hook runs `~/.mimamori/bin/mima`; `mima install` copies itself there when it runs from
 elsewhere. Run it again after a new `mima` to refresh the binary and the plugins. `mima uninstall`
@@ -227,7 +232,7 @@ The hook never touches the network: it appends the event to `~/.mimamori/spool/e
 returns in a few milliseconds. If no sender runs, it starts `mima flush` in the background, which
 posts the events in batches, waits out network failures (up to 30 seconds between attempts), drops
 events older than 10 minutes, and exits once the spool is empty. A hook prints nothing for Claude
-Code and Codex and `{}` for Cursor, Gemini CLI and Antigravity, and always exits 0.
+Code, Codex and OpenCode and `{}` for Cursor, Gemini CLI and Antigravity, and always exits 0.
 
 ## Develop
 
