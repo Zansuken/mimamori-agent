@@ -64,6 +64,8 @@ const (
 	// The agent's questions, and the member's answers (MIM-75).
 	KindQuestion       = "question"
 	KindQuestionAnswer = "question-answer"
+	// Where a thread continued from a terminal session starts to be driven (decision 0099).
+	KindContinued = "continued"
 
 	AnswerApproved  = "approved"
 	AnswerDenied    = "denied"
@@ -245,6 +247,11 @@ func (e Entry) MarshalJSON() ([]byte, error) {
 			Status string  `json:"status"`
 			Error  *string `json:"error"`
 		}{e.Kind, e.At, e.Status, e.Error})
+	case KindContinued:
+		return json.Marshal(struct {
+			Kind string `json:"kind"`
+			At   string `json:"at"`
+		}{e.Kind, e.At})
 	}
 	return nil, errors.New("unknown entry kind")
 }

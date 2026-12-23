@@ -34,7 +34,8 @@ type Link struct {
 // Command is a message from the room: `scan`, `agents-ask` (decision 0079), `links` with the machine's whole list,
 // `logo` (decision 0077), or a driven thread's `thread-start`, `thread-send`, `thread-stop`, `thread-answer`,
 // `thread-reply`, `thread-mode` or `thread-ack` (MIM-79, MIM-93, MIM-75), `thread-changes-ack`, `thread-look`,
-// `thread-rest`, `thread-ship` or `thread-ship-ack` (MIM-76), `thread-fetch` or `thread-push` (MIM-109).
+// `thread-rest`, `thread-ship` or `thread-ship-ack` (MIM-76), `thread-fetch` or `thread-push` (MIM-109), or
+// `session-find` (MIM-110).
 type Command struct {
 	Type  string
 	Links []Link
@@ -79,6 +80,8 @@ type Command struct {
 	// Branch is the branch a thread-fetch brings, or a thread-push expects; Message is a thread-push's commit message.
 	Branch  string
 	Message string
+	// Session is the Claude Code session a session-find asks about, or a thread-start continues (decision 0099).
+	Session string
 }
 
 // maxProjectID bounds a project's id, as the server does.
@@ -128,6 +131,8 @@ func ParseCommand(text string) (Command, error) {
 		return Command{Type: "links", Links: links.Links}, nil
 	case "logo":
 		return parseLogoAsk(text)
+	case "session-find":
+		return parseSessionFind(text)
 	case "thread-start", "thread-send", "thread-stop", "thread-answer", "thread-reply", "thread-mode", "thread-ack",
 		"thread-changes-ack", "thread-look", "thread-rest", "thread-ship", "thread-ship-ack", "thread-fetch", "thread-push":
 		return parseThreadCommand(head.Type, text)
@@ -200,6 +205,35 @@ type ThreadFetched struct {
 // NewThreadFetched answers a fetch by its command's id; an empty failure says the branch is here.
 func NewThreadFetched(thread, command, failure string) ThreadFetched {
 	return ThreadFetched{Type: "thread-fetched", Thread: thread, Command: command, Failure: failure}
+}
+
+// SessionFound answers a session-find (decision 0099): the id of the project the session's folder is linked to, or
+// why it can't be continued. Never a path.
+type SessionFound struct {
+	Type    string `json:"type"`
+	Command string `json:"command"`
+	Project string `json:"project,omitempty"`
+	Failure string `json:"failure,omitempty"`
+}
+
+// NewSessionFound answers a session-find by its command's id, with one of the two.
+func NewSessionFound(command, project, failure string) SessionFound {
+	return SessionFound{Type: "session-found", Command: command, Project: project, Failure: failure}
+}
+
+func parseSessionFind(text string) (Command, error) {
+	var ask struct {
+		Type    string `json:"type"`
+		Command string `json:"command"`
+		Session string `json:"session"`
+	}
+	if err := strict(text, &ask); err != nil {
+		return Command{}, err
+	}
+	if !drive.ValidID(ask.Command) || !drive.ValidID(ask.Session) {
+		return Command{}, errors.New("not a command id or a session id")
+	}
+	return Command{Type: ask.Type, ID: ask.Command, Session: ask.Session}, nil
 }
 
 // ThreadProgress tells the room what a thread's running step is writing: how much, never the words (decision 0087).
@@ -283,6 +317,7 @@ func parseThreadCommand(kind, text string) (Command, error) {
 		From   *string        `json:"from"`
 		Base   *string        `json:"base"`
 		Branch *string        `json:"branch"`
+		Resume *string        `json:"resume"`
 	}
 	if err := strict(text, &v); err != nil {
 		return Command{}, err
@@ -324,7 +359,7 @@ func parseThreadCommand(kind, text string) (Command, error) {
 	if v.Images != nil && kind != "thread-start" && kind != "thread-send" {
 		return Command{}, errors.New("a field of another command")
 	}
-	if v.Agent != nil && kind != "thread-start" {
+	if (v.Agent != nil || v.Resume != nil) && kind != "thread-start" {
 		return Command{}, errors.New("a field of another command")
 	}
 	if v.Always != nil && kind != "thread-answer" {
@@ -366,6 +401,12 @@ func parseThreadCommand(kind, text string) (Command, error) {
 			cmd.Agent = *v.Agent
 		}
 		cmd.Path, cmd.Worktree, cmd.Text = *v.Path, *v.Worktree, *v.Prompt
+		if v.Resume != nil {
+			if !drive.ValidID(*v.Resume) || *v.Worktree || v.Agent != nil {
+				return Command{}, errors.New("a session is continued by Claude Code, in its own folder")
+			}
+			cmd.Session = *v.Resume
+		}
 		if v.From != nil {
 			if !*v.Worktree {
 				return Command{}, errors.New("a branch to start from, outside a worktree")
