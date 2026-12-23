@@ -1,0 +1,10 @@
+{
+	"type": "thread-merge",
+	"thread": "0b9d6c1e-2f4a-4f0e-9a51-7f3c2d1e8a90",
+	"command": "7a1f0c2e-3b4d-4c5e-8f60-1a2b3c4d5e6f",
+	"at": "2026-12-23T10:00:00.000Z",
+	"number": 231,
+	"head": "a41f9c2d3e4f5a6b7c8d9e0f1a2b3c4d5e6f7a8b",
+	"into": "dev",
+	"method": "squash"
+}

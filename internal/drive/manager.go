@@ -268,6 +268,14 @@ func Open(opts Options) (*Manager, error) {
 			m.setShip(t, next)
 			opts.Log("thread %s: ship ended with the daemon", id)
 		}
+		if t.state.Ship.merging() {
+			next := *t.state.Ship
+			merge := *next.Merge
+			merge.Failure = &ShipFailure{ship.Failed, shipStopped + " Check the pull request on GitHub."}
+			next.Merge = &merge
+			m.setShip(t, next)
+			opts.Log("thread %s: merge ended with the daemon", id)
+		}
 		if t.state.Due {
 			m.report(t)
 		}

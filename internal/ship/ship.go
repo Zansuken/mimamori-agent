@@ -47,6 +47,8 @@ type Pull struct {
 	Conflict      bool
 	// Head is the commit it ends at.
 	Head string
+	// Merging is set on an open pull request once it was read (see Gh.Merging).
+	Merging *Merging
 	// settling: GitHub has not worked out yet whether it conflicts.
 	settling bool
 }

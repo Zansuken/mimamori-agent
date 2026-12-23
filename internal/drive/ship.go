@@ -61,6 +61,12 @@ type ShipPull struct {
 	Checks   string `json:"checks"`
 	Into     string `json:"into"`
 	Conflict bool   `json:"conflict"`
+	// What a merge needs, of an open pull request (MIM-112, decision 0102).
+	Head    string   `json:"head,omitempty"`
+	Draft   bool     `json:"draft,omitempty"`
+	Queued  bool     `json:"queued,omitempty"`
+	Queue   bool     `json:"queue,omitempty"`
+	Methods []string `json:"methods,omitempty"`
 }
 
 // Ship is packages/protocol ThreadShip. What its pointers hold never changes: a new state has new ones.
@@ -72,6 +78,7 @@ type Ship struct {
 	Order     *ShipOrder   `json:"order"`
 	Pull      *ShipPull    `json:"pull"`
 	Unshipped bool         `json:"unshipped"`
+	Merge     *ShipMerge   `json:"merge,omitempty"`
 }
 
 func (s *Ship) running() bool { return s != nil && s.Step != stepDone && s.Failure == nil }
@@ -276,8 +283,12 @@ func (m *Manager) ship(ctx context.Context, t *thread, now Ship, order ShipOrder
 
 // shown is the pull request as it leaves the machine.
 func (m *Manager) shown(t *thread, p *ship.Pull) *ShipPull {
-	return &ShipPull{Number: p.Number, Title: cut(t.masker.Text(p.Title), MaxPullTitle), URL: p.URL, State: p.State, Checks: p.Checks,
+	shown := &ShipPull{Number: p.Number, Title: cut(t.masker.Text(p.Title), MaxPullTitle), URL: p.URL, State: p.State, Checks: p.Checks,
 		Into: p.Into, Conflict: p.Conflict}
+	if m := p.Merging; m != nil && p.State == "open" {
+		shown.Head, shown.Draft, shown.Queued, shown.Queue, shown.Methods = m.Head, m.Draft, m.Queued, m.Queue, m.Methods
+	}
+	return shown
 }
 
 // follow reads again what of the thread's branch is pushed, whether its worktree has something left to ship, and its
@@ -300,6 +311,9 @@ func (m *Manager) follow(t *thread, st state) {
 	known := st.Ship != nil && st.Ship.Pull != nil
 	if remote != "" && (known || pushed != "") && !slices.Contains(changes.Into(ctx, st.Dir, st.Base), branch) && changes.OnGitHub(ctx, st.Dir, remote) {
 		pull = m.view(ctx, st.Dir, remote, branch)
+		if pull != nil && pull.State == "open" {
+			m.readMerging(ctx, st.Dir, pull)
+		}
 	}
 	unshipped := changes.Unshipped(ctx, st.Dir, remote, branch, st.Base)
 	if pull != nil && pull.State == "merged" && pull.Head == changes.Head(ctx, st.Dir) && changes.Clean(ctx, st.Dir) {
@@ -325,6 +339,8 @@ func (m *Manager) follow(t *thread, st state) {
 	}
 	if pull != nil {
 		next.Pull = m.shown(t, pull)
+		keepMergeFields(next.Pull, pull, last)
+		next.Merge = settled(next.Merge, next.Pull)
 		if pull.State == "open" && next.Step == stepPull {
 			// Opened since, by hand or by the agent.
 			next.Step, next.Failure = stepDone, nil

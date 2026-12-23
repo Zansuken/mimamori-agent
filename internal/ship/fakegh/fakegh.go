@@ -8,10 +8,13 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 )
 
-// State is what it knows, and how it behaves: Mode is "", signed-out, base-missing or refused.
+// State is what it knows, and how it behaves: Mode is "", signed-out, base-missing or refused. MergeMode is how a merge
+// goes: "" merges, "refused" is GitHub saying no, "auto" turns auto-merge on instead (a queue turned on meanwhile),
+// "silent" says nothing and leaves it open.
 type State struct {
 	Mode                     string
 	Number                   int
@@ -20,6 +23,12 @@ type State struct {
 	// Parent is the owner/name every repository is a fork of. Repo and Label are where `pr create` was told to open it,
 	// and for which branch.
 	Parent, Repo, Label string
+	// What a merge reads. Allowed are the repository's methods (nil: all three), Last the viewer's last used.
+	MergeMode, Last                 string
+	Allowed                         []string
+	Draft, Queue, Queued, AutoMerge bool
+	// Calls are the arguments of every run that changes something.
+	Calls [][]string
 }
 
 func file(dir string) string { return filepath.Join(dir, "gh.json") }
@@ -38,6 +47,47 @@ func Write(dir string, s State) {
 	if err := os.WriteFile(file(dir), raw, 0o600); err != nil {
 		panic(err)
 	}
+}
+
+// graphql answers the two calls mima makes: reading what a merge needs, and adding to the merge queue.
+func graphql(dir string, s State, args []string, say func(int, string) int) int {
+	fields := map[string]string{}
+	for i := 2; i+1 < len(args); i++ {
+		if args[i] == "-f" || args[i] == "-F" {
+			name, value, _ := strings.Cut(args[i+1], "=")
+			fields[name] = value
+		}
+	}
+	if strings.HasPrefix(fields["query"], "mutation") {
+		s.Calls = append(s.Calls, args)
+		if fields["head"] != s.Head || s.MergeMode == "refused" {
+			Write(dir, s)
+			return say(1, "gh: Pull request is not in a mergeable state: 2 of 2 required status checks are expected.")
+		}
+		s.Queued = s.MergeMode != "silent"
+		Write(dir, s)
+		fmt.Println(`{"data":{"enqueuePullRequest":{"clientMutationId":null}}}`)
+		return 0
+	}
+	if fields["owner"] != "acme" || fields["name"] != "api" || fields["number"] != fmt.Sprint(s.Number) {
+		return say(1, "GraphQL: Could not resolve to a PullRequest")
+	}
+	allowed := s.Allowed
+	if allowed == nil {
+		allowed = []string{"merge", "squash", "rebase"}
+	}
+	var auto any
+	if s.AutoMerge {
+		auto = map[string]any{"enabledAt": "2026-12-23T10:00:00Z"}
+	}
+	out, _ := json.Marshal(map[string]any{"data": map[string]any{"repository": map[string]any{
+		"mergeCommitAllowed": slices.Contains(allowed, "merge"), "squashMergeAllowed": slices.Contains(allowed, "squash"),
+		"rebaseMergeAllowed": slices.Contains(allowed, "rebase"), "viewerDefaultMergeMethod": strings.ToUpper(s.Last),
+		"pullRequest": map[string]any{"id": "PR_1", "state": s.State, "isDraft": s.Draft, "mergeable": s.Mergeable,
+			"baseRefName": s.Base, "headRefOid": s.Head, "isInMergeQueue": s.Queued, "isMergeQueueEnabled": s.Queue,
+			"autoMergeRequest": auto}}}})
+	fmt.Println(string(out))
+	return 0
 }
 
 // Play runs `gh` with the process's arguments and returns its exit code.
@@ -59,13 +109,16 @@ func Play(dir string) int {
 		fmt.Println(out)
 		return 0
 	}
+	if len(args) > 1 && args[0] == "api" && args[1] == "graphql" {
+		return graphql(dir, s, args, say)
+	}
 	if len(args) < 2 || args[0] != "pr" || os.Getenv("GH_PROMPT_DISABLED") == "" {
 		return say(1, "unexpected: "+strings.Join(args, " "))
 	}
 	switch args[1] {
 	case "view":
 		// As the real one: a fork's branch is found by its owner's name only.
-		if s.Number == 0 || s.Label != "" && s.Label != args[2] {
+		if s.Number == 0 || s.Label != "" && s.Label != args[2] && args[2] != fmt.Sprint(s.Number) {
 			return say(1, `no pull requests found for branch "`+args[2]+`"`)
 		}
 		checks := json.RawMessage(s.Checks)
@@ -75,6 +128,30 @@ func Play(dir string) int {
 		out, _ := json.Marshal(map[string]any{"number": s.Number, "title": s.Title, "url": fmt.Sprintf("https://github.com/acme/api/pull/%d", s.Number),
 			"state": s.State, "mergeable": s.Mergeable, "baseRefName": s.Base, "headRefOid": s.Head, "statusCheckRollup": checks})
 		fmt.Println(string(out))
+		return 0
+	case "merge":
+		s.Calls = append(s.Calls, args)
+		if slices.Contains(args, "--disable-auto") {
+			s.AutoMerge = false
+			Write(dir, s)
+			return 0
+		}
+		// As the real one, which sends the commit as expectedHeadOid.
+		if !slices.Contains(args, "--match-head-commit="+s.Head) {
+			Write(dir, s)
+			return say(1, "GraphQL: Head branch was modified. Review and try the merge again. (mergePullRequest)")
+		}
+		switch s.MergeMode {
+		case "refused":
+			Write(dir, s)
+			return say(1, "X Pull request acme/api#1 is not mergeable: the base branch policy prohibits the merge.\nTo use administrator privileges to immediately merge the pull request, add the `--admin` flag.")
+		case "auto":
+			s.AutoMerge = true
+		case "silent":
+		default:
+			s.State = "MERGED"
+		}
+		Write(dir, s)
 		return 0
 	case "create":
 		switch s.Mode {

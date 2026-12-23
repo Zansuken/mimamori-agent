@@ -681,6 +681,9 @@ func runThreadCommand(opts Options, threads *drive.Manager, command Command) {
 		threads.ShipOnce(command.ID, command.Thread, command.Order)
 	case "thread-ship-ack":
 		threads.AckShip(command.Thread, command.Rev)
+	case "thread-merge":
+		opts.Log("thread %s: merge", command.Thread)
+		threads.MergeOnce(command.ID, command.Thread, command.Merge, command.At)
 	case "thread-look":
 		threads.Look(command.Thread)
 	case "thread-rest":

@@ -289,11 +289,17 @@ func TestThreadShipStateMatchesTheContract(t *testing.T) {
 	pull := drive.ShipPull{Number: 231, Title: "Fix the flaky login test", URL: "https://github.com/acme/api/pull/231", State: "open", Checks: "running", Into: "dev"}
 	merged := pull
 	merged.State, merged.Checks = "merged", "none"
+	head := "a41f9c2d3e4f5a6b7c8d9e0f1a2b3c4d5e6f7a8b"
+	ready := pull
+	ready.Checks, ready.Head, ready.Queue, ready.Methods = "passed", head, true, []string{"squash", "merge"}
 	for name, s := range map[string]drive.Ship{
 		"thread-ship-state": {Step: "done", Commit: text("a41f9c2"), Pushed: text("a41f9c2"), Order: order, Pull: &pull},
 		"thread-ship-state-failed": {Step: "push", Commit: text("a41f9c2"), Order: order, Unshipped: true,
 			Failure: &drive.ShipFailure{Code: "push-rejected", Detail: " ! [rejected] HEAD -> mimamori/0b9d6c1e (fetch first)"}},
 		"thread-ship-state-found": {Step: "done", Pull: &merged},
+		"thread-ship-state-merge": {Step: "done", Commit: text("a41f9c2"), Pushed: text("a41f9c2"), Pull: &ready,
+			Merge: &drive.ShipMerge{MergeOrder: drive.MergeOrder{Number: 231, Head: head, Into: "dev", Method: "squash"},
+				Failure: &drive.ShipFailure{Code: "failed", Detail: "GraphQL: Pull request is not mergeable"}}},
 	} {
 		got, _ := json.Marshal(NewThreadShipState(drive.ShipReport{Thread: threadID, Rev: 4, Ship: s}))
 		want, err := os.ReadFile(filepath.Join(contract, "runner", name+".expected.json"))

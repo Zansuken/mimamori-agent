@@ -35,7 +35,7 @@ func TestMain(m *testing.M) {
 		time.Sleep(60 * time.Second)
 		os.Exit(0)
 	}
-	if dir := os.Getenv("MIMA_FAKE_GH"); dir != "" && len(os.Args) > 1 && os.Args[1] == "pr" {
+	if dir := os.Getenv("MIMA_FAKE_GH"); dir != "" && len(os.Args) > 1 && (os.Args[1] == "pr" || os.Args[1] == "api") {
 		os.Exit(fakegh.Play(dir))
 	}
 	if record := os.Getenv("MIMA_FAKE_CODEX"); record != "" {

@@ -5,7 +5,9 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"regexp"
 	"strings"
+	"time"
 
 	"github.com/Zansuken/mimamori-agent/internal/drive"
 	"github.com/Zansuken/mimamori-agent/internal/gitfolders"
@@ -73,6 +75,9 @@ type Command struct {
 	Gone bool
 	// Order is a thread-ship's.
 	Order drive.ShipOrder
+	// Merge is a thread-merge's, and At when its owner gave it.
+	Merge drive.MergeOrder
+	At    time.Time
 	// From and Base are a thread-start's that continues another thread (decision 0098): the branch its worktree is made
 	// from, and the one its changes are compared with. Empty on any other start.
 	From string
@@ -134,7 +139,7 @@ func ParseCommand(text string) (Command, error) {
 	case "session-find":
 		return parseSessionFind(text)
 	case "thread-start", "thread-send", "thread-stop", "thread-answer", "thread-reply", "thread-mode", "thread-ack",
-		"thread-changes-ack", "thread-look", "thread-rest", "thread-ship", "thread-ship-ack", "thread-fetch", "thread-push":
+		"thread-changes-ack", "thread-look", "thread-rest", "thread-ship", "thread-ship-ack", "thread-merge", "thread-fetch", "thread-push":
 		return parseThreadCommand(head.Type, text)
 	}
 	return Command{}, ErrUnknownCommand
@@ -286,6 +291,23 @@ func validOrder(o drive.ShipOrder) error {
 	return nil
 }
 
+var fullHash = regexp.MustCompile(`^[0-9a-f]{40,64}$`)
+
+// validMerge checks a merge's order as packages/protocol MergeOrder does.
+func validMerge(o drive.MergeOrder) error {
+	switch {
+	case o.Number < 1:
+		return errors.New("no pull request")
+	case !fullHash.MatchString(o.Head):
+		return errors.New("not a full commit hash")
+	case !drive.ValidBranch(o.Into):
+		return errors.New("not a branch name")
+	case o.Method != "merge" && o.Method != "squash" && o.Method != "rebase":
+		return errors.New("unknown merge method")
+	}
+	return nil
+}
+
 func parseThreadCommand(kind, text string) (Command, error) {
 	// Pointers tell a field left out from its zero value: zod requires each.
 	var v struct {
@@ -318,6 +340,10 @@ func parseThreadCommand(kind, text string) (Command, error) {
 		Base   *string        `json:"base"`
 		Branch *string        `json:"branch"`
 		Resume *string        `json:"resume"`
+		At     *string        `json:"at"`
+		Number *int           `json:"number"`
+		Head   *string        `json:"head"`
+		Method *string        `json:"method"`
 	}
 	if err := strict(text, &v); err != nil {
 		return Command{}, err
@@ -338,7 +364,8 @@ func parseThreadCommand(kind, text string) (Command, error) {
 		"rev": v.Rev != nil, "gone": v.Gone != nil,
 		"message": v.Message != nil, "title": v.Title != nil, "into": v.Into != nil,
 		"approval": v.Approval != nil, "approve": v.Approve != nil,
-		"question": v.Question != nil, "answers": v.Answers != nil, "branch": v.Branch != nil}
+		"question": v.Question != nil, "answers": v.Answers != nil, "branch": v.Branch != nil,
+		"at": v.At != nil, "number": v.Number != nil, "head": v.Head != nil, "method": v.Method != nil}
 	want := map[string][]string{
 		"thread-start":  {"path", "worktree", "prompt", "model", "mode"},
 		"thread-send":   {"text", "model", "mode"},
@@ -355,6 +382,7 @@ func parseThreadCommand(kind, text string) (Command, error) {
 		"thread-ship-ack":    {"rev"},
 		"thread-fetch":       {"path", "branch"},
 		"thread-push":        {"branch", "message"},
+		"thread-merge":       {"at", "number", "head", "into", "method"},
 	}[kind]
 	if v.Images != nil && kind != "thread-start" && kind != "thread-send" {
 		return Command{}, errors.New("a field of another command")
@@ -475,6 +503,16 @@ func parseThreadCommand(kind, text string) (Command, error) {
 	case "thread-ship":
 		cmd.Order = drive.ShipOrder{Message: *v.Message, Title: *v.Title, Into: *v.Into}
 		return cmd, validOrder(cmd.Order)
+	case "thread-merge":
+		if cmd.ID == "" {
+			return Command{}, errors.New("a merge is taken once: it needs its command id")
+		}
+		at, err := time.Parse(time.RFC3339, *v.At)
+		if err != nil {
+			return Command{}, errors.New("not a time")
+		}
+		cmd.At, cmd.Merge = at, drive.MergeOrder{Number: *v.Number, Head: *v.Head, Into: *v.Into, Method: *v.Method}
+		return cmd, validMerge(cmd.Merge)
 	case "thread-fetch":
 		if cmd.ID == "" {
 			return Command{}, errors.New("a fetch is answered by its command id")
