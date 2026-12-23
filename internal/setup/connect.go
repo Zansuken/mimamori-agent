@@ -54,7 +54,7 @@ func (j *job) run(ctx context.Context, done func(int)) *failure {
 		Code: opts.Code, Step: string(j.answer), Machine: &machine{Name: j.name, OS: opts.OS},
 	}, &made)
 	if err == nil && made.Token == "" {
-		err = errors.New("Mimamori gave no token")
+		err = errors.New("no token came back from Mimamori")
 	}
 	if err != nil {
 		next := "Run the command again; if it says the code was used, copy a new one from your Welcome page."
