@@ -140,7 +140,7 @@ request shows in the thread with Approve and Deny, and waits: only your answer l
 questions and its plans wait there for your answer too (decision 0076).
 
 On each connection, and when you open New thread, at most once a minute, the service tells Mimamori which agents this machine
-can drive (decision 0079): for Claude Code, Codex, Antigravity, Pi and OpenCode, whether it is installed, its version,
+can drive (decision 0079): for Claude Code, Codex, Antigravity, Pi, OpenCode and Grok, whether it is installed, its version,
 whether someone is signed in (not for Claude Code or Pi), and the models it offers. Never the account, its plan, a credential, a path or any other
 program. To learn Antigravity's, it opens a session of `agy acp` in `~/.mimamori/agents` and closes it, with no prompt: it
 spends none of your quota. Only you see the list, and turning driving off deletes it.
@@ -237,6 +237,17 @@ writes nothing in your settings or the project's. What your own settings deny st
 one time, and a denial ends the turn. Subagents, questions, slash commands and usage are not offered. A teammate can read
 a shared thread but not act on it, as OpenCode's terms keep your account to you.
 
+A Grok thread runs your own `grok`, signed in as you, through ACP: one `grok agent stdio` process per turn (decision
+0108). `mima` never reads or relays your credentials; sign in with `grok login`. It has four modes: Ask each time,
+Accept edits, Plan and Accept everything. Your Grok may approve by itself (Auto, always-approve, saved rules), so `mima`
+gives that one process a plugin of its own, from `~/.mimamori`, whose hook asks before each call. Before it sends your
+message, it sends a line starting `mimamori-check` that the hook blocks before the model: if it isn't blocked, the turn
+stops. Grok keeps that line in its prompt history for the folder. `mima` never passes `--always-approve` and writes
+nothing in your settings or the project's; what you or your organization deny stays denied. An approval is for that one
+time, and a denial ends the turn. Web fetch runs in Accept everything only. Questions and slash commands are refused,
+and the driver collects no usage. A teammate can read a shared thread but not act on it, as xAI's terms keep your
+account to you. Tried on Windows with Grok Build 2.0.25.
+
 A prompt may carry up to five images (decision 0073). `mima serve` downloads them from Mimamori with the runner token,
 which reads the images of this machine's own threads only, and gives them to the agent on its standard input. `mima`
 keeps them in memory and writes none to disk; the agent keeps them in its own session, as it does the rest of the
@@ -247,7 +258,8 @@ conversation. If one can't be downloaded, the turn fails and says so.
 The hook never touches the network: it appends the event to `~/.mimamori/spool/events.jsonl` and
 returns in a few milliseconds. If no sender runs, it starts `mima flush` in the background, which
 posts the events in batches, waits out network failures (up to 30 seconds between attempts), drops
-events older than 10 minutes, and exits once the spool is empty. A hook prints nothing for Claude
+events older than 10 minutes, and exits once the spool is empty. Grok Build ends what a hook started when the hook
+returns, so after a driven Grok turn `mima serve` starts a sender itself. A hook prints nothing for Claude
 Code, Codex and OpenCode and `{}` for Cursor, Gemini CLI and Antigravity, and always exits 0.
 
 ## Develop

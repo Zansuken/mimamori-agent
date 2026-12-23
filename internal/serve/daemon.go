@@ -75,6 +75,8 @@ type Options struct {
 	OpenCode func() (string, error)
 	// Grok finds the member's `grok`, the same way (decision 0108).
 	Grok func() (string, error)
+	// Flush starts a sender for the queued events (drive.Options).
+	Flush func()
 	// Gh finds the member's `gh`: it reads a project's issues (decision 0103), and opens a thread's pull request.
 	Gh func() (string, error)
 	// Agents asks the machine's agents what they are, until ctx ends (decision 0079).
@@ -107,6 +109,7 @@ func Run(ctx context.Context, opts Options) error {
 		Antigravity: opts.Antigravity,
 		OpenCode:    opts.OpenCode,
 		Grok:        opts.Grok,
+		Flush:       opts.Flush,
 		Pi:          opts.Pi,
 		Codex:       opts.Codex,
 		Gh:          opts.Gh,

@@ -192,6 +192,9 @@ func (d grok) turn(t *thread, msg message, dir string) (string, string) {
 		ended = <-exited
 	}
 	<-read
+	if m.opts.Flush != nil {
+		time.AfterFunc(m.opts.FlushAfter, m.opts.Flush)
+	}
 
 	if loose {
 		return StatusFailed, grokLoose
@@ -221,10 +224,9 @@ func (d grok) turn(t *thread, msg message, dir string) (string, string) {
 	switch {
 	case end.Meta.Category == grokHookDenied:
 		return StatusFailed, grokBlocked
-	case end.Reason == "end_turn":
+	// Grok ends a turn it was denied in as cancelled: a member's own stop was answered above.
+	case end.Reason == "end_turn" || end.Reason == "cancelled":
 		return StatusDone, ""
-	case end.Reason == "cancelled":
-		return StatusStopped, ""
 	}
 	return StatusFailed, "Grok Build stopped: " + end.Reason
 }

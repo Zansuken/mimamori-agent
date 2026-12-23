@@ -437,8 +437,22 @@ func TestAGrokCommandWaitsForTheMember(t *testing.T) {
 	}
 	s.m.Answer(id, approval.ID, false, false)
 	entries := s.waitTurns(id, 1)
-	if last := lastOf(entries); last.Status != StatusStopped {
-		t.Errorf("a denial ends the turn as Grok does: %+v", last)
+	if last := lastOf(entries); last.Status != StatusDone {
+		t.Errorf("a denial ends the turn, and is not the member's stop: %+v", last)
+	}
+}
+
+// Grok ends what a hook started when the hook returns, the sender of its events included.
+func TestAGrokTurnSendsWhatItsHooksQueued(t *testing.T) {
+	s := newGrokSetup(t)
+	sent := make(chan struct{}, 1)
+	s.m.opts.Flush, s.m.opts.FlushAfter = func() { sent <- struct{}{} }, time.Millisecond
+	s.startGrok("reply please", "ask")
+	s.waitTurns(id, 1)
+	select {
+	case <-sent:
+	case <-time.After(5 * time.Second):
+		t.Fatal("nothing was sent after the turn")
 	}
 }
 

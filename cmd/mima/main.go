@@ -561,6 +561,7 @@ func runDaemon(ctx context.Context, home string) int {
 		OS:       runtime.GOOS,
 		Replaced: serve.Replaced(exe),
 		Log:      logger.Printf,
+		Flush:    func() { _ = detach.Start(exe, "flush") },
 	}); !errors.Is(err, serve.ErrReplaced) {
 		return 0
 	}

@@ -19,6 +19,7 @@ import (
 	"github.com/Zansuken/mimamori-agent/internal/credentials"
 	"github.com/Zansuken/mimamori-agent/internal/mask"
 	"github.com/Zansuken/mimamori-agent/internal/ship"
+	"github.com/Zansuken/mimamori-agent/internal/spool"
 )
 
 // stopGrace is how long a stopped turn gets to end on an interrupt before it is killed (Unix).
@@ -46,6 +47,10 @@ type Options struct {
 	OpenCode func() (string, error)
 	// Grok finds `grok`, the same way (decision 0108).
 	Grok func() (string, error)
+	// Flush starts a sender for what the hooks queued, FlushAfter a Grok turn: Grok ends what a hook started when
+	// the hook returns, and the sender it leaves is stale only after spool.StaleAfter. Nil: nothing.
+	Flush      func()
+	FlushAfter time.Duration
 	// Gh finds the member's `gh`, the same way: it opens the pull requests (decision 0088).
 	Gh func() (string, error)
 	// Image downloads an image of a thread's prompt (decision 0073), until ctx ends. Nil: no image can be had.
@@ -203,6 +208,9 @@ func Open(opts Options) (*Manager, error) {
 	if opts.Grok == nil {
 		home := opts.Home
 		opts.Grok = func() (string, error) { return FindGrok(home) }
+	}
+	if opts.FlushAfter == 0 {
+		opts.FlushAfter = spool.StaleAfter + time.Second
 	}
 	if opts.OpenCode == nil {
 		home := opts.Home

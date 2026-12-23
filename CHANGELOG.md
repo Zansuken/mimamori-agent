@@ -4,6 +4,15 @@ What each `mima` release changes in what leaves the machine, and how it behaves.
 
 ## 0.1.30 (not released)
 
+- **Driving Grok Build (MIM-114, decision 0108).** With driving on, a thread can run your own `grok`, in Ask each time,
+  Accept edits, Plan or Accept everything. What leaves the machine: a driven thread's content, as for the other agents,
+  and in the list of what the machine drives, whether Grok is installed, its version, whether it is signed in and at most
+  20 model names. The driver collects no usage. How it behaves: one `grok agent stdio` process per turn, given a hook of
+  `mima`'s that makes it ask before each call, for that process only, checked with a prompt that never reaches the model
+  before yours is sent. That check line stays in Grok's prompt history for the folder. `--always-approve` is never
+  passed and nothing is written in your Grok settings. Web fetch runs in Accept everything only, and questions and slash
+  commands are refused. Grok ends what a hook started when the hook returns, so `mima serve` sends the queued events
+  itself about a minute after a Grok turn.
 - **Driving OpenCode (MIM-114, decision 0107).** With driving on, a thread can run your own `opencode`, in Ask each
   time, Accept edits, Plan or Accept everything. What leaves the machine: a driven thread's content, as for the other
   agents, and in the list of what the machine drives, whether OpenCode is installed, its version, whether it is signed
