@@ -9,9 +9,10 @@ What each `mima` release changes in what leaves the machine, and how it behaves.
   machine: after each turn and look of a thread in its own worktree, the short hash pushed and whether work is left
   (what a ship already said, now without one too); after a fetch, one code (done, not linked, no remote, branch gone,
   fetch failed), never what `git` said; after a teammate's push, the same steps and failure as a ship. How it behaves: a
-  fetch brings the branch and its base into `refs/mimamori/from/`, never touching your branches or checkout, and the new
-  worktree starts there. A teammate's push commits everything in the worktree with Mimamori's message and pushes that
-  branch: never forced, never onto the base, no pull request, never during a turn.
+  fetch brings the branch into `refs/mimamori/from/`, where the new worktree starts, and updates the remote-tracking
+  branch of its base, never touching your branches or checkout. A teammate's push commits everything in the worktree
+  with Mimamori's message and pushes that branch: never forced, never onto the base, no pull request, never during a
+  turn.
 
 ## 0.1.29 (2026-12-23)
 
