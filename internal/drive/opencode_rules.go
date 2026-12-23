@@ -72,8 +72,89 @@ func (o object) MarshalJSON() ([]byte, error) {
 	return append(out, '}'), nil
 }
 
-// openCodePermissions are a mode's rules, then the member's own denials, which hold in every mode.
-func openCodePermissions(mode string, denials openCodeRules) object {
+// openCodePermissions are a mode's rules, as the member's own leave them: what theirs decide to deny stays denied, in
+// every mode. theirs are the member's rules, in the order OpenCode reads them.
+func openCodePermissions(mode string, theirs openCodeRules) object {
+	rules := openCodeModeRules(mode)
+	if len(theirs) == 0 {
+		return rules
+	}
+	// denied says whether theirs deny a permission whole. Their catch-all's denial is taken back by any later rule for
+	// the whole of it, a denial by name only by a later one naming it: theirs may be read more strictly than OpenCode
+	// reads them, never less. A rule for some patterns only takes nothing back.
+	denied := func(name string) bool {
+		all, named := false, false
+		for _, rule := range theirs {
+			switch {
+			case rule.Pattern != "*" || !openCodeMatches(rule.Permission, name):
+			case rule.Permission == "*":
+				all = rule.Action == "deny"
+			default:
+				all, named = false, rule.Action == "deny"
+			}
+		}
+		return all || named
+	}
+	// The catch-all first, then the other wildcard names, then the plain ones: a later key wins, so each says all of its
+	// own answer.
+	names, wild, plain := map[string]bool{}, []string{}, []string{}
+	add := func(name string) {
+		switch {
+		case name == "*" || names[name]:
+		case strings.ContainsAny(name, "*?"):
+			wild = append(wild, name)
+		default:
+			plain = append(plain, name)
+		}
+		names[name] = true
+	}
+	for _, m := range rules {
+		add(m.name)
+	}
+	for _, rule := range theirs {
+		add(rule.Permission)
+	}
+	var out object
+	all := denied("*")
+	for _, name := range slices.Concat([]string{"*"}, wild, plain) {
+		i := slices.IndexFunc(rules, func(m member) bool { return m.name == name })
+		var value object
+		switch {
+		case denied(name):
+			value = object{{"*", "deny"}}
+		case i >= 0:
+			value = openCodePatterns(rules[i].value)
+		case all:
+			// Loosened after their catch-all: the mode's catch-all answers again. The mode's is its first rule.
+			value = openCodePatterns(rules[0].value)
+		}
+		for _, rule := range theirs {
+			if rule.Action == "deny" && rule.Pattern != "*" && openCodeMatches(rule.Permission, name) {
+				value = slices.DeleteFunc(value, func(m member) bool { return m.name == rule.Pattern })
+				value = append(value, member{rule.Pattern, "deny"})
+			}
+		}
+		switch {
+		case len(value) == 0:
+		case len(value) == 1 && value[0].name == "*":
+			out = append(out, member{name, value[0].value})
+		default:
+			out = append(out, member{name, value})
+		}
+	}
+	return out
+}
+
+// openCodePatterns is a permission's value as patterns, a copy of its own.
+func openCodePatterns(value any) object {
+	if patterns, ok := value.(object); ok {
+		return slices.Clone(patterns)
+	}
+	return object{{"*", value}}
+}
+
+// openCodeModeRules are what a mode itself says. The catch-all comes first.
+func openCodeModeRules(mode string) object {
 	// A subagent's requests, and a question, never come back to `mima`.
 	never := []member{{"task", "deny"}, {"question", "deny"}, {"plan_enter", "deny"}, {"plan_exit", "deny"}}
 	reads := []member{
@@ -95,32 +176,7 @@ func openCodePermissions(mode string, denials openCodeRules) object {
 			rules = append(rules, member{"edit", "allow"})
 		}
 	}
-	for _, d := range denials {
-		rules = rules.deny(d.Permission, d.Pattern)
-	}
 	return rules
-}
-
-// deny adds a denial after what the object says of that permission, or where it is first said.
-func (o object) deny(permission, pattern string) object {
-	i := slices.IndexFunc(o, func(m member) bool { return m.name == permission })
-	if pattern == "*" {
-		if i < 0 {
-			return append(o, member{permission, "deny"})
-		}
-		o[i].value = "deny"
-		return o
-	}
-	if i < 0 {
-		return append(o, member{permission, object{{pattern, "deny"}}})
-	}
-	patterns, ok := o[i].value.(object)
-	if !ok {
-		patterns = object{{"*", o[i].value}}
-	}
-	patterns = slices.DeleteFunc(patterns, func(m member) bool { return m.name == pattern })
-	o[i].value = append(patterns, member{pattern, "deny"})
-	return o
 }
 
 // openCodeMember is what `opencode debug config` says of the member's settings that a driven turn needs. It holds
@@ -148,21 +204,13 @@ func (c openCodeMember) mcpPrefixes() []string {
 	return prefixes
 }
 
-// denials are the member's, everywhere and in the agent they start with.
-func (c openCodeMember) denials() openCodeRules {
+// rules are the member's own, everywhere and then in the agent they start with: the order OpenCode reads them in.
+func (c openCodeMember) rules() openCodeRules {
 	agent := c.DefaultAgent
 	if agent == "" {
 		agent = "build"
 	}
-	var denials openCodeRules
-	for _, raw := range []json.RawMessage{c.Permission, c.Agent[agent].Permission} {
-		for _, rule := range flattenPermission(raw) {
-			if rule.Action == "deny" {
-				denials = append(denials, rule)
-			}
-		}
-	}
-	return denials
+	return append(flattenPermission(c.Permission), flattenPermission(c.Agent[agent].Permission)...)
 }
 
 // flattenPermission reads a permission block, one word or an object, in its own order.
@@ -246,7 +294,7 @@ func openCodeInstructions(dir string) []string {
 }
 
 // openCodeContentOf is OPENCODE_CONFIG_CONTENT: the member's own, with `mima`'s agent, plugin and shell.
-func openCodeContentOf(own string, agent, model, mode, shell, plugin string, instructions []string, denials openCodeRules) (string, error) {
+func openCodeContentOf(own string, agent, model, mode, shell, plugin string, instructions []string, theirs openCodeRules) (string, error) {
 	content := map[string]any{}
 	if strings.TrimSpace(own) != "" {
 		decoder := json.NewDecoder(bytes.NewReader([]byte(own)))
@@ -259,7 +307,7 @@ func openCodeContentOf(own string, agent, model, mode, shell, plugin string, ins
 	if agents == nil {
 		agents = map[string]any{}
 	}
-	agents[agent] = object{{"mode", "primary"}, {"permission", openCodePermissions(mode, denials)}}
+	agents[agent] = object{{"mode", "primary"}, {"permission", openCodePermissions(mode, theirs)}}
 	content["agent"] = agents
 	content["default_agent"] = agent
 	content["shell"] = shell

@@ -136,6 +136,12 @@ func playOpenCode(record string) int {
 		fmt.Println(memberOpenCodeConfig)
 		return 0
 	case "debug agent":
+		// As OpenCode does: the plugins are loaded by this command too, so the plugin writes its mark here already.
+		var loading struct {
+			Loaded string `json:"loaded"`
+		}
+		_ = json.Unmarshal([]byte(os.Getenv("MIMA_OPENCODE_GATE")), &loading)
+		_ = os.WriteFile(loading.Loaded, []byte("1"), 0o600)
 		content := openCodeContent()
 		rules := []map[string]string{{"permission": "*", "pattern": "*", "action": "allow"}}
 		rules = append(rules, fakeRules(content.Agent[args[2]].Permission)...)
@@ -622,4 +628,53 @@ func (s *setup) entries(thread string) []Entry {
 		}
 	}
 	return all
+}
+
+// Whatever the member denies stays denied, their catch-all and wildcard names included, unless they loosen it after.
+func TestOpenCodeKeepsWhatTheMemberDenies(t *testing.T) {
+	probes := [][2]string{{"read", "a.txt"}, {"edit", "a.txt"}, {"bash", "git push"}, {"webfetch", "https://x"}, {"external_directory", "/elsewhere/*"}}
+	all := []string{"read", "edit", "bash", "webfetch", "external_directory"}
+	for _, c := range []struct {
+		name, global, agent string
+		denied              []string
+	}{
+		{"one word", `"deny"`, ``, all},
+		{"catch-all", `{"*":"deny"}`, ``, all},
+		{"catch-all of the agent", ``, `{"*":"deny"}`, all},
+		{"loosened after", `{"*":"deny","read":"allow"}`, ``, []string{"edit", "bash", "webfetch", "external_directory"}},
+		{"loosened by the agent", `{"*":"deny"}`, `{"read":"allow","bash":"ask"}`, []string{"edit", "webfetch", "external_directory"}},
+		{"loosened for some patterns only", `{"*":"deny","bash":{"git *":"allow"}}`, ``, all},
+		{"a catch-all loosened by a later one", `{"*":"deny"}`, `{"*":"allow"}`, nil},
+		{"a name is not loosened by a later catch-all", `{"bash":"deny","*":"allow"}`, `{"*":"allow"}`, []string{"bash"}},
+		{"wildcard name", `{"web*":"deny"}`, ``, []string{"webfetch"}},
+		{"wildcard name before an allow of another", `{"web*":"deny","read":"allow"}`, ``, []string{"webfetch"}},
+		{"wildcard name of the agent", `{"*":"allow"}`, `{"e*":"deny"}`, []string{"edit", "external_directory"}},
+	} {
+		theirs := append(flattenPermission(json.RawMessage(c.global)), flattenPermission(json.RawMessage(c.agent))...)
+		for _, mode := range []string{"ask", "accept-edits", "plan", "accept-all"} {
+			flat := func(theirs openCodeRules) openCodeRules {
+				raw, _ := json.Marshal(openCodePermissions(mode, theirs))
+				return flattenPermission(raw)
+			}
+			rules, plain := flat(theirs), flat(nil)
+			for _, probe := range probes {
+				want := plain.decide(probe[0], probe[1])
+				if slices.Contains(c.denied, probe[0]) {
+					want = "deny"
+				}
+				if got := rules.decide(probe[0], probe[1]); got != want {
+					t.Errorf("%s, %s, %s: %s, want %s: %v", c.name, mode, probe[0], got, want, rules)
+				}
+			}
+			shown := append(openCodeRules{{"*", "*", "allow"}}, rules...)
+			if !holds(shown, mode, theirs) {
+				t.Errorf("%s, %s: its own rules are not held", c.name, mode)
+			}
+			// OpenCode showing the mode's rules without theirs does not hold, where theirs denies more than the mode.
+			loose := slices.ContainsFunc(probes, func(p [2]string) bool { return slices.Contains(c.denied, p[0]) && plain.decide(p[0], p[1]) != "deny" })
+			if loose && holds(append(openCodeRules{{"*", "*", "allow"}}, plain...), mode, theirs) {
+				t.Errorf("%s, %s: held without the member's denials", c.name, mode)
+			}
+		}
+	}
 }

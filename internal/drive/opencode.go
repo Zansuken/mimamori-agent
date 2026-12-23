@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"io/fs"
 	"net/url"
 	"os"
 	"os/exec"
@@ -155,6 +156,8 @@ func (d openCode) prepare(ctx context.Context, t *thread, path, dir, mode, model
 	_, _ = rand.Read(raw[:])
 	run.agent = "mima-" + hex.EncodeToString(raw[:])
 	run.loaded = filepath.Join(own, "loaded-"+run.agent)
+	// The plugin's mark never outlives the checks: whichever way they end, only `opencode acp` may leave one.
+	defer func() { _ = os.Remove(run.loaded) }()
 	if err := writeOwn(plugin, openCodeGate); err != nil {
 		m.opts.Log("thread %s: the OpenCode plugin was not written: %v", t.id, err)
 		return run, openCodeLoose
@@ -189,7 +192,7 @@ func (d openCode) prepare(ctx context.Context, t *thread, path, dir, mode, model
 		instructions = append(instructions, note)
 	}
 	content, err := openCodeContentOf(os.Getenv("OPENCODE_CONFIG_CONTENT"), run.agent, model, mode, shell,
-		fileURL(plugin), instructions, settings.denials())
+		fileURL(plugin), instructions, settings.rules())
 	if err != nil {
 		return failed("OPENCODE_CONFIG_CONTENT", errors.New("not JSON"))
 	}
@@ -203,25 +206,36 @@ func (d openCode) prepare(ctx context.Context, t *thread, path, dir, mode, model
 	var shown struct {
 		Permission openCodeRules `json:"permission"`
 	}
-	if err := json.Unmarshal(out, &shown); err != nil || !holds(shown.Permission, mode) {
+	if err := json.Unmarshal(out, &shown); err != nil || !holds(shown.Permission, mode, settings.rules()) {
 		return failed("opencode debug agent", errors.New("its rules are not the mode's"))
+	}
+	// `debug agent` loads the plugins too, so its mark says nothing of the process that will be prompted.
+	if err := os.Remove(run.loaded); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return failed("the plugin's mark was not removed", err)
 	}
 	return run, ""
 }
 
-// holds says whether the rules OpenCode shows are no looser than the mode's.
-func holds(rules openCodeRules, mode string) bool {
-	want := openCodePermissions(mode, nil)
+// holds says whether the rules OpenCode shows are no looser than the mode's, with what the member's own (theirs)
+// deny.
+func holds(rules openCodeRules, mode string, theirs openCodeRules) bool {
+	want := openCodePermissions(mode, theirs)
 	raw, err := json.Marshal(want)
 	if err != nil || len(rules) == 0 {
 		return false
 	}
 	expected := flattenPermission(raw)
 	strictness := map[string]int{"allow": 0, "ask": 1, "deny": 2}
-	for _, probe := range [][2]string{
-		{"bash", "git push"}, {"edit", "a.txt"}, {"webfetch", "https://example.com"}, {"external_directory", "/elsewhere/*"},
-		{"task", "general"}, {"question", "*"}, {"a_tool_of_nobody", "*"},
-	} {
+	probes := [][2]string{
+		{"read", "a.txt"}, {"bash", "git push"}, {"edit", "a.txt"}, {"webfetch", "https://example.com"},
+		{"external_directory", "/elsewhere/*"}, {"task", "general"}, {"question", "*"}, {"a_tool_of_nobody", "*"},
+	}
+	for _, rule := range theirs {
+		if rule.Action == "deny" {
+			probes = append(probes, [2]string{rule.Permission, rule.Pattern})
+		}
+	}
+	for _, probe := range probes {
 		if strictness[rules.decide(probe[0], probe[1])] < strictness[expected.decide(probe[0], probe[1])] {
 			return false
 		}
