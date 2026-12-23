@@ -191,6 +191,16 @@ add -A`, a commit with the message Mimamori writes, and a push of the thread's b
 base, with no pull request, and never during a turn. After each turn and look, `mima serve` also says what is pushed of
 a worktree's branch and whether work is left.
 
+You can also continue one of your own Claude Code terminal sessions from Mimamori (decision 0099). When you press
+Continue, Mimamori sends `mima serve` the session's id. The service looks for its transcript under your Claude
+configuration folder (`CLAUDE_CONFIG_DIR`, else `~/.claude`) and checks that the folder it ran in is linked here, is
+inside one that is, or is a worktree of one. It answers one code (not linked, session gone, folder gone, failed) or the
+linked project's id, never a path. The first turn is then `claude --resume <session> --fork-session --session-id
+<thread>`, so your session's transcript is never written to; the next ones `--resume <thread>`, in the same folder,
+with no worktree. Only your last message and the agent's last text reply are sent, masked, then what is new: never an
+earlier message or tool call. The copy's transcript holds them all, so `mima` notes the moment of the copy, and shared
+chats and usage read nothing of it from before. The changes are counted from that moment too.
+
 An Antigravity thread runs your own `agy`, signed in as you, through its ACP server: one `agy acp` process per turn
 (decision 0078). `mima` never reads or relays your Google credential; sign in with `agy acp --login`. It drives agy in
 two modes: Accept edits, where agy changes files in the project and the system's temporary folder without asking and asks before a

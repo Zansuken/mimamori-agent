@@ -4,6 +4,14 @@ What each `mima` release changes in what leaves the machine, and how it behaves.
 
 ## 0.1.30 (not released)
 
+- **Continuing a terminal session (MIM-110, decision 0099).** With driving on, you can continue one of your own Claude
+  Code sessions from Mimamori, in a copy. What leaves the machine, only once you ask: one code, or the id of the linked
+  project the session ran in; then your last message and the agent's last text reply, masked, with their times and the
+  reply's model id; then what is new, as for any thread. Never an earlier message, tool call or result, never a path.
+  How it behaves: `mima` reads the session's transcript under your Claude configuration folder, starts only in a linked
+  folder, one inside it or a worktree of it, runs the first turn with `--resume <session> --fork-session` so your
+  session is never written to, and works in that folder with no new worktree. Shared chats and usage read nothing of the
+  copy from before the moment it was made.
 - **Continuing a teammate's thread (MIM-109, decision 0098).** A teammate who reads a shared thread can go on from its
   branch on their own machine, and on a "Team can unblock" thread can ask yours to commit and push it. What leaves the
   machine: after each turn and look of a thread in its own worktree, the short hash pushed and whether work is left
