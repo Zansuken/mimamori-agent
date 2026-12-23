@@ -46,6 +46,9 @@ type Options struct {
 	Gh func() (string, error)
 	// Image downloads an image of a thread's prompt (decision 0073), until ctx ends. Nil: no image can be had.
 	Image func(ctx context.Context, thread, image string) ([]byte, error)
+	// ClaudeConfig is Claude Code's configuration folder, where its transcripts are: CLAUDE_CONFIG_DIR, else
+	// ~/.claude. A test's is its own.
+	ClaudeConfig func() string
 	// Git runs git with args; its error is git's first line on stderr.
 	Git func(args ...string) error
 	Now func() time.Time
@@ -71,6 +74,8 @@ type state struct {
 	Session string `json:"session,omitempty"`
 	// Continued says its worktree starts from a teammate's branch, fetched before the thread was (decision 0098).
 	Continued bool `json:"continued,omitempty"`
+	// Resume is the terminal's Claude Code session the thread continues, in a copy (decision 0099).
+	Resume string `json:"resume,omitempty"`
 	// Lost is a thread this machine did not know when a message came for it.
 	Lost bool `json:"lost,omitempty"`
 	// Handled are the ids of the last messages and stops taken (decision 0086): one that comes again runs nothing. A
@@ -162,8 +167,11 @@ type Manager struct {
 	fetching map[string]bool
 	brought  map[string]string
 	fetched  []Fetched
-	turns    sync.WaitGroup
-	closing  bool
+	// finding counts the sessions being looked for, and found are the answers not yet taken (session.go).
+	finding int
+	found   []Found
+	turns   sync.WaitGroup
+	closing bool
 	// ctx ends when the daemon stops.
 	ctx    context.Context
 	cancel context.CancelFunc
@@ -196,6 +204,15 @@ func Open(opts Options) (*Manager, error) {
 	}
 	if opts.Image == nil {
 		opts.Image = func(context.Context, string, string) ([]byte, error) { return nil, errors.New("no download") }
+	}
+	if opts.ClaudeConfig == nil {
+		home := opts.Home
+		opts.ClaudeConfig = func() string {
+			if dir := os.Getenv("CLAUDE_CONFIG_DIR"); dir != "" {
+				return dir
+			}
+			return filepath.Join(home, ".claude")
+		}
 	}
 	if opts.Git == nil {
 		opts.Git = runGit
@@ -306,7 +323,7 @@ func (m *Manager) ids() []string {
 func (m *Manager) Idle() bool {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	if len(m.fetching) > 0 {
+	if len(m.fetching) > 0 || m.finding > 0 {
 		return false
 	}
 	for _, t := range m.threads {
@@ -560,8 +577,16 @@ func (m *Manager) turn(t *thread, msg message) (string, string) {
 	m.mu.Lock()
 	// The member may have changed it since the message was taken.
 	msg.mode = t.mode
-	m.emit(t, Entry{Kind: KindPrompt, At: stamp(m.opts.Now()), Text: cut(t.masker.Text(msg.text), MaxText), Model: msg.model, Mode: msg.mode, Images: msg.images})
 	st := t.state
+	m.mu.Unlock()
+	// A continued session's last message and reply come before the member's first one here.
+	var gone error
+	if st.Resume != "" && st.Dir == "" {
+		gone = m.takeUp(t, st, msg)
+	}
+	m.mu.Lock()
+	m.emit(t, Entry{Kind: KindPrompt, At: stamp(m.opts.Now()), Text: cut(t.masker.Text(msg.text), MaxText), Model: msg.model, Mode: msg.mode, Images: msg.images})
+	st = t.state
 	m.mu.Unlock()
 	if st.Lost {
 		return StatusFailed, notHere
@@ -569,6 +594,9 @@ func (m *Manager) turn(t *thread, msg message) (string, string) {
 	if st.Agent != "" && !ValidAgent(st.Agent) {
 		// A newer mima's thread, after this one was put back.
 		return StatusFailed, unknownAgent
+	}
+	if gone != nil {
+		return StatusFailed, gone.Error()
 	}
 	dir, failure := m.ready(t, st)
 	if failure != "" {

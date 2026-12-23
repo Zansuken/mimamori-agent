@@ -16,6 +16,7 @@ import (
 
 	"github.com/Zansuken/mimamori-agent/internal/credentials"
 	"github.com/Zansuken/mimamori-agent/internal/event"
+	"github.com/Zansuken/mimamori-agent/internal/floor"
 )
 
 var t0 = time.Now()
@@ -254,5 +255,20 @@ func TestTrackSubagentKeepsToClaudeCode(t *testing.T) {
 	TrackSubagent(home, "codex", "sess-1", event.Subagent{Run: "r", Type: "worker"})
 	if paths, _ := filepath.Glob(filepath.Join(Dir(home), "*.json")); len(paths) != 0 {
 		t.Errorf("notes %v", paths)
+	}
+}
+
+// Decision 0099: a copy of a terminal session holds everything said in it; only what is said after the copy is shared.
+func TestACopiedSessionSharesNothingFromBeforeTheCopy(t *testing.T) {
+	s := newServer(t)
+	later := `{"type":"user","uuid":"new","timestamp":"2026-12-08T11:00:00.000Z","message":{"content":"after"}}` + "\n"
+	undated := `{"type":"user","uuid":"undated","message":{"content":"no time"}}` + "\n"
+	home, _ := setup(t, prompt("u1", "SECRET-BEFORE"), undated, later)
+	if err := floor.Set(home, "sess-1", time.Date(2026, 12, 8, 10, 30, 0, 0, time.UTC)); err != nil {
+		t.Fatal(err)
+	}
+	Send(context.Background(), s.http.Client(), home, creds(s), t0)
+	if len(s.got) != 1 || fmt.Sprint(ids(s.got[0])) != "[new]" {
+		t.Errorf("sent %+v", s.got)
 	}
 }

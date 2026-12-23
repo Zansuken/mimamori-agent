@@ -346,6 +346,21 @@ func session(ctx context.Context, opts Options, api, token string, threads *driv
 		}
 		return nil
 	}
+	// Whether a terminal's session can be continued (decision 0099), with the project's id: never its folder.
+	sendFound := func() error {
+		for _, f := range threads.Found() {
+			project, failure := projectAt(LoadLinks(opts.Home), f.Path), f.Failure
+			if failure == "" && project == "" {
+				// Unlinked while it was looked for.
+				failure = "not-linked"
+			}
+			message, _ := json.Marshal(NewSessionFound(f.Command, project, failure))
+			if err := conn.Write(ctx, string(message)); err != nil {
+				return err
+			}
+		}
+		return nil
+	}
 	// Then each thread's latest changes, and where its ship stands, that the room has not stored (decision 0088).
 	reported, shipped := map[string]int{}, map[string]int{}
 	sendReports := func() error {
@@ -476,6 +491,10 @@ func session(ctx context.Context, opts Options, api, token string, threads *driv
 				} else {
 					opts.Log("links: %d", len(command.Links))
 				}
+			case command.Type == "session-find":
+				// Answered by what it found, not confirmed.
+				opts.Log("session: find")
+				threads.Find(command.ID, command.Session)
 			case command.Type == "logo":
 				select {
 				case logoAsks <- command:
@@ -501,6 +520,9 @@ func session(ctx context.Context, opts Options, api, token string, threads *driv
 				return err
 			}
 			if err := sendFetched(); err != nil {
+				return err
+			}
+			if err := sendFound(); err != nil {
 				return err
 			}
 		case <-threads.Progressed():
@@ -620,6 +642,10 @@ func runThreadCommand(opts Options, threads *drive.Manager, command Command) {
 	switch command.Type {
 	case "thread-start":
 		opts.Log("thread %s: start", command.Thread)
+		if command.Session != "" {
+			threads.StartSession(command.Thread, command.Path, command.Session, command.Text, command.Model, command.Mode, command.Images...)
+			break
+		}
 		if command.From != "" {
 			threads.StartFrom(command.Agent, command.Thread, command.Path, command.Base, command.Text, command.Model, command.Mode, command.Images...)
 			break

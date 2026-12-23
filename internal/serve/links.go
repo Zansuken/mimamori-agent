@@ -57,3 +57,13 @@ func SaveLinks(home string, links []Link) error {
 	}
 	return os.Rename(tmp.Name(), LinksPath(home))
 }
+
+// projectAt is the id of the project linked at path, empty for none.
+func projectAt(links []Link, path string) string {
+	for _, link := range links {
+		if link.Path == path {
+			return link.Project
+		}
+	}
+	return ""
+}

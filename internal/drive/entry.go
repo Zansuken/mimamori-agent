@@ -47,6 +47,10 @@ const (
 	noResultError = "Claude Code ended without a result"
 	noImage       = "Could not get an image from Mimamori"
 	unknownAgent  = "This version of mima can't drive this thread's agent"
+	// A continued session's transcript or folder, gone since the room asked, or a copy not made (decision 0099).
+	noSession       = "This session's transcript is no longer on this machine"
+	noSessionFolder = "The session's folder is no longer on this machine"
+	noCopy          = "Claude Code could not copy the session"
 )
 
 // Entry kinds and turn statuses (packages/protocol ThreadEntry, TurnStatus).

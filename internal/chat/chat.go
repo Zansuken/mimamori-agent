@@ -15,11 +15,13 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
 	"github.com/Zansuken/mimamori-agent/internal/credentials"
 	"github.com/Zansuken/mimamori-agent/internal/event"
+	"github.com/Zansuken/mimamori-agent/internal/floor"
 	"github.com/Zansuken/mimamori-agent/internal/send"
 )
 
@@ -206,6 +208,9 @@ notes:
 		if note.Replies != "" {
 			messages, note.RepliesOffset = withAntigravityReplies(messages, note)
 		}
+		// What a copy holds from before it was said in a terminal (decision 0099): it stays there.
+		keep := floor.Keeps(home, note.Session)
+		messages = slices.DeleteFunc(messages, func(m Message) bool { return !keep(m.At) })
 		// A line without a usable time is dated by its reading, so the server does not refuse the whole batch.
 		for i := range messages {
 			if _, err := time.Parse(time.RFC3339Nano, messages[i].At); err != nil {
@@ -262,18 +267,35 @@ func read(tool, path string, offset int64) ([]Message, int64, error) {
 	}
 }
 
+// EachLine gives fn every whole line of the file, one at a time: a transcript can be far larger than what should be held.
+// A line longer than maxLine is skipped.
+func EachLine(path string, fn func(raw []byte)) error {
+	_, err := eachLine(path, 0, func(l line) {
+		if l.Raw != nil {
+			fn(l.Raw)
+		}
+	})
+	return err
+}
+
 // readLines returns the whole lines after offset, and the offset after the last whole line.
 func readLines(path string, offset int64) ([]line, int64, error) {
+	var lines []line
+	next, err := eachLine(path, offset, func(l line) { lines = append(lines, l) })
+	return lines, next, err
+}
+
+// eachLine gives fn each whole line after offset, and returns the offset after the last one.
+func eachLine(path string, offset int64, fn func(line)) (int64, error) {
 	file, err := os.Open(path)
 	if err != nil {
-		return nil, offset, err
+		return offset, err
 	}
 	defer func() { _ = file.Close() }()
 	if _, err := file.Seek(offset, io.SeekStart); err != nil {
-		return nil, offset, err
+		return offset, err
 	}
 	reader := bufio.NewReaderSize(file, 64<<10)
-	var lines []line
 	next := offset
 	for {
 		raw, err := reader.ReadSlice('\n')
@@ -285,22 +307,22 @@ func readLines(path string, offset int64) ([]line, int64, error) {
 				size += int64(len(raw))
 			}
 			if err != nil {
-				return lines, next, nil
+				return next, nil
 			}
 			l := line{Offset: next}
 			if size <= maxLine {
 				// Long but bounded: worth reading whole once.
 				l.Raw = readAt(file, next, size)
 			}
-			lines = append(lines, l)
+			fn(l)
 			next += size
 			continue
 		}
 		if err != nil {
 			// The end, or a line still being written: it is read next time.
-			return lines, next, nil
+			return next, nil
 		}
-		lines = append(lines, line{Offset: next, Raw: bytes.TrimSpace(bytes.Clone(raw))})
+		fn(line{Offset: next, Raw: bytes.TrimSpace(bytes.Clone(raw))})
 		next += int64(len(raw))
 	}
 }

@@ -5,6 +5,8 @@ import (
 	"encoding/json"
 	"os"
 	"os/exec"
+
+	"github.com/Zansuken/mimamori-agent/internal/floor"
 )
 
 // claude drives Claude Code (decision 0072): one `claude --print` process per turn, on the thread's id as its session.
@@ -34,9 +36,19 @@ func (d claude) turn(t *thread, msg message, dir string) (string, string) {
 		args = append(args, "--allow-dangerously-skip-permissions")
 	}
 	args = append(args, m.lastingArgs(st.Path)...)
-	if st.Started {
+	// A copy made by a daemon that ended before Claude Code's first line is on disk: it is resumed (decision 0099).
+	copies := !st.Started && st.Resume != "" && m.transcript(t.id) == ""
+	switch {
+	case copies:
+		// Noted before the copy holds a line: nothing from before may be shared or counted.
+		if err := floor.Set(m.opts.Home, t.id, m.opts.Now()); err != nil {
+			m.opts.Log("thread %s: could not note the copy: %v", t.id, err)
+			return StatusFailed, noCopy
+		}
+		args = append(args, "--resume", st.Resume, "--fork-session", "--session-id", t.id)
+	case st.Started || st.Resume != "":
 		args = append(args, "--resume", t.id)
-	} else {
+	default:
 		args = append(args, "--session-id", t.id)
 	}
 	prompt, err := m.userLine(t, msg)
@@ -72,7 +84,8 @@ func (d claude) turn(t *thread, msg message, dir string) (string, string) {
 				entries = s.read(line)
 			}
 			m.mu.Lock()
-			if !seen {
+			// A copy exists once a line names it: what Claude Code says of one it could not make names another.
+			if !seen && (!copies || sessionNamed(line) == t.id) {
 				seen = true
 				t.state.Started = true
 				m.save(t)
@@ -92,10 +105,21 @@ func (d claude) turn(t *thread, msg message, dir string) (string, string) {
 		return StatusDone, ""
 	case s.result != nil && !s.result.ok && s.result.error != "":
 		return StatusFailed, s.result.error
+	case copies && !seen:
+		return StatusFailed, noCopy
 	case waitErr != nil:
 		return StatusFailed, exitFailure("claude", waitErr)
 	}
 	return StatusFailed, noResultError
+}
+
+// sessionNamed is the session a line of the stream says it belongs to.
+func sessionNamed(line []byte) string {
+	var named struct {
+		Session string `json:"session_id"`
+	}
+	_ = json.Unmarshal(line, &named)
+	return named.Session
 }
 
 // userLine makes the line Claude Code reads its prompt from (--input-format stream-json): a user message with its

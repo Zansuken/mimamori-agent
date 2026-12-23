@@ -15,11 +15,13 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
 	"github.com/Zansuken/mimamori-agent/internal/chat"
 	"github.com/Zansuken/mimamori-agent/internal/credentials"
+	"github.com/Zansuken/mimamori-agent/internal/floor"
 	"github.com/Zansuken/mimamori-agent/internal/send"
 )
 
@@ -254,6 +256,9 @@ func Send(ctx context.Context, client *http.Client, home string, creds credentia
 		default:
 			replies, next = read(note)
 		}
+		// What a copy holds from before was counted, or not, under the session it was said in (decision 0099).
+		keep := floor.Keeps(home, note.Session)
+		replies = slices.DeleteFunc(replies, func(r Reply) bool { return !keep(r.At) })
 		for i := range replies {
 			if _, err := time.Parse(time.RFC3339Nano, replies[i].At); err != nil {
 				replies[i].At = now.UTC().Format(time.RFC3339Nano)

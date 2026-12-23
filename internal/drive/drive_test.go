@@ -10,6 +10,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -106,6 +107,17 @@ func playClaude(dir, prompt string, stdin *bufio.Reader) int {
 		say(`{"type":"assistant","message":{"model":"claude-sonnet-5-5","content":[{"type":"text","text":"  "},{"type":"text","text":"DB_HOST is SECRET-HOST in .env; the test passes now."}]}}`)
 		say(`{"type":"result","subtype":"success","is_error":false,"result":"The test passes now."}`)
 		return 0
+	case "resumed":
+		// As the real one: its lines name the session it writes to, the copy's after --fork-session.
+		session := quote(sessionOf(os.Args))
+		say(`{"type":"system","subtype":"init","session_id":` + session + `}`)
+		say(`{"type":"assistant","session_id":` + session + `,"message":{"model":"claude-sonnet-5-5","content":[{"type":"text","text":"Done."}]}}`)
+		say(`{"type":"result","subtype":"success","is_error":false,"result":"Done.","session_id":` + session + `}`)
+		return 0
+	case "lost":
+		// What 2.1.357 prints when it finds no session to copy: a result under a session id of no one's.
+		say(`{"type":"result","subtype":"error_during_execution","is_error":true,"num_turns":0,"session_id":"0d1293ef-e540-4973-98af-1f0564c62494"}`)
+		return 1
 	case "fail":
 		say(`{"type":"result","subtype":"success","is_error":true,"result":"API Error: 500 ` + ghToken + `\nmore"}`)
 		return 1
@@ -137,6 +149,16 @@ func playClaude(dir, prompt string, stdin *bufio.Reader) int {
 	return 2
 }
 
+// sessionOf is the session a run of `claude` writes to: the one it is given, else the one it resumes.
+func sessionOf(args []string) string {
+	for _, flag := range []string{"--session-id", "--resume"} {
+		if i := slices.Index(args, flag); i >= 0 && i+1 < len(args) {
+			return args[i+1]
+		}
+	}
+	return ""
+}
+
 func quote(s string) string {
 	raw, _ := json.Marshal(s)
 	return string(raw)
@@ -163,6 +185,8 @@ func newSetup(t *testing.T) *setup {
 	}
 	s := &setup{t: t, home: home, folder: folder, record: filepath.Join(t.TempDir(), "calls.jsonl"), links: []string{"~/code/api"}}
 	t.Setenv("MIMA_FAKE_CLAUDE", s.record)
+	// Transcripts are looked for under the test's home, whatever this machine sets.
+	t.Setenv("CLAUDE_CONFIG_DIR", "")
 	s.open()
 	return s
 }

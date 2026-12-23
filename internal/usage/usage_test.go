@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/Zansuken/mimamori-agent/internal/credentials"
+	"github.com/Zansuken/mimamori-agent/internal/floor"
 )
 
 var contract = filepath.Join("..", "..", "testdata", "contract", "usage")
@@ -302,5 +303,23 @@ func TestANoteIsDroppedOnceItsTranscriptIsQuiet(t *testing.T) {
 	Send(context.Background(), http.DefaultClient, home, creds(newServer(t)), time.Now().Add(Kept+time.Hour))
 	if notes, _ := filepath.Glob(filepath.Join(Dir(home), "*.json")); len(notes) != 0 {
 		t.Errorf("kept %v", notes)
+	}
+}
+
+// Decision 0099: the replies a copy of a terminal session holds from before the copy are not counted for it.
+func TestACopiedSessionCountsNothingFromBeforeTheCopy(t *testing.T) {
+	home := t.TempDir()
+	transcript := filepath.Join(t.TempDir(), "sess-1.jsonl")
+	write(t, transcript, "")
+	track(home, transcript)
+	if err := floor.Set(home, "sess-1", time.Date(2026, 12, 13, 18, 30, 0, 0, time.UTC)); err != nil {
+		t.Fatal(err)
+	}
+	// Claude Code writes the whole history into the copy, after its first hook.
+	write(t, transcript, replyLine("copied", 10)+strings.Replace(replyLine("new", 20), "18:00:00", "19:00:00", 1))
+	s := newServer(t)
+	Send(context.Background(), http.DefaultClient, home, creds(s), time.Now())
+	if ids := s.ids(); !reflect.DeepEqual(ids, []string{"new"}) {
+		t.Errorf("sent %v", ids)
 	}
 }

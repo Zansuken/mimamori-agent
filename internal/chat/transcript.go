@@ -61,7 +61,10 @@ var tagged = regexp.MustCompile(`^\s*<[a-z][a-z-]*>`)
 // Parse reads one line of a Claude Code transcript (JSON Lines) and keeps what decision 0027 lets leave the machine:
 // the person's prompts, the agent's text replies and the names of the tools it calls. A tool's input or result,
 // thinking, a subagent's line and any line Claude Code adds for itself give nothing.
-func Parse(raw []byte) []Message {
+func Parse(raw []byte) []Message { return ParseUpTo(raw, MaxText) }
+
+// ParseUpTo is Parse with each text cut at max bytes: a driven thread keeps more than a shared chat does.
+func ParseUpTo(raw []byte, max int) []Message {
 	var l claudeLine
 	if json.Unmarshal(raw, &l) != nil || l.UUID == "" || l.IsSidechain || l.IsMeta || l.IsCompactSummary {
 		return nil
@@ -76,7 +79,7 @@ func Parse(raw []byte) []Message {
 		if len(found) > 0 {
 			id += ":" + strconv.Itoa(len(found))
 		}
-		found = append(found, Message{ID: id, At: l.Timestamp, Role: role, Text: cut(text, MaxText)})
+		found = append(found, Message{ID: id, At: l.Timestamp, Role: role, Text: cut(text, max)})
 	}
 	switch l.Type {
 	case "user":
