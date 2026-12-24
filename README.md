@@ -194,6 +194,16 @@ Mimamori showed you (`--match-head-commit`), or adds it to the merge queue of th
 `--admin` or `--auto` and deletes no branch. For this it also says the pull request's head commit, whether it is a draft
 or queued, and the merge methods the repository allows (`gh api graphql`), and, if GitHub refused, what it said, masked.
 
+When you turn a watch on for a thread (decision 0110), `mima serve` reads its pull request with your own `gh`, every 2
+minutes while checks run and every 10 otherwise, and only while it reaches Mimamori. When the checks of the latest
+commit have ended and one failed, or the pull request conflicts with its base, it asks Mimamori for a turn: once per
+commit and event, never while a turn runs or a message waits. The agent reads the failures itself. After a turn that
+ended well, `mima` commits what is left and pushes the thread's branch by the path above: never forced, never a merge,
+never another branch. It stops after 3 turns that don't get the checks passing, after 14 days, when the pull request is
+merged or closed, when a push is refused, when `gh` is missing or signed out, or when you stop it. It also counts the
+review comments others left (`gh api`) and sends their number only, never their text or author. The hook takes no part
+in any of this.
+
 A teammate can continue one of your threads on their own machine (decision 0098). Before the new thread exists, their
 `mima serve` fetches your branch, and the branch it started from, from the remote of their linked folder into
 `refs/mimamori/from/`, with their own Git sign-in and without touching their branches or checkout. It makes the new

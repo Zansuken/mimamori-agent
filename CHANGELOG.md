@@ -4,6 +4,13 @@ What each `mima` release changes in what leaves the machine, and how it behaves.
 
 ## 0.1.31
 
+- **Watch a pull request (MIM-137, decision 0110).** From a thread's panel you can have `mima serve` watch its pull
+  request with your own `gh`, every 2 minutes while checks run and every 10 otherwise. When the latest commit's checks
+  fail, or it conflicts with its base, the agent gets a turn; after a turn that ends well, `mima` commits what is left
+  and pushes the thread's branch, never forced, never a merge. It stops after 3 turns that don't get the checks
+  passing, after 14 days, when the pull request is merged or closed, or when you stop it. Off until you turn it on,
+  thread by thread. New on the wire: that a watch is on, why it stopped, and how many new review comments there are,
+  never their text or author. No comment reaches the agent.
 - **How hard a driven thread thinks (MIM-153, decision 0109).** With its models, `mima serve` now says the thinking
   levels each one takes, for Claude Code, Codex and OpenCode, to you only. You can pick one from a thread's model menu;
   with Default, the agent is started as before. To read Claude Code's, it starts one `claude` with no prompt, hook or
