@@ -406,17 +406,15 @@ func (m *Manager) newComments(ctx context.Context, st state, pull *ship.Pull) (i
 	if err != nil {
 		return 0, 0
 	}
-	times, failure := ship.Gh{Path: gh}.CommentTimes(ctx, st.Dir, pull.URL)
+	times, failure := ship.Gh{Path: gh}.CommentTimes(ctx, st.Dir, pull.URL, since)
 	if failure != nil {
 		return 0, 0
 	}
-	count, latest := 0, int64(0)
+	latest := int64(0)
 	for _, at := range times {
-		if at.After(since) {
-			count, latest = count+1, max(latest, at.UnixMilli())
-		}
+		latest = max(latest, at.UnixMilli())
 	}
-	return count, latest
+	return len(times), latest
 }
 
 // turnFailed ends the watch whose last turn failed. Nothing is left to push and its event is answered, so no look would
