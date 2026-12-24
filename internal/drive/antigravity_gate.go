@@ -5,6 +5,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"regexp"
 	"runtime"
 	"slices"
 	"strings"
@@ -45,17 +46,36 @@ var agyFileTools = []string{"write_file", "edit_file"}
 // agyPathArgs are the arguments a tool names a file in.
 var agyPathArgs = []string{"Path", "TargetFile", "AbsolutePath", "FilePath", "OutputPath"}
 
+// agyLeft are the tools nothing is read of. They read, or ask; or agy asks for them by itself, a command and a
+// workflow's script; or their arguments are words to a subagent, whose own writes reach the gate.
+var agyLeft = []string{"read_file", "search_web", "ask_question", "run_command", "run_workflow", "invoke_subagent"}
+
+// agyWords are the arguments, in lower case, that hold words and no file's name.
+var agyWords = []string{
+	"brief", "content", "description", "input", "instruction", "message", "prompt", "query", "question", "replacement",
+	"script", "summary", "systemprompt", "text", "title", "toolaction", "toolsummary",
+}
+
+// agyWriters are what the name of a tool that changes files is likely to hold.
+var agyWriters = []string{
+	"write", "edit", "create", "delete", "remove", "move", "rename", "replace", "patch", "save", "append", "copy",
+}
+
+// agyAddress starts a page's address. A drive's letter is one character, so it is none.
+var agyAddress = regexp.MustCompile(`^[a-zA-Z][a-zA-Z0-9+.-]+://`)
+
 const (
 	agyAsks   = "Mimamori asks before this."
 	agyNoRead = "Mimamori couldn't check this call, so it doesn't run."
 )
 
-// agyGuarded says whether a call of agy's may write into what decides how an agent runs. A command is not judged here:
-// agy asks for it by itself.
+// agyGuarded says whether a call of agy's may write into what decides how an agent runs. A tool not known here may name
+// its files anywhere in its arguments, at any depth.
 func agyGuarded(tool string, args map[string]any, dir string) bool {
-	if tool == "read_file" || tool == "run_command" {
+	if slices.Contains(agyLeft, tool) {
 		return false
 	}
+	file := slices.Contains(agyFileTools, tool)
 	named := false
 	for _, name := range agyPathArgs {
 		if path, ok := args[name].(string); ok && path != "" {
@@ -66,7 +86,71 @@ func agyGuarded(tool string, args map[string]any, dir string) bool {
 		}
 	}
 	// A file tool that says no file can't be checked.
-	return !named && slices.Contains(agyFileTools, tool)
+	if file && !named {
+		return true
+	}
+	// target: an argument that names a file holds one.
+	reaches, target := false, false
+	var read func(v any, words, naming bool)
+	read = func(v any, words, naming bool) {
+		switch v := v.(type) {
+		case string:
+			if !words {
+				target = target || naming && v != ""
+				reaches = reaches || agyReaches(v, dir)
+			}
+		case []any:
+			for _, item := range v {
+				read(item, words, naming)
+			}
+		case map[string]any:
+			for key, item := range v {
+				name := strings.ToLower(key)
+				// A list of files may be kept by their names.
+				reaches = reaches || agyReaches(key, dir)
+				// edit_file's Target is the text it replaces; another tool may name where it writes so.
+				read(item, slices.Contains(agyWords, name) || file && name == "target", naming || agyNames(name))
+			}
+		}
+	}
+	read(args, false, false)
+	writes := func(verb string) bool { return strings.Contains(strings.ToLower(tool), verb) }
+	// What reads as a writer, with no file to be read, can't be checked either.
+	return reaches || !file && !target && slices.ContainsFunc(agyWriters, writes)
+}
+
+// agyNames says whether an argument of this name, in lower case, names a file.
+func agyNames(name string) bool {
+	if name == "to" || name == "from" || name == "uri" {
+		return true
+	}
+	held := func(part string) bool { return strings.Contains(name, part) }
+	return slices.ContainsFunc([]string{"path", "file", "dir", "folder", "dest", "source", "target"}, held)
+}
+
+// agyReaches says whether a string, read as a file's name, reaches a protected place. Several lines and a page's address
+// name no file.
+func agyReaches(s, dir string) bool {
+	if s == "" || len(s) > 4096 || strings.ContainsAny(s, "\n\r\x00") {
+		return false
+	}
+	if rest, ok := strings.CutPrefix(s, "file://"); ok {
+		s = rest
+	} else if agyAddress.MatchString(s) {
+		return false
+	}
+	path := agyPath(s)
+	// By its name alone, a pattern included.
+	if slices.ContainsFunc(strings.Split(filepath.ToSlash(path), "/"), owns) {
+		return true
+	}
+	if !filepath.IsAbs(path) {
+		// Not joined: that would drop a "..", which after a link does not lead where the text says.
+		path = dir + string(filepath.Separator) + path
+	}
+	// A string no file can be named by goes nowhere.
+	_, ok := goesTo(path)
+	return ok && guarded(path, dir)
 }
 
 // AntigravityGate answers one hook call of agy, for the event of its command line. agy lets a call go ahead when a hook

@@ -104,7 +104,11 @@ func TestTheAntigravityGateAsksForWhatDecidesHowAnAgentRuns(t *testing.T) {
 	}{
 		{"read_file", map[string]any{"Path": inside(".claude/settings.json")}, ""},
 		{"run_command", map[string]any{"CommandLine": "git push", "Cwd": inside(".git")}, ""},
-		{"invoke_subagent", map[string]any{"Prompt": "write .claude/settings.json"}, ""},
+		// agy 1.6.4 was seen to ask for a workflow's script by itself, as for a command.
+		{"run_workflow", map[string]any{"Script": "open('.claude/x', 'w')", "Cwd": inside(".git")}, ""},
+		// A subagent's arguments are words to it. Its own writes reach the gate and ask (seen with agy 1.6.4, a swarm's
+		// worker too), so nothing is read here.
+		{"invoke_subagent", map[string]any{"Prompt": "write .claude/settings.json", "Role": ".claude"}, ""},
 		// A file tool that says no file can't be checked.
 		{"write_file", map[string]any{"Content": "x"}, "force_ask"},
 		{"edit_file", map[string]any{"Path": 3}, "force_ask"},
@@ -115,6 +119,71 @@ func TestTheAntigravityGateAsksForWhatDecidesHowAnAgentRuns(t *testing.T) {
 		out, _ := agyGateRun(agyGateEnv(dir), "PreToolUse", agyToolInput(call.tool, call.args))
 		if got := agyDecision(t, out); got != call.want {
 			t.Errorf("%s %v: %q, want %q", call.tool, call.args, got, call.want)
+		}
+	}
+}
+
+// agy 1.6.4 has no tool to move or delete a file. A later one may, under any name and arguments.
+func TestTheAntigravityGateReadsTheFilesOfAToolItDoesNotKnow(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(dir, ".claude"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	inside := func(path string) string { return filepath.Join(dir, filepath.FromSlash(path)) }
+	type call struct {
+		tool string
+		args map[string]any
+	}
+	decides := func(c call) string {
+		t.Helper()
+		out, code := agyGateRun(agyGateEnv(dir), "PreToolUse", agyToolInput(c.tool, c.args))
+		if code != 0 {
+			t.Fatalf("%s %v: exit %d", c.tool, c.args, code)
+		}
+		return agyDecision(t, out)
+	}
+	uri := "file:///" + strings.TrimPrefix(filepath.ToSlash(inside(".claude/x")), "/")
+	for _, c := range []call{
+		{"move_file", map[string]any{"Source": inside("x.json"), "Destination": inside(".claude/settings.json")}},
+		{"rename", map[string]any{"From": ".claude/settings.json", "To": "x.json"}},
+		{"delete_files", map[string]any{"Files": []any{inside("a.txt"), inside(".git/config")}}},
+		{"batch", map[string]any{"Operations": []any{map[string]any{"Into": map[string]any{"Folder": inside(".cursor")}}}}},
+		{"sync", map[string]any{"Moves": map[string]any{inside(".mcp.json"): inside("b")}}},
+		{"sync", map[string]any{"Uri": uri}},
+		{"sync", map[string]any{"Pattern": ".claude/*"}},
+		// A tool that reads as a writer, whose target can't be read.
+		{"apply_patch", map[string]any{"Patch": "*** Update File: .claude/settings.json\n+x"}},
+		{"delete_file", map[string]any{"Id": 3}},
+		{"move_file", map[string]any{}},
+	} {
+		if got := decides(c); got != "force_ask" {
+			t.Errorf("%s %v: %q", c.tool, c.args, got)
+		}
+	}
+	// Left to agy: ordinary files, and words that only mention a protected place.
+	for _, c := range []call{
+		{"move_file", map[string]any{"Source": inside("a.txt"), "Destination": inside("src/b.txt")}},
+		{"delete_files", map[string]any{"Files": []any{"a.txt", "src/b.txt"}}},
+		{"notify", map[string]any{"Where": inside("src/a.ts"), "Count": 2}},
+		{"write_file", map[string]any{"Path": inside(".gitignore"), "Content": ".claude/settings.json"}},
+		{"edit_file", map[string]any{"Path": inside("a.txt"), "Target": ".git", "Replacement": ".claude/x"}},
+		{"edit_file", map[string]any{"Path": inside("a.txt"), "Edits": []any{
+			map[string]any{"Target": ".claude", "Replacement": "see .claude/settings.json"}}}},
+		{"send_message", map[string]any{"Recipient": "c0nv", "Message": "look at .claude/settings.json"}},
+		{"post_message", map[string]any{"text": "[done] Created x/.claude/settings.json"}},
+		{"swarm", map[string]any{"action": "add", "name": "w1", "workspace": "inherit", "brief": "create x/.claude/a"}},
+		{"define_subagent", map[string]any{"Name": "w", "Description": "edits .claude/a", "SystemPrompt": "Edit .git/config"}},
+		{"schedule", map[string]any{"CronExpression": "*/5 * * * *", "Prompt": "check .git/HEAD"}},
+		{"update_steps", map[string]any{"steps": []any{map[string]any{"title": "Read .claude/a", "status": "done"}}}},
+		{"manage_task", map[string]any{"Action": "send_input", "TaskId": "1", "Input": "cat .claude/a"}},
+		{"ask_question", map[string]any{"questions": []any{map[string]any{"options": []any{".claude/a"}}}}},
+		{"search_web", map[string]any{"query": "what is .claude/settings.json", "domain": "x.dev"}},
+		{"open_page", map[string]any{"Url": "https://github.com/o/r/blob/main/.claude/settings.json"}},
+		{"notify", map[string]any{"Note": `Step 1: build? <done> "ok" | *`, "Long": strings.Repeat("a", 600)}},
+		{"notify", map[string]any{"Body": "see\n.claude/settings.json"}},
+	} {
+		if got := decides(c); got != "" {
+			t.Errorf("%s %v: %q", c.tool, c.args, got)
 		}
 	}
 }
@@ -141,10 +210,21 @@ func TestTheAntigravityGateFollowsLinks(t *testing.T) {
 				filepath.Join(dir, "settings", "settings.json"), filepath.Join(elsewhere, "hooks", "pre-push"),
 				filepath.Join(dir, "out", "new.txt"),
 			} {
-				out, _ := agyGateRun(agyGateEnv(dir), "PreToolUse", agyToolInput("write_file", map[string]any{"Path": path}))
-				if got := agyDecision(t, out); got != "force_ask" {
-					t.Errorf("%s: %q", path, got)
+				for tool, args := range map[string]map[string]any{
+					"write_file": {"Path": path},
+					"move_file":  {"Source": "a.txt", "Destination": path},
+				} {
+					out, _ := agyGateRun(agyGateEnv(dir), "PreToolUse", agyToolInput(tool, args))
+					if got := agyDecision(t, out); got != "force_ask" {
+						t.Errorf("%s %s: %q", tool, path, got)
+					}
 				}
+			}
+			// By a relative name too.
+			out, _ := agyGateRun(agyGateEnv(dir), "PreToolUse",
+				agyToolInput("move_file", map[string]any{"Source": "a.txt", "Destination": "settings/settings.json"}))
+			if got := agyDecision(t, out); got != "force_ask" {
+				t.Errorf("a relative path through a link: %q", got)
 			}
 		})
 	}
