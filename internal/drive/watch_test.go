@@ -288,6 +288,83 @@ func TestAWatchStopsAfterThreeTurnsThatChangedNothing(t *testing.T) {
 	w.stopped("limit")
 }
 
+// twice plays two watch turns whose pushes leave the checks failing: the next turn is the watch's last.
+func (w *watched) twice() {
+	w.t.Helper()
+	for turn := range watchTurns - 1 {
+		w.claim("turn", "checks")
+		w.turn("edit")
+		w.claim("push", "")
+		if got := w.push(); got.Failure != nil {
+			w.t.Fatalf("turn %d: %+v", turn, got)
+		}
+		w.newHead(failed)
+	}
+}
+
+// die starts the claimed turn and stops mima while it runs, then starts mima again.
+func (w *watched) die() {
+	w.t.Helper()
+	w.m.Allow(id, WatchGo{Watch: watchID, Step: "turn", OK: true, Text: "sleep", Model: "default", Mode: "accept-all"})
+	w.m.Close()
+	w.open()
+}
+
+func TestAWatchStopsWhenItsLastTurnFails(t *testing.T) {
+	w := newWatch(t, failed)
+	w.twice()
+	w.claim("turn", "checks")
+	w.turn("fail")
+	w.stopped("limit")
+}
+
+func TestAWatchStopsWhenMimaDiesInItsLastTurn(t *testing.T) {
+	w := newWatch(t, failed)
+	w.twice()
+	w.claim("turn", "checks")
+	w.die()
+	w.stopped("limit")
+}
+
+func TestAWatchGoesOnWhenMimaDiesInAnEarlierTurn(t *testing.T) {
+	w := newWatch(t, failed)
+	w.claim("turn", "checks")
+	w.die()
+	if n := w.watch(); n == nil || n.Push || n.Turns != 1 {
+		t.Fatalf("watch %+v", n)
+	}
+}
+
+// The third push's checks may still pass: the owner's own failed turn says nothing of them.
+func TestTheOwnersFailedTurnLeavesTheWatchOn(t *testing.T) {
+	for name, end := range map[string]func(*watched){
+		"failed": func(w *watched) {
+			before := w.turns()
+			w.m.Send(id, "fail", "default", "accept-all")
+			w.waitTurns(id, before+1)
+			w.quiet(id)
+		},
+		"ended with mima": func(w *watched) {
+			w.m.Send(id, "sleep", "default", "accept-all")
+			w.m.Close()
+			w.open()
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			w := newWatch(t, failed)
+			w.twice()
+			w.claim("turn", "checks")
+			w.turn("edit")
+			w.claim("push", "")
+			w.push()
+			end(w)
+			if n := w.watch(); n == nil || n.Turns != watchTurns {
+				t.Fatalf("watch %+v, reports %+v", n, w.m.Watches())
+			}
+		})
+	}
+}
+
 func TestChecksThatPassStartTheCountAgain(t *testing.T) {
 	w := newWatch(t, failed)
 	w.claim("turn", "checks")

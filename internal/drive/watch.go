@@ -63,6 +63,8 @@ type watchState struct {
 	Head  string `json:"head,omitempty"`
 	// Push says a turn ended well and its work is not pushed yet.
 	Push bool `json:"push,omitempty"`
+	// Turn says the running turn, or else the last one, is the watch's own.
+	Turn bool `json:"turn,omitempty"`
 }
 
 // watchReport is what the room has not stored of a thread's watch.
@@ -412,6 +414,14 @@ func (m *Manager) newComments(ctx context.Context, st state, pull *ship.Pull) (i
 		}
 	}
 	return min(count, 1_000), latest
+}
+
+// turnFailed ends the watch whose last turn failed. Nothing is left to push and its event is answered, so no look would
+// say it. The owner's own failed turn says nothing of the checks. Called with the lock held.
+func (m *Manager) turnFailed(t *thread) {
+	if w := t.state.Watch; w != nil && w.Turn && w.Turns >= watchTurns {
+		m.endWatch(t, watchLimit)
+	}
 }
 
 // pushed ends the push a watch owed: hash is the branch's pushed commit, shortened, empty when unknown. Three turns that brought no new

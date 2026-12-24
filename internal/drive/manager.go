@@ -308,6 +308,7 @@ func Open(opts Options) (*Manager, error) {
 				t.state.Watch.Push = false
 			}
 			m.emit(t, turnEntry(m.opts.Now(), StatusFailed, serveStopped))
+			m.turnFailed(t)
 			opts.Log("thread %s: turn ended with the daemon", id)
 			t.state.Due = true
 		}
@@ -604,6 +605,9 @@ func (m *Manager) begin(t *thread, msg message) {
 	t.stopping = false
 	t.state.Running = true
 	t.state.Rest = ""
+	if w := t.state.Watch; w != nil {
+		w.Turn = msg.watch
+	}
 	m.save(t)
 	m.turns.Add(1)
 	go m.run(t, msg)
@@ -632,6 +636,9 @@ func (m *Manager) run(t *thread, msg message) {
 			// Only what a turn that ended well left is pushed, once no other one waits.
 			w.Push, t.lookDue = status == StatusDone, true
 		}
+		if status == StatusFailed {
+			m.turnFailed(t)
+		}
 		m.emit(t, turnEntry(m.opts.Now(), status, failure))
 		m.opts.Log("thread %s: turn %s", t.id, status)
 		t.state.At = m.opts.Now().UnixMilli()
@@ -649,6 +656,9 @@ func (m *Manager) run(t *thread, msg message) {
 		}
 		msg, t.queue = t.queue[0], t.queue[1:]
 		t.mode = msg.mode
+		if w := t.state.Watch; w != nil {
+			w.Turn = msg.watch
+		}
 		t.take(msg.command)
 		m.save(t)
 		m.mu.Unlock()
