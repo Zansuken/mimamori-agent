@@ -255,6 +255,45 @@ func TestAStoppedWatchNeverPushes(t *testing.T) {
 	}
 }
 
+// The room's yes can cross its stop: a push already allowed is cut.
+func TestAStopCutsAPushAlreadyAllowed(t *testing.T) {
+	w := newWatch(t, failed)
+	w.claim("turn", "checks")
+	w.turn("edit")
+	w.claim("push", "")
+	before := w.output(w.remote, "rev-parse", w.branch)
+	// A hook holds the push, so that the stop comes while it runs.
+	marks := filepath.ToSlash(t.TempDir())
+	hooks := strings.TrimSpace(w.output(w.dir(), "rev-parse", "--path-format=absolute", "--git-path", "hooks"))
+	script := "#!/bin/sh\ntouch '" + marks + "/held'\nwhile [ ! -f '" + marks + "/go' ]; do sleep 0.1; done\ntouch '" + marks + "/left'\n"
+	if err := os.MkdirAll(hooks, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(hooks, "pre-push"), []byte(script), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	there := func(name string) bool {
+		_, err := os.Stat(filepath.Join(marks, name))
+		return err == nil
+	}
+	w.m.Allow(id, WatchGo{Watch: watchID, Step: "push", OK: true})
+	w.until("held", func() bool { return there("held") })
+	w.m.WatchOnce("", id, WatchOrder{Watch: watchID})
+	w.quiet(id)
+	if err := os.WriteFile(filepath.Join(marks, "go"), nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	// Whatever of git outlived the cut has all it needs to push now.
+	w.until("left", func() bool { return there("left") })
+	time.Sleep(2 * time.Second)
+	if after := w.output(w.remote, "rev-parse", w.branch); after != before {
+		t.Fatal("pushed after the stop")
+	}
+	if w.watch() != nil || len(w.m.Watches()) != 0 {
+		t.Fatalf("watch %+v, reports %+v", w.watch(), w.m.Watches())
+	}
+}
+
 func TestAWatchStopsAfterThreeTurns(t *testing.T) {
 	w := newWatch(t, failed)
 	for turn := range 3 {
