@@ -229,6 +229,10 @@ func (m *Manager) Mode(id, mode string) {
 	if !t.busy {
 		return
 	}
+	if t.state.Rules.refusal(t.state.Agent, mode) != "" {
+		m.opts.Log("thread %s: a mode the team doesn't allow", id)
+		return
+	}
 	m.driver(t).mode(t, mode)
 }
 

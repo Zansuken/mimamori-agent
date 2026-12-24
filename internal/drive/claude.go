@@ -36,7 +36,7 @@ func (d claude) turn(t *thread, msg message, dir string) (string, string) {
 		args = append(args, "--effort", msg.level)
 	}
 	args = append(args, "--permission-mode", claudeMode(msg.mode), "--input-format", "stream-json", "--permission-prompt-tool", "stdio")
-	if os.Geteuid() != 0 {
+	if os.Geteuid() != 0 && st.Rules.refusal(AgentClaude, "accept-all") == "" {
 		// Allows a later change to "Accept everything" during the turn, and turns nothing on by itself. Claude Code refuses
 		// to start with it as root.
 		args = append(args, "--allow-dangerously-skip-permissions")
@@ -194,9 +194,15 @@ func (d claude) answer(t *thread, a ask, approve, always bool) string {
 	switch {
 	case a.plan != "":
 		// The plan goes ahead, one approval at a time, unless the member already picked another mode.
-		if t.mode == "plan" {
-			t.mode = "ask"
+		next := t.mode
+		if next == "plan" {
+			next = "ask"
 		}
+		if t.state.Rules.lowered(AgentClaude, next) == "plan" {
+			t.stdin.send(controlAnswer(a.id, nil, planOnly))
+			return AnswerDenied
+		}
+		t.mode = next
 		for i := range t.queue {
 			if t.queue[i].mode == "plan" {
 				t.queue[i].mode = t.mode

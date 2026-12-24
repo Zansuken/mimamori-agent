@@ -76,7 +76,7 @@ func (m *Manager) StartSession(id, path, session, prompt, model, mode string, im
 }
 
 func (t Turns) StartSession(id, path, session, prompt, model, mode string, images ...Image) {
-	t.m.start(id, state{Path: path, Resume: session}, message{text: prompt, model: model, mode: mode, level: t.level, images: images})
+	t.m.start(id, state{Path: path, Resume: session, Rules: t.rules}, message{text: prompt, model: model, mode: mode, level: t.level, images: images})
 }
 
 // said is one message of a transcript, and where it sits in it.

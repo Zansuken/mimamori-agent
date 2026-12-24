@@ -64,6 +64,8 @@ type Command struct {
 	Mode  string
 	// Level is how hard a thread-start's or a thread-send's turn thinks, "" for the agent's own (decision 0109).
 	Level string
+	// Rules are the team's, of a thread-start, a thread-send or a thread-rules (decision 0112); nil for none.
+	Rules *drive.Rules
 	// Images are the prompt's or the text's, by reference; nil for none.
 	Images []drive.Image
 	// Approval, Approve and Always are a thread-answer's: which request, whether it may go ahead, and whether the commands
@@ -150,7 +152,7 @@ func ParseCommand(text string) (Command, error) {
 	case "issues-list", "issue-read":
 		return parseIssueAsk(head.Type, text)
 	case "thread-start", "thread-send", "thread-stop", "thread-answer", "thread-reply", "thread-mode", "thread-ack",
-		"thread-changes-ack", "thread-look", "thread-rest", "thread-ship", "thread-ship-ack", "thread-merge", "thread-fetch", "thread-push",
+		"thread-changes-ack", "thread-look", "thread-rest", "thread-rules", "thread-ship", "thread-ship-ack", "thread-merge", "thread-fetch", "thread-push",
 		"thread-watch", "thread-watch-go", "thread-watch-ack":
 		return parseThreadCommand(head.Type, text)
 	case "skills-list":
@@ -398,6 +400,10 @@ func parseThreadCommand(kind, text string) (Command, error) {
 		Until  *string        `json:"until"`
 		Step   *string        `json:"step"`
 		OK     *bool          `json:"ok"`
+		Rules  *struct {
+			Mode   *string   `json:"mode"`
+			Agents *[]string `json:"agents"`
+		} `json:"rules"`
 	}
 	if err := strict(text, &v); err != nil {
 		return Command{}, err
@@ -441,6 +447,7 @@ func parseThreadCommand(kind, text string) (Command, error) {
 		"thread-watch":       {"watch", "on"},
 		"thread-watch-go":    {"watch", "step", "ok"},
 		"thread-watch-ack":   {"rev"},
+		"thread-rules":       {},
 	}[kind]
 	// A watch turned on carries more than one turned off, and a turn allowed more than any other answer.
 	if kind == "thread-watch" && v.On != nil && *v.On {
@@ -460,6 +467,33 @@ func parseThreadCommand(kind, text string) (Command, error) {
 			return Command{}, errors.New("not a thinking level")
 		}
 		cmd.Level = *v.Level
+	}
+	turn := kind == "thread-watch-go" && v.Text != nil
+	if kind == "thread-rules" && v.Rules == nil {
+		return Command{}, errors.New("no rules")
+	}
+	var rules *drive.Rules
+	if v.Rules != nil {
+		if kind != "thread-start" && kind != "thread-send" && kind != "thread-rules" && !turn {
+			return Command{}, errors.New("a field of another command")
+		}
+		rules = &drive.Rules{}
+		if v.Rules.Mode != nil {
+			if !drive.ValidMode(*v.Rules.Mode) {
+				return Command{}, errors.New("unknown mode in the rules")
+			}
+			rules.Mode = *v.Rules.Mode
+		}
+		if v.Rules.Agents != nil {
+			// An agent this mima doesn't know is kept: a newer server's, which allows nothing here.
+			if n := len(*v.Rules.Agents); n == 0 || n > drive.MaxRuleAgents {
+				return Command{}, fmt.Errorf("%d agents in the rules", n)
+			}
+			rules.Agents = *v.Rules.Agents
+		}
+		if !turn {
+			cmd.Rules = rules
+		}
 	}
 	if (v.Agent != nil || v.Resume != nil) && kind != "thread-start" {
 		return Command{}, errors.New("a field of another command")
@@ -563,7 +597,7 @@ func parseThreadCommand(kind, text string) (Command, error) {
 		}
 		cmd.Mode = *v.Mode
 		return cmd, nil
-	case "thread-stop", "thread-look":
+	case "thread-stop", "thread-look", "thread-rules":
 		return cmd, nil
 	case "thread-watch":
 		if !drive.ValidID(*v.Watch) {
@@ -593,7 +627,7 @@ func parseThreadCommand(kind, text string) (Command, error) {
 		if n := drive.Length(*v.Text); n == 0 || n > drive.MaxText || !drive.ValidModel(*v.Model) || !drive.ValidMode(*v.Mode) {
 			return Command{}, errors.New("a turn's text, model or mode out of bounds")
 		}
-		cmd.Go.Text, cmd.Go.Model, cmd.Go.Mode = *v.Text, *v.Model, *v.Mode
+		cmd.Go.Text, cmd.Go.Model, cmd.Go.Mode, cmd.Go.Rules = *v.Text, *v.Model, *v.Mode, rules
 		return cmd, nil
 	case "thread-changes-ack", "thread-ship-ack", "thread-watch-ack":
 		if *v.Rev < 1 {

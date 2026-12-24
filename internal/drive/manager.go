@@ -85,6 +85,8 @@ type state struct {
 	Continued bool `json:"continued,omitempty"`
 	// Resume is the terminal's Claude Code session the thread continues, in a copy (decision 0099).
 	Resume string `json:"resume,omitempty"`
+	// Rules are the team's for it, as last given (rules.go, decision 0112).
+	Rules *Rules `json:"rules,omitempty"`
 	// Lost is a thread this machine did not know when a message came for it.
 	Lost bool `json:"lost,omitempty"`
 	// Handled are the ids of the last messages and stops taken (decision 0086): one that comes again runs nothing. A
@@ -149,6 +151,8 @@ type thread struct {
 	// in, and refused a turn stopped because it would not take a stricter one.
 	mode, live string
 	refused    bool
+	// barred says the running turn was ended because the team no longer allows the agent (rules.go).
+	barred bool
 	// stdin is the running turn's, and asks the requests it waits on, the first one shown (approvals.go).
 	stdin *feeder
 	asks  []ask
@@ -405,7 +409,7 @@ func (m *Manager) StartAgent(agent, id, path string, worktree bool, prompt, mode
 }
 
 func (t Turns) StartAgent(agent, id, path string, worktree bool, prompt, model, mode string, images ...Image) {
-	t.m.start(id, state{Agent: agent, Path: path, Worktree: worktree},
+	t.m.start(id, state{Agent: agent, Path: path, Worktree: worktree, Rules: t.rules},
 		message{text: prompt, model: model, mode: mode, level: t.level, images: images})
 }
 
@@ -416,7 +420,7 @@ func (m *Manager) StartFrom(agent, id, path, base, prompt, model, mode string, i
 }
 
 func (t Turns) StartFrom(agent, id, path, base, prompt, model, mode string, images ...Image) {
-	t.m.start(id, state{Agent: agent, Path: path, Worktree: true, Continued: true, Base: base},
+	t.m.start(id, state{Agent: agent, Path: path, Worktree: true, Continued: true, Base: base, Rules: t.rules},
 		message{text: prompt, model: model, mode: mode, level: t.level, images: images})
 }
 
@@ -466,6 +470,9 @@ func (at Turns) SendOnce(command, id, text, model, mode string, images ...Image)
 		return
 	}
 	msg := message{text: text, model: model, mode: mode, level: at.level, images: images, command: command}
+	// The rules that came with it are the latest: what runs and waits follows them. The message itself is judged as its
+	// turn starts, and refused rather than lowered.
+	m.rule(t, at.rules)
 	if mode == "plan" {
 		m.unwatch(t)
 	}
@@ -632,6 +639,10 @@ func (m *Manager) run(t *thread, msg message) {
 		if t.stopping {
 			status, failure = StatusStopped, ""
 		}
+		if t.barred {
+			t.barred = false
+			status, failure = StatusFailed, agentBarred
+		}
 		if w := t.state.Watch; w != nil {
 			// Only what a turn that ended well left is pushed, once no other one waits.
 			w.Push, t.lookDue = status == StatusDone, true
@@ -684,6 +695,9 @@ func (m *Manager) turn(t *thread, msg message) (string, string) {
 		gone = m.takeUp(t, st, msg)
 	}
 	m.mu.Lock()
+	// Read again: the rules may have lowered it since.
+	msg.mode = t.mode
+	refusal := t.state.Rules.refusal(t.state.Agent, msg.mode)
 	m.emit(t, Entry{Kind: KindPrompt, At: stamp(m.opts.Now()), Text: cut(t.masker.Text(msg.text), MaxText), Model: msg.model, Mode: msg.mode, Images: msg.images, Watch: msg.watch})
 	st = t.state
 	m.mu.Unlock()
@@ -696,6 +710,9 @@ func (m *Manager) turn(t *thread, msg message) (string, string) {
 	}
 	if gone != nil {
 		return StatusFailed, gone.Error()
+	}
+	if refusal != "" {
+		return StatusFailed, refusal
 	}
 	dir, failure := m.ready(t, st)
 	if failure != "" {

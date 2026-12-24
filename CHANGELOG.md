@@ -4,6 +4,13 @@ What each `mima` release changes in what leaves the machine, and how it behaves.
 
 ## 0.1.31
 
+- **Your team's rules for driven agents (MIM-140, decision 0112).** A team owner can set the loosest permission mode
+  and the agents allowed in the team's projects. `mima serve` is given those rules with each start, message and turn of
+  a watch, keeps them beside the thread, and refuses what they forbid on its own: a turn of an agent or a mode they
+  don't allow doesn't run, a mode can't be loosened past them during a turn, and a plan isn't carried out where the
+  team allows Plan only. When the rules get stricter, a running turn is lowered at once where the agent can, waiting
+  messages follow, and the turn of an agent no longer allowed is ended. Nothing more leaves your machine. Personal
+  projects and agents you don't drive from Mimamori are left alone.
 - **The commands and skills an agent has (MIM-139, decision 0111).** When you open the menu of a thread's composer (`/`,
   or the Commands button on a phone), `mima serve` says the names of that agent's commands and skills in the linked
   project, with one line of each (150 characters at most, masked, 100 entries at most), to you only. Mimamori keeps and

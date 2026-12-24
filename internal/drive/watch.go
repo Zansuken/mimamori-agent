@@ -92,6 +92,8 @@ type WatchGo struct {
 	Watch, Step       string
 	OK                bool
 	Text, Model, Mode string
+	// Rules are the team's for that turn (rules.go), nil for none.
+	Rules *Rules
 }
 
 // WatchReport is a thread's watch, on or why it ended, not yet acked. Stopped is empty while it is on.
@@ -465,6 +467,7 @@ func (m *Manager) Allow(id string, answer WatchGo) {
 		w.Turns++
 		w.Head = c.head
 		m.opts.Log("thread %s: watch turn (%s)", id, c.event)
+		t.state.Rules = answer.Rules
 		// begin saves the event with the turn's start: a crash loses both or neither.
 		m.begin(t, message{text: answer.Text, model: answer.Model, mode: answer.Mode, watch: true})
 		return
