@@ -303,6 +303,8 @@ func (m *Manager) Rest(id string, gone bool) {
 		}
 		return
 	}
+	// An archived or deleted thread is not watched (MIM-137).
+	m.unwatch(t)
 	if gone {
 		t.state.Rest = restGone
 	} else if t.state.Rest == "" {

@@ -292,8 +292,9 @@ func (m *Manager) shown(t *thread, p *ship.Pull) *ShipPull {
 }
 
 // follow reads again what of the thread's branch is pushed, whether its worktree has something left to ship, and its
-// branch's pull request, whoever pushed or opened it. What can't be read stays as it was.
-func (m *Manager) follow(t *thread, st state) {
+// branch's pull request, whoever pushed or opened it. What can't be read stays as it was. It says the pull request it
+// read, why gh could not, and whether gh was asked at all.
+func (m *Manager) follow(t *thread, st state) (pull *ship.Pull, failure *ship.Failure, asked bool) {
 	ctx, cancel := context.WithTimeout(m.ctx, gitTime)
 	defer cancel()
 	if !st.Worktree || !isDir(st.Dir) {
@@ -307,10 +308,10 @@ func (m *Manager) follow(t *thread, st state) {
 	remote := changes.Remote(ctx, st.Dir, branch)
 	pushed := changes.RemoteHead(ctx, st.Dir, remote, branch)
 	// Never pushed, it has no pull request, and GitHub is not asked. Once merged, its remote branch is often deleted.
-	var pull *ship.Pull
 	known := st.Ship != nil && st.Ship.Pull != nil
 	if remote != "" && (known || pushed != "") && !slices.Contains(changes.Into(ctx, st.Dir, st.Base), branch) && changes.OnGitHub(ctx, st.Dir, remote) {
-		pull = m.view(ctx, st.Dir, remote, branch)
+		asked = true
+		pull, failure = m.view(ctx, st.Dir, remote, branch)
 		if pull != nil && pull.State == "open" {
 			m.readMerging(ctx, st.Dir, pull)
 		}
@@ -320,7 +321,7 @@ func (m *Manager) follow(t *thread, st state) {
 		unshipped = false
 	}
 	if ctx.Err() != nil {
-		return
+		return pull, &ship.Failure{Code: ship.Failed}, asked
 	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -328,6 +329,12 @@ func (m *Manager) follow(t *thread, st state) {
 	if t.shipping || m.closing {
 		return
 	}
+	defer func() {
+		if t.state.Watch != nil && t.claim == nil && !t.looking {
+			// Read for another reason: the watch may have something to do about it.
+			t.lookDue = t.lookDue || (pull != nil && pull.State != "open")
+		}
+	}()
 	next := Ship{Step: stepDone}
 	if last != nil {
 		next = *last
@@ -349,20 +356,20 @@ func (m *Manager) follow(t *thread, st state) {
 	if last == nil || !reflect.DeepEqual(*last, next) {
 		m.setShip(t, next)
 	}
+	return
 }
 
-// view is the pull request of a branch pushed to remote; nil without one, or when gh can't say.
-func (m *Manager) view(ctx context.Context, dir, remote, branch string) *ship.Pull {
+// view is the pull request of a branch pushed to remote; nil without one, or why gh can't say.
+func (m *Manager) view(ctx context.Context, dir, remote, branch string) (*ship.Pull, *ship.Failure) {
 	gh, err := m.opts.Gh()
 	if err != nil {
-		return nil
+		return nil, &ship.Failure{Code: ship.GhMissing}
 	}
 	at, failure := ship.Gh{Path: gh}.At(ctx, dir, remote)
 	if failure != nil {
-		return nil
+		return nil, failure
 	}
-	pull, _ := at.View(ctx, dir, branch)
-	return pull
+	return at.View(ctx, dir, branch)
 }
 
 // merged tells whether everything in the worktree went in with its pull request, however it was merged.
@@ -371,7 +378,7 @@ func (m *Manager) merged(ctx context.Context, st state) bool {
 		return false
 	}
 	branch := changes.Branch(ctx, st.Dir)
-	pull := m.view(ctx, st.Dir, changes.Remote(ctx, st.Dir, branch), branch)
+	pull, _ := m.view(ctx, st.Dir, changes.Remote(ctx, st.Dir, branch), branch)
 	return pull != nil && pull.State == "merged" && pull.Head != "" && pull.Head == changes.Head(ctx, st.Dir)
 }
 

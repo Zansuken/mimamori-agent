@@ -219,7 +219,14 @@ func (m *Manager) Mode(id, mode string) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	t, ok := m.threads[id]
-	if !ok || !t.busy || m.closing {
+	if !ok || m.closing {
+		return
+	}
+	if mode == "plan" {
+		// A watch can't be on in Plan (MIM-137).
+		m.unwatch(t)
+	}
+	if !t.busy {
 		return
 	}
 	m.driver(t).mode(t, mode)

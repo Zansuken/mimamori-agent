@@ -1,0 +1,8 @@
+{
+	"type": "thread-watch",
+	"thread": "0b9d6c1e-2f4a-4f0e-9a51-7f3c2d1e8a90",
+	"watch": "5e1a9c3b-7d42-4c8e-b0f1-2a6d8e4c9b17",
+	"on": true,
+	"message": "Changes from the watch of pull request #12",
+	"until": "2027-01-07T09:30:00.000Z"
+}

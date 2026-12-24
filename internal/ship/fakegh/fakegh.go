@@ -2,9 +2,11 @@
 package fakegh
 
 import (
+	"cmp"
 	"encoding/json"
 	"fmt"
 	"io"
+	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -12,9 +14,10 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 )
 
-// State is what it knows, and how it behaves: Mode is "", signed-out, base-missing or refused. MergeMode is how a merge
+// State is what it knows, and how it behaves: Mode is "", signed-out, base-missing, refused or rate-limited. MergeMode is how a merge
 // goes: "" merges, "refused" is GitHub saying no ("refused-long": at more than a thousand characters), "auto" turns auto-merge on instead (a queue turned on meanwhile),
 // "silent" says nothing and leaves it open.
 type State struct {
@@ -36,6 +39,68 @@ type State struct {
 	Asked [][]string
 	// Calls are the arguments of every run that changes something.
 	Calls [][]string
+	// Comments are the pull request's: on the code, or a review's when Review is set. gh's user is "me".
+	Comments []Comment
+}
+
+// Comment is one of them, written At (RFC 3339). Edited is when it was changed since, and Sent when the review it was
+// drafted in was published. A review without At is pending.
+type Comment struct {
+	Author, At, Body string
+	Review           bool
+	Edited, Sent     string
+}
+
+// rest answers the lists mima counts comments from, as gh writes them through mima's --jq: one line each, by pages.
+// Every comment on the code belongs to a review of its own, as a reply does.
+func rest(s State, args []string, say func(int, string) int) int {
+	if len(args) != 6 || args[1] != "--hostname" || args[2] != "github.com" || args[4] != "--jq" {
+		return say(1, "unexpected: "+strings.Join(args, " "))
+	}
+	if args[3] == "user" {
+		fmt.Println("me")
+		return 0
+	}
+	asked, err := url.Parse(args[3])
+	if err != nil {
+		return say(1, "unexpected: "+args[3])
+	}
+	query := asked.Query()
+	type row struct {
+		at   time.Time
+		line string
+	}
+	var rows []row
+	for i, c := range s.Comments {
+		written, _ := time.Parse(time.RFC3339, c.At)
+		switch asked.Path {
+		case fmt.Sprintf("repos/acme/api/pulls/%d/reviews", s.Number):
+			sent := cmp.Or(c.Sent, c.At)
+			line := fmt.Sprintf("%d\t%s\t%s\t%t", i+1, sent, c.Author, c.Review && strings.TrimSpace(c.Body) != "")
+			rows = append(rows, row{written, line})
+		case fmt.Sprintf("repos/acme/api/pulls/%d/comments", s.Number):
+			since, _ := time.Parse(time.RFC3339, query.Get("since"))
+			updated, _ := time.Parse(time.RFC3339, cmp.Or(c.Edited, c.Sent, c.At))
+			if !c.Review && !updated.Before(since) {
+				rows = append(rows, row{written, fmt.Sprintf("%s\t%d\t%s", c.At, i+1, c.Author)})
+			}
+		default:
+			return say(1, "gh: Not Found (HTTP 404)")
+		}
+	}
+	slices.SortStableFunc(rows, func(a, b row) int {
+		if query.Get("direction") == "desc" {
+			a, b = b, a
+		}
+		return a.at.Compare(b.at)
+	})
+	per, _ := strconv.Atoi(query.Get("per_page"))
+	page, _ := strconv.Atoi(query.Get("page"))
+	from := min((page-1)*per, len(rows))
+	for _, one := range rows[from:min(from+per, len(rows))] {
+		fmt.Println(one.line)
+	}
+	return 0
 }
 
 // Issue is one of them. URL is made from the repository it is asked of, unless set.
@@ -203,6 +268,9 @@ func Play(dir string) int {
 	if s.Mode == "signed-out" {
 		return say(4, "To get started with GitHub CLI, please run:  gh auth login")
 	}
+	if s.Mode == "rate-limited" {
+		return say(1, "GraphQL: API rate limit exceeded for user ID 1.")
+	}
 	if len(args) > 1 && args[0] == "issue" && (args[1] == "list" || args[1] == "view") {
 		return issues(dir, s, args, say)
 	}
@@ -216,6 +284,9 @@ func Play(dir string) int {
 	}
 	if len(args) > 1 && args[0] == "api" && args[1] == "graphql" {
 		return graphql(dir, s, args, say)
+	}
+	if len(args) > 1 && args[0] == "api" {
+		return rest(s, args, say)
 	}
 	if len(args) < 2 || args[0] != "pr" || os.Getenv("GH_PROMPT_DISABLED") == "" {
 		return say(1, "unexpected: "+strings.Join(args, " "))
