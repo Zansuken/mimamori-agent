@@ -106,6 +106,10 @@ type state struct {
 	Ship    *Ship `json:"ship,omitempty"`
 	ShipRev int   `json:"shipRev,omitempty"`
 	ShipDue bool  `json:"shipDue,omitempty"`
+	// LevelModel is the OpenCode model a thinking level was set on, and LevelWas what its session had before: the
+	// session keeps the effort, so it is put back once the member returns to the default (opencode.go, decision 0109).
+	LevelModel string `json:"levelModel,omitempty"`
+	LevelWas   string `json:"levelWas,omitempty"`
 	// MergeSeen is the pull request as it was known when its merge failed (merge.go), nil when it wasn't.
 	MergeSeen *seenPull `json:"mergeSeen,omitempty"`
 }
@@ -115,7 +119,9 @@ const maxHandled = 64
 
 type message struct {
 	text, model, mode string
-	images            []Image
+	// level is how hard the turn thinks, "" for the agent's own (decision 0109).
+	level  string
+	images []Image
 	// command is the id it came with, if any.
 	command string
 }
@@ -375,14 +381,23 @@ func (m *Manager) Start(id, path string, worktree bool, prompt, model, mode stri
 
 // StartAgent is Start with the thread's agent, "" being Claude Code.
 func (m *Manager) StartAgent(agent, id, path string, worktree bool, prompt, model, mode string, images ...Image) {
-	m.start(id, state{Agent: agent, Path: path, Worktree: worktree}, message{text: prompt, model: model, mode: mode, images: images})
+	m.At("").StartAgent(agent, id, path, worktree, prompt, model, mode, images...)
+}
+
+func (t Turns) StartAgent(agent, id, path string, worktree bool, prompt, model, mode string, images ...Image) {
+	t.m.start(id, state{Agent: agent, Path: path, Worktree: worktree},
+		message{text: prompt, model: model, mode: mode, level: t.level, images: images})
 }
 
 // StartFrom is StartAgent for a thread that continues another: its new worktree starts from the branch Fetch brought,
 // and its changes are counted from base, or without one from the linked folder's branch.
 func (m *Manager) StartFrom(agent, id, path, base, prompt, model, mode string, images ...Image) {
-	m.start(id, state{Agent: agent, Path: path, Worktree: true, Continued: true, Base: base},
-		message{text: prompt, model: model, mode: mode, images: images})
+	m.At("").StartFrom(agent, id, path, base, prompt, model, mode, images...)
+}
+
+func (t Turns) StartFrom(agent, id, path, base, prompt, model, mode string, images ...Image) {
+	t.m.start(id, state{Agent: agent, Path: path, Worktree: true, Continued: true, Base: base},
+		message{text: prompt, model: model, mode: mode, level: t.level, images: images})
 }
 
 func (m *Manager) start(id string, from state, msg message) {
@@ -411,6 +426,11 @@ func (m *Manager) Send(id, text, model, mode string, images ...Image) {
 
 // SendOnce is Send for a message that came with the command's id: one already taken runs nothing.
 func (m *Manager) SendOnce(command, id, text, model, mode string, images ...Image) {
+	m.At("").SendOnce(command, id, text, model, mode, images...)
+}
+
+func (at Turns) SendOnce(command, id, text, model, mode string, images ...Image) {
+	m := at.m
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	if m.closing {
@@ -425,7 +445,7 @@ func (m *Manager) SendOnce(command, id, text, model, mode string, images ...Imag
 		m.opts.Log("thread %s: message already taken", id)
 		return
 	}
-	msg := message{text: text, model: model, mode: mode, images: images, command: command}
+	msg := message{text: text, model: model, mode: mode, level: at.level, images: images, command: command}
 	if t.busy {
 		t.queue = append(t.queue, msg)
 		return

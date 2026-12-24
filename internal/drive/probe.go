@@ -11,6 +11,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -35,6 +36,8 @@ const probeWait = 15 * time.Second
 type AgentModel struct {
 	ID   string `json:"id"`
 	Name string `json:"name"`
+	// Levels are the thinking levels it takes, in its agent's order (decision 0109). Left out when it takes none.
+	Levels []string `json:"levels,omitempty"`
 }
 
 // MachineAgent is what the machine says of one agent.
@@ -48,7 +51,8 @@ type MachineAgent struct {
 }
 
 // claudeModels are the aliases Claude Code takes, its own default first.
-var claudeModels = []AgentModel{{"default", "Default"}, {"opus", "Opus"}, {"sonnet", "Sonnet"}, {"haiku", "Haiku"}}
+var claudeModels = []AgentModel{{ID: "default", Name: "Default"}, {ID: "opus", Name: "Opus"}, {ID: "sonnet", Name: "Sonnet"},
+	{ID: "haiku", Name: "Haiku"}}
 
 var agentVersion = regexp.MustCompile(`^[0-9A-Za-z][0-9A-Za-z.+_-]{0,39}$`)
 
@@ -84,7 +88,7 @@ func Probe(ctx context.Context, home string, findClaude, findAntigravity, findPi
 	defer cancel()
 	agents := make([]MachineAgent, 6)
 	var all sync.WaitGroup
-	all.Go(func() { agents[0] = probeClaude(ctx, findClaude) })
+	all.Go(func() { agents[0] = probeClaude(ctx, home, findClaude) })
 	all.Go(func() { agents[1] = probeAntigravity(ctx, home, findAntigravity) })
 	all.Go(func() { agents[2] = probePi(ctx, home, findPi) })
 	all.Go(func() { agents[3] = probeCodex(ctx, home, findCodex) })
@@ -94,7 +98,7 @@ func Probe(ctx context.Context, home string, findClaude, findAntigravity, findPi
 	return agents
 }
 
-func probeClaude(ctx context.Context, find func() (string, error)) MachineAgent {
+func probeClaude(ctx context.Context, home string, find func() (string, error)) MachineAgent {
 	agent := MachineAgent{Agent: AgentClaude, Models: []AgentModel{}}
 	path, err := find()
 	if err != nil {
@@ -110,7 +114,58 @@ func probeClaude(ctx context.Context, find func() (string, error)) MachineAgent 
 			agent.Version = version(words[0])
 		}
 	}
+	levels := claudeLevels(ctx, home, path)
+	agent.Models = slices.Clone(claudeModels)
+	for i, model := range agent.Models {
+		agent.Models[i].Levels = levels[model.ID]
+	}
 	return agent
+}
+
+// claudeLevels asks a `claude` that gets no prompt what its models take, by alias: it runs no hook and keeps no session.
+// Its answer holds the account too, which is not read.
+func claudeLevels(ctx context.Context, home, path string) map[string][]string {
+	// A folder of its own: no project of the member's is opened.
+	dir := filepath.Join(credentials.Dir(home), "agents")
+	if os.MkdirAll(dir, 0o700) != nil {
+		return nil
+	}
+	// A file, not an argument: `claude` may be a script that would mangle the quotes of one.
+	settings := filepath.Join(dir, "claude-probe.json")
+	if os.WriteFile(settings, []byte(`{"disableAllHooks":true}`), 0o600) != nil {
+		return nil
+	}
+	cmd := exec.CommandContext(ctx, path, "--print", "--input-format", "stream-json", "--output-format", "stream-json",
+		"--verbose", "--no-session-persistence", "--strict-mcp-config", "--settings", settings)
+	cmd.Dir = dir
+	cmd.WaitDelay = time.Second
+	cmd.Stdin = strings.NewReader(`{"type":"control_request","request_id":"levels","request":{"subtype":"initialize"}}` + "\n")
+	detach(cmd)
+	out, err := cmd.Output()
+	if err != nil && len(out) == 0 {
+		return nil
+	}
+	levels := map[string][]string{}
+	for line := range strings.SplitSeq(string(out), "\n") {
+		var answer struct {
+			Type     string `json:"type"`
+			Response struct {
+				Response struct {
+					Models []struct {
+						Value  string   `json:"value"`
+						Levels []string `json:"supportedEffortLevels"`
+					} `json:"models"`
+				} `json:"response"`
+			} `json:"response"`
+		}
+		if json.Unmarshal([]byte(line), &answer) != nil || answer.Type != "control_response" {
+			continue
+		}
+		for _, model := range answer.Response.Response.Models {
+			levels[model.Value] = levelsNamed(model.Levels...)
+		}
+	}
+	return levels
 }
 
 // silent is the handler of a connection that asks nothing of an agent but what it is.
@@ -200,7 +255,7 @@ func antigravityModels(session agySession) []AgentModel {
 			return
 		}
 		seen[id] = true
-		models = append(models, AgentModel{id, name})
+		models = append(models, AgentModel{ID: id, Name: name})
 	}
 	for _, model := range session.Models.Available {
 		if model.ID == session.Models.Current {
@@ -313,7 +368,7 @@ func piModels(out []byte) []AgentModel {
 			return
 		}
 		seen[id] = true
-		models = append(models, AgentModel{id, name})
+		models = append(models, AgentModel{ID: id, Name: name})
 	}
 	if current.ID != "" {
 		add(current)

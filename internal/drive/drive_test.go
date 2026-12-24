@@ -79,9 +79,15 @@ type invocation struct {
 	Text   string `json:"text"`
 	// Driven is DrivenEnv as the run got it: its hook notes no chat then.
 	Driven string `json:"driven"`
+	// Effort is the machine's own CLAUDE_CODE_EFFORT_LEVEL as the run got it.
+	Effort string `json:"effort"`
 }
 
 func fakeClaude(record string) int {
+	if slices.Contains(os.Args, "--version") {
+		fmt.Println("2.1.358 (Claude Code)")
+		return 0
+	}
 	stdin := bufio.NewReader(os.Stdin)
 	line, _ := stdin.ReadString('\n')
 	var sent userMessage
@@ -91,10 +97,14 @@ func fakeClaude(record string) int {
 		prompt += block.Text
 	}
 	dir, _ := os.Getwd()
-	raw, _ := json.Marshal(invocation{Args: os.Args[1:], Dir: dir, Prompt: line, Text: prompt, Driven: os.Getenv(DrivenEnv)})
+	raw, _ := json.Marshal(invocation{Args: os.Args[1:], Dir: dir, Prompt: line, Text: prompt, Driven: os.Getenv(DrivenEnv),
+		Effort: os.Getenv("CLAUDE_CODE_EFFORT_LEVEL")})
 	if f, err := os.OpenFile(record, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o600); err == nil {
 		_, _ = f.Write(append(raw, '\n'))
 		_ = f.Close()
+	}
+	if slices.Contains(os.Args, "--no-session-persistence") {
+		return claudeModelsAnswer()
 	}
 	code := playClaude(dir, prompt, stdin)
 	if code == 0 {
@@ -102,6 +112,22 @@ func fakeClaude(record string) int {
 		_, _ = io.Copy(io.Discard, stdin)
 	}
 	return code
+}
+
+// claudeModelsAnswer is what Claude Code 2.1.358 answers an `initialize`, cut down: its models, and the account.
+func claudeModelsAnswer() int {
+	levels := func(names string) string { return `"supportsEffort":true,"supportedEffortLevels":[` + names + `]` }
+	if os.Getenv("MIMA_FAKE_CLAUDE_OLD") != "" {
+		levels = func(string) string { return `"description":""` }
+	}
+	fmt.Println(`{"type":"system","subtype":"init"}`)
+	fmt.Println(`{"type":"control_response","response":{"subtype":"success","request_id":"levels","response":{"account":{"email":"SECRET@example.com"},"models":[` +
+		`{"value":"default",` + levels(`"low","medium","high","xhigh","max"`) + `},` +
+		`{"value":"opus",` + levels(`"low","high","Very High"`) + `},` +
+		`{"value":"sonnet",` + levels(`"low","medium"`) + `},` +
+		`{"value":"haiku","supportsThinkingOff":true},` +
+		`{"value":"claude-SECRET-preview",` + levels(`"low"`) + `}]}}}`)
+	return 0
 }
 
 func playClaude(dir, prompt string, stdin *bufio.Reader) int {

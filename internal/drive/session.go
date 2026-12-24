@@ -72,7 +72,11 @@ func (m *Manager) Found() []Found {
 // StartSession begins the thread that continues the terminal's session, in the folder that session was in, inside the
 // one linked at path. It makes no worktree.
 func (m *Manager) StartSession(id, path, session, prompt, model, mode string, images ...Image) {
-	m.start(id, state{Path: path, Resume: session}, message{text: prompt, model: model, mode: mode, images: images})
+	m.At("").StartSession(id, path, session, prompt, model, mode, images...)
+}
+
+func (t Turns) StartSession(id, path, session, prompt, model, mode string, images ...Image) {
+	t.m.start(id, state{Path: path, Resume: session}, message{text: prompt, model: model, mode: mode, level: t.level, images: images})
 }
 
 // said is one message of a transcript, and where it sits in it.

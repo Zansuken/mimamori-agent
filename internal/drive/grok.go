@@ -901,7 +901,7 @@ func grokModels(out string) []AgentModel {
 		if found == nil || !ValidModel(found[1]) || len(models) == MaxAgentModels {
 			continue
 		}
-		model := AgentModel{found[1], cut(found[1], maxModelName)}
+		model := AgentModel{ID: found[1], Name: cut(found[1], maxModelName)}
 		if strings.Contains(line, "(default)") {
 			models = append([]AgentModel{model}, models...)
 		} else {

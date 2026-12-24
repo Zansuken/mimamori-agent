@@ -1,0 +1,27 @@
+{
+  "type": "agents",
+  "agents": [
+    {
+      "agent": "claude-code",
+      "installed": true,
+      "version": "2.1.358",
+      "signedIn": null,
+      "models": [
+        { "id": "default", "name": "Default", "levels": ["low", "medium", "high", "xhigh", "max"] },
+        { "id": "opus", "name": "Opus", "levels": ["low", "medium", "high", "xhigh", "max"] },
+        { "id": "sonnet", "name": "Sonnet", "levels": ["low", "medium", "high", "xhigh", "max"] },
+        { "id": "haiku", "name": "Haiku" }
+      ]
+    },
+    {
+      "agent": "opencode",
+      "installed": true,
+      "version": "1.19.6",
+      "signedIn": true,
+      "models": [
+        { "id": "opencode/deepseek-v4.1-flash-free", "name": "DeepSeek V4.1 Flash", "levels": ["low", "high", "max"] },
+        { "id": "opencode/big-pickle", "name": "Big Pickle" }
+      ]
+    }
+  ]
+}

@@ -115,9 +115,9 @@ func TestProbeOpenCode(t *testing.T) {
 func TestOpenCodeModelsAreTwentyAtMost(t *testing.T) {
 	var listed []openCodeModel
 	for i := range 300 {
-		listed = append(listed, openCodeModel{fmt.Sprintf("openai/m-%03d", i), "", "2026-01-01"})
+		listed = append(listed, openCodeModel{fmt.Sprintf("openai/m-%03d", i), "", "2026-01-01", nil})
 		// A variant for another use is never offered.
-		listed = append(listed, openCodeModel{fmt.Sprintf("openai/m-%03d-healthcare", i), "", "2026-12-01"})
+		listed = append(listed, openCodeModel{fmt.Sprintf("openai/m-%03d-healthcare", i), "", "2026-12-01", nil})
 	}
 	models := openCodeModels(listed, "openai/m-250")
 	if len(models) != MaxAgentModels || models[0].ID != "openai/m-250" || strings.HasSuffix(models[1].ID, "-healthcare") {

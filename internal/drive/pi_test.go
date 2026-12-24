@@ -393,7 +393,7 @@ func TestProbePi(t *testing.T) {
 	if !pi.Installed || pi.Version == nil || *pi.Version != "1.10.0" || pi.SignedIn != nil {
 		t.Errorf("pi %+v", pi)
 	}
-	want := []AgentModel{{"anthropic/claude-sonnet-5-5", "Claude Sonnet 5.5"}, {"laptop/qwen4", "Qwen 4"}, {"desk/coder", "coder"}}
+	want := []AgentModel{{ID: "anthropic/claude-sonnet-5-5", Name: "Claude Sonnet 5.5"}, {ID: "laptop/qwen4", Name: "Qwen 4"}, {ID: "desk/coder", Name: "coder"}}
 	if fmt.Sprint(pi.Models) != fmt.Sprint(want) {
 		t.Errorf("models %+v", pi.Models)
 	}

@@ -209,7 +209,16 @@ func playOpenCode(record string) int {
 				continue
 			}
 			raw, _ := json.MarshalIndent(map[string]any{"name": m[1], "release_date": m[2], "status": "active"}, "", "  ")
-			fmt.Printf("%s\n%s\n", m[0], raw)
+			// As OpenCode writes a model's variants, in its own order; none for its free model.
+			variants := `{
+    "low": {"reasoningEffort": "low"},
+    "high": {},
+    "max": {}
+  }`
+			if m[0] == "opencode/big-pickle" {
+				variants = `{}`
+			}
+			fmt.Printf("%s\n%s,\n  \"variants\": %s\n}\n", m[0], strings.TrimSuffix(string(raw), "\n}"), variants)
 		}
 		return 0
 	case "acp":
@@ -235,8 +244,11 @@ func playOpenCode(record string) int {
 		refuse := func(code int, words string) {
 			f.say(fmt.Sprintf(`{"jsonrpc":"2.0","id":%s,"error":{"code":%d,"message":%s}}`, line.ID, code, quote(words)))
 		}
+		// A session keeps its effort from a process to the next, and another model starts at its own (seen, 1.19.6).
 		options := func(mode, model string) string {
-			return `{"configOptions":[{"id":"model","currentValue":` + quote(model) + `},{"id":"mode","currentValue":` + quote(mode) + `}]}`
+			kept := f.session(model)
+			return `{"configOptions":[{"id":"model","currentValue":` + quote(model) + `},{"id":"effort","currentValue":` + quote(kept) +
+				`},{"id":"mode","currentValue":` + quote(mode) + `}]}`
 		}
 		switch line.Method {
 		case "initialize":
@@ -266,6 +278,11 @@ func playOpenCode(record string) int {
 				answer(options("build", "openai/gpt-6-luna"))
 			case v.ID == "mode":
 				answer(options(v.Value, "openai/gpt-6-luna"))
+			case v.ID == "effort" && v.Value == "banana":
+				refuse(-32602, "Invalid params: effort not found: banana")
+			case v.ID == "effort":
+				f.keep("", v.Value)
+				answer(options(agent, f.model()))
 			case v.ID == "model" && (f.broken == "model" || f.broken == "signed-out"):
 				refuse(-32602, "Invalid params: model not found: "+v.Value)
 			default:
@@ -289,6 +306,38 @@ func playOpenCode(record string) int {
 			answer(`{"stopReason":"` + reason + `"}`)
 		}
 	}
+}
+
+// kept is the fake session on disk: its model, then its effort.
+func (f *fakeOpenCode) kept() (string, string) {
+	raw, _ := os.ReadFile(f.record + ".session")
+	model, effort, _ := strings.Cut(string(raw), " ")
+	if model == "" {
+		model, effort = "openai/gpt-6-luna", "low"
+	}
+	return model, effort
+}
+
+func (f *fakeOpenCode) model() string {
+	model, _ := f.kept()
+	return model
+}
+
+func (f *fakeOpenCode) keep(model, effort string) {
+	if model == "" {
+		model = f.model()
+	}
+	_ = os.WriteFile(f.record+".session", []byte(model+" "+effort), 0o600)
+}
+
+// session is the effort once the model is this one.
+func (f *fakeOpenCode) session(model string) string {
+	now, effort := f.kept()
+	if now != model {
+		effort = "low"
+	}
+	f.keep(model, effort)
+	return effort
 }
 
 func (f *fakeOpenCode) play(scenario string) string {

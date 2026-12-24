@@ -1,0 +1,1 @@
+{ "type": "agents", "agents": [{ "agent": "codex", "installed": true, "version": "0.180.0", "signedIn": true, "models": [{ "id": "gpt-6-sol", "name": "GPT-6-Sol", "levels": ["a","b","c","d","e","f","g","h","i","j","k"] }] }] }

@@ -11,6 +11,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"time"
 
@@ -385,7 +386,12 @@ func (p *codexTurn) converse(dir, approval, sandbox string, msg message, files [
 			ID string `json:"id"`
 		} `json:"turn"`
 	}
-	if err := setupCall(ctx, p.client, "turn/start", map[string]any{"threadId": session, "input": input}, &started); err != nil {
+	turn := map[string]any{"threadId": session, "input": input}
+	// Left out for the default: a thread resumed with none runs at the model's own.
+	if msg.level != "" {
+		turn["effort"] = msg.level
+	}
+	if err := setupCall(ctx, p.client, "turn/start", turn, &started); err != nil {
 		return codexEnd{}, err
 	}
 	p.m.mu.Lock()
@@ -750,6 +756,10 @@ func (p *codexTurn) Request(id json.RawMessage, method string, params json.RawMe
 	return true
 }
 
+// codexAside are the efforts that change how Codex works, not only how hard it thinks: it hands work to other agents,
+// whose doings `mima` shows nothing of, or keeps going. Never offered (decision 0109).
+var codexAside = []string{"ultra", "persistent"}
+
 // probeCodex asks the app server who is signed in and which models it offers, with no thread: it spends none of the
 // member's quota and leaves nothing behind.
 func probeCodex(ctx context.Context, home string, find func() (string, error)) MachineAgent {
@@ -822,12 +832,25 @@ func probeCodex(ctx context.Context, home string, find func() (string, error)) M
 			Name    string `json:"displayName"`
 			Hidden  bool   `json:"hidden"`
 			Default bool   `json:"isDefault"`
+			Efforts []struct {
+				Name string `json:"reasoningEffort"`
+			} `json:"supportedReasoningEfforts"`
 		} `json:"data"`
 	}
 	if setupCall(ctx, client, "model/list", map[string]any{"limit": MaxAgentModels * 2}, &list) != nil {
 		return agent
 	}
 	seen := map[string]bool{}
+	levels := map[string][]string{}
+	for _, model := range list.Data {
+		var names []string
+		for _, effort := range model.Efforts {
+			if !slices.Contains(codexAside, effort.Name) {
+				names = append(names, effort.Name)
+			}
+		}
+		levels[model.ID] = levelsNamed(names...)
+	}
 	add := func(id, name string) {
 		name = cut(strings.TrimSpace(name), maxModelName)
 		if name == "" {
@@ -837,7 +860,7 @@ func probeCodex(ctx context.Context, home string, find func() (string, error)) M
 			return
 		}
 		seen[id] = true
-		agent.Models = append(agent.Models, AgentModel{id, name})
+		agent.Models = append(agent.Models, AgentModel{id, name, levels[id]})
 	}
 	// Codex's own default first: a thread on Default runs on it.
 	for _, model := range list.Data {

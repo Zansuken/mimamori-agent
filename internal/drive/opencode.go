@@ -1,6 +1,7 @@
 package drive
 
 import (
+	"bytes"
 	"context"
 	"crypto/rand"
 	_ "embed"
@@ -486,17 +487,21 @@ func (p *openCodeTurn) converse(msg message, images [][]byte) (string, error) {
 		return "", err
 	}
 	// A session keeps the agent and model of its last turn: both are set, and read back.
-	if value, err := p.set(ctx, session, "mode", p.run.agent); err != nil {
+	said, err := p.set(ctx, session, "mode", p.run.agent)
+	if err != nil {
 		return "", err
-	} else if value != p.run.agent {
+	} else if said.now("mode") != p.run.agent {
 		return "", shownError(openCodeLoose)
 	}
 	if msg.model != "default" {
-		if value, err := p.set(ctx, session, "model", msg.model); err != nil {
+		if said, err = p.set(ctx, session, "model", msg.model); err != nil {
 			return "", err
-		} else if value != msg.model {
+		} else if said.now("model") != msg.model {
 			return "", shownError(openCodeNoModel)
 		}
+	}
+	if err := p.think(ctx, session, msg.level, said); err != nil {
+		return "", err
 	}
 	if _, err := os.Stat(p.run.loaded); err != nil {
 		return "", shownError(openCodeLoose)
@@ -532,21 +537,74 @@ func (p *openCodeTurn) converse(msg message, images [][]byte) (string, error) {
 	return end.Reason, err
 }
 
-const openCodeNoModel = "OpenCode did not take this model"
+const (
+	openCodeNoModel = "OpenCode did not take this model"
+	openCodeNoLevel = "OpenCode did not take this thinking level"
+)
 
-// set sets one of the session's options and returns what OpenCode says it now is.
-func (p *openCodeTurn) set(ctx context.Context, session, option, value string) (string, error) {
+// think gives the turn its thinking level, or puts back what the session had before its first one: OpenCode keeps an
+// effort from a turn to the next, and another model starts at its own (seen with 1.19.6). A thread never given a level
+// is asked nothing (decision 0109).
+func (p *openCodeTurn) think(ctx context.Context, session, level string, said openCodeSaid) error {
+	model := said.now("model")
+	p.m.mu.Lock()
+	on, was := p.t.state.LevelModel, p.t.state.LevelWas
+	p.m.mu.Unlock()
+	keep := func(on, was string) {
+		p.m.mu.Lock()
+		defer p.m.mu.Unlock()
+		p.t.state.LevelModel, p.t.state.LevelWas = on, was
+		p.m.save(p.t)
+	}
+	want := level
+	switch {
+	case level != "" && on != model:
+		// Noted before it is set, so that a turn cut short still knows what to put back.
+		keep(model, said.now("effort"))
+	case level == "" && on == "":
+		return nil
+	case level == "":
+		if on == model {
+			want = was
+		}
+	}
+	if want != "" {
+		said, err := p.set(ctx, session, "effort", want)
+		var refusal *acp.Error
+		switch {
+		case errors.As(err, &refusal) || (err == nil && said.now("effort") != want):
+			return shownError(openCodeNoLevel)
+		case err != nil:
+			return err
+		}
+	}
+	if level == "" {
+		keep("", "")
+	}
+	return nil
+}
+
+// openCodeSaid are a session's options as OpenCode says they now are.
+type openCodeSaid []openCodeOption
+
+// now is an option's value, "" when the session has none.
+func (s openCodeSaid) now(option string) string {
+	for _, o := range s {
+		if o.Name == option {
+			return o.Value
+		}
+	}
+	return ""
+}
+
+// set sets one of the session's options and returns what OpenCode says they now are.
+func (p *openCodeTurn) set(ctx context.Context, session, option, value string) (openCodeSaid, error) {
 	var said struct {
-		Options []openCodeOption `json:"configOptions"`
+		Options openCodeSaid `json:"configOptions"`
 	}
 	err := setupCall(ctx, p.client, "session/set_config_option",
 		map[string]string{"sessionId": session, "configId": option, "value": value}, &said)
-	for _, o := range said.Options {
-		if o.Name == option {
-			return o.Value, err
-		}
-	}
-	return "", err
+	return said.Options, err
 }
 
 type openCodeUpdate struct {
@@ -891,6 +949,7 @@ var openCodeAside = regexp.MustCompile(`-(fast|flex|ultrafast|healthcare)$`)
 
 type openCodeModel struct {
 	id, name, released string
+	levels             []string
 }
 
 // openCodeListed reads `opencode models --verbose`: each model's id on a line of its own, then what it is, as JSON.
@@ -906,11 +965,12 @@ func openCodeListed(out []byte) []openCodeModel {
 				continue
 			}
 			var v struct {
-				Name     string `json:"name"`
-				Released string `json:"release_date"`
+				Name     string          `json:"name"`
+				Released string          `json:"release_date"`
+				Variants json.RawMessage `json:"variants"`
 			}
 			if json.Unmarshal([]byte(block.String()), &v) == nil {
-				models = append(models, openCodeModel{id, v.Name, v.Released})
+				models = append(models, openCodeModel{id, v.Name, v.Released, levelsNamed(keys(v.Variants)...)})
 			}
 			id = ""
 			block.Reset()
@@ -919,6 +979,26 @@ func openCodeListed(out []byte) []openCodeModel {
 		}
 	}
 	return models
+}
+
+// keys are an object's, in the order they were written.
+func keys(raw json.RawMessage) []string {
+	decoder := json.NewDecoder(bytes.NewReader(raw))
+	if start, err := decoder.Token(); err != nil || start != json.Delim('{') {
+		return nil
+	}
+	var names []string
+	for decoder.More() {
+		name, err := decoder.Token()
+		var value json.RawMessage
+		if err != nil || decoder.Decode(&value) != nil {
+			return names
+		}
+		if text, ok := name.(string); ok {
+			names = append(names, text)
+		}
+	}
+	return names
 }
 
 // openCodeModels are twenty of what OpenCode lists, which may be hundreds: the member's own first, then those of the
@@ -951,7 +1031,7 @@ func openCodeModels(listed []openCodeModel, mine string) []AgentModel {
 			continue
 		}
 		seen[m.id] = true
-		models = append(models, AgentModel{m.id, name})
+		models = append(models, AgentModel{m.id, name, m.levels})
 	}
 	return models
 }

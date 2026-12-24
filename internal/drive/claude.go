@@ -5,6 +5,8 @@ import (
 	"encoding/json"
 	"os"
 	"os/exec"
+	"slices"
+	"strings"
 
 	"github.com/Zansuken/mimamori-agent/internal/floor"
 )
@@ -28,6 +30,10 @@ func (d claude) turn(t *thread, msg message, dir string) (string, string) {
 	args := []string{"--print", "--output-format", "stream-json", "--verbose"}
 	if msg.model != "default" {
 		args = append(args, "--model", msg.model)
+	}
+	// Only a level the machine reported for the model comes this far: Claude Code ignores any other without a word.
+	if msg.level != "" {
+		args = append(args, "--effort", msg.level)
 	}
 	args = append(args, "--permission-mode", claudeMode(msg.mode), "--input-format", "stream-json", "--permission-prompt-tool", "stdio")
 	if os.Geteuid() != 0 {
@@ -57,7 +63,7 @@ func (d claude) turn(t *thread, msg message, dir string) (string, string) {
 		return StatusFailed, noImage
 	}
 	cmd := exec.Command(path, args...)
-	cmd.Dir, cmd.Env = dir, append(os.Environ(), DrivenEnv+"="+t.id)
+	cmd.Dir, cmd.Env = dir, claudeEnv(msg.level, DrivenEnv+"="+t.id)
 	var listen *listener
 	out, exited, status, failure := m.launch(t, cmd, "Claude Code", func() {
 		t.live = msg.mode
@@ -111,6 +117,21 @@ func (d claude) turn(t *thread, msg message, dir string) (string, string) {
 		return StatusFailed, exitFailure("claude", waitErr)
 	}
 	return StatusFailed, noResultError
+}
+
+// effortVar is the variable by which a machine sets how hard Claude Code thinks: it wins over --effort.
+const effortVar = "CLAUDE_CODE_EFFORT_LEVEL"
+
+// claudeEnv is a driven turn's environment: the machine's own, without effortVar when the turn has a level.
+func claudeEnv(level string, more ...string) []string {
+	env := os.Environ()
+	if level != "" {
+		env = slices.DeleteFunc(env, func(v string) bool {
+			name, _, _ := strings.Cut(v, "=")
+			return strings.EqualFold(name, effortVar)
+		})
+	}
+	return append(env, more...)
 }
 
 // sessionNamed is the session a line of the stream says it belongs to.

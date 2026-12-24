@@ -31,6 +31,22 @@ func TestAgentsMatchTheContract(t *testing.T) {
 		"agents-grok": {Agent: "grok", Installed: true, Version: &grok, SignedIn: &yes, Models: []drive.AgentModel{
 			{ID: "grok-4.7", Name: "grok-4.7"}, {ID: "grok-mini", Name: "grok-mini"}}},
 	} {
+		check(t, file, first, second)
+	}
+	// The levels of the models that take some (decision 0109).
+	levels := []string{"low", "medium", "high", "xhigh", "max"}
+	version := "2.1.358"
+	check(t, "agents-levels", drive.MachineAgent{Agent: "claude-code", Installed: true, Version: &version, Models: []drive.AgentModel{
+		{ID: "default", Name: "Default", Levels: levels}, {ID: "opus", Name: "Opus", Levels: levels},
+		{ID: "sonnet", Name: "Sonnet", Levels: levels}, {ID: "haiku", Name: "Haiku"}}},
+		drive.MachineAgent{Agent: "opencode", Installed: true, Version: &openCode, SignedIn: &yes, Models: []drive.AgentModel{
+			{ID: "opencode/deepseek-v4.1-flash-free", Name: "DeepSeek V4.1 Flash", Levels: []string{"low", "high", "max"}},
+			{ID: "opencode/big-pickle", Name: "Big Pickle"}}})
+}
+
+func check(t *testing.T, file string, first, second drive.MachineAgent) {
+	t.Helper()
+	{
 		got, err := json.Marshal(NewAgents([]drive.MachineAgent{first, second}))
 		if err != nil {
 			t.Fatal(err)

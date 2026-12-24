@@ -103,7 +103,9 @@ func playCodex(record string) int {
 		case "model/list":
 			answer(`{"data":[` +
 				`{"id":"gpt-6.2-sol","displayName":"GPT-6.2-Sol","hidden":false,"isDefault":false},` +
-				`{"id":"gpt-6.3-astra","displayName":"GPT-6.3-Astra","hidden":false,"isDefault":true},` +
+				`{"id":"gpt-6.3-astra","displayName":"GPT-6.3-Astra","hidden":false,"isDefault":true,"supportedReasoningEfforts":[` +
+				`{"reasoningEffort":"low","description":"Fast"},{"reasoningEffort":"medium"},{"reasoningEffort":"high"},{"reasoningEffort":"xhigh"},` +
+				`{"reasoningEffort":"max"},{"reasoningEffort":"ultra"},{"reasoningEffort":"persistent"}]},` +
 				`{"id":"secret-preview","displayName":"Hidden","hidden":true,"isDefault":false},` +
 				`{"id":"not an id","displayName":"Odd","hidden":false,"isDefault":false}],"nextCursor":null}`)
 		case "thread/start":
@@ -486,7 +488,7 @@ func TestProbeCodex(t *testing.T) {
 	if !codex.Installed || codex.Version == nil || *codex.Version != "0.179.0" || codex.SignedIn == nil || !*codex.SignedIn {
 		t.Errorf("codex %+v", codex)
 	}
-	want := []AgentModel{{"gpt-6.3-astra", "GPT-6.3-Astra"}, {"gpt-6.2-sol", "GPT-6.2-Sol"}}
+	want := []AgentModel{{ID: "gpt-6.3-astra", Name: "GPT-6.3-Astra", Levels: []string{"low", "medium", "high", "xhigh", "max"}}, {ID: "gpt-6.2-sol", Name: "GPT-6.2-Sol"}}
 	if fmt.Sprint(codex.Models) != fmt.Sprint(want) {
 		t.Errorf("models %+v", codex.Models)
 	}

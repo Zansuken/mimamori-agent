@@ -62,6 +62,8 @@ type Command struct {
 	Text  string
 	Model string
 	Mode  string
+	// Level is how hard a thread-start's or a thread-send's turn thinks, "" for the agent's own (decision 0109).
+	Level string
 	// Images are the prompt's or the text's, by reference; nil for none.
 	Images []drive.Image
 	// Approval, Approve and Always are a thread-answer's: which request, whether it may go ahead, and whether the commands
@@ -326,6 +328,7 @@ func parseThreadCommand(kind, text string) (Command, error) {
 		Text     *string `json:"text"`
 		Model    *string `json:"model"`
 		Mode     *string `json:"mode"`
+		Level    *string `json:"level"`
 		Seq      *int    `json:"seq"`
 		Rev      *int    `json:"rev"`
 		Gone     *bool   `json:"gone"`
@@ -392,6 +395,15 @@ func parseThreadCommand(kind, text string) (Command, error) {
 	}[kind]
 	if v.Images != nil && kind != "thread-start" && kind != "thread-send" {
 		return Command{}, errors.New("a field of another command")
+	}
+	if v.Level != nil {
+		if kind != "thread-start" && kind != "thread-send" {
+			return Command{}, errors.New("a field of another command")
+		}
+		if !drive.ValidLevel(*v.Level) {
+			return Command{}, errors.New("not a thinking level")
+		}
+		cmd.Level = *v.Level
 	}
 	if (v.Agent != nil || v.Resume != nil) && kind != "thread-start" {
 		return Command{}, errors.New("a field of another command")

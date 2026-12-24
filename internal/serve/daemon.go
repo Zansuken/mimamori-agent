@@ -684,14 +684,14 @@ func runThreadCommand(opts Options, threads *drive.Manager, command Command) {
 	case "thread-start":
 		opts.Log("thread %s: start", command.Thread)
 		if command.Session != "" {
-			threads.StartSession(command.Thread, command.Path, command.Session, command.Text, command.Model, command.Mode, command.Images...)
+			threads.At(command.Level).StartSession(command.Thread, command.Path, command.Session, command.Text, command.Model, command.Mode, command.Images...)
 			break
 		}
 		if command.From != "" {
-			threads.StartFrom(command.Agent, command.Thread, command.Path, command.Base, command.Text, command.Model, command.Mode, command.Images...)
+			threads.At(command.Level).StartFrom(command.Agent, command.Thread, command.Path, command.Base, command.Text, command.Model, command.Mode, command.Images...)
 			break
 		}
-		threads.StartAgent(command.Agent, command.Thread, command.Path, command.Worktree, command.Text, command.Model, command.Mode, command.Images...)
+		threads.At(command.Level).StartAgent(command.Agent, command.Thread, command.Path, command.Worktree, command.Text, command.Model, command.Mode, command.Images...)
 	case "thread-fetch":
 		opts.Log("thread %s: fetch", command.Thread)
 		threads.Fetch(command.ID, command.Thread, command.Path, command.Branch, command.Base)
@@ -700,7 +700,7 @@ func runThreadCommand(opts Options, threads *drive.Manager, command Command) {
 		threads.PushOnce(command.ID, command.Thread, command.Branch, command.Message)
 	case "thread-send":
 		opts.Log("thread %s: send", command.Thread)
-		threads.SendOnce(command.ID, command.Thread, command.Text, command.Model, command.Mode, command.Images...)
+		threads.At(command.Level).SendOnce(command.ID, command.Thread, command.Text, command.Model, command.Mode, command.Images...)
 	case "thread-stop":
 		opts.Log("thread %s: stop", command.Thread)
 		threads.StopOnce(command.ID, command.Thread)
