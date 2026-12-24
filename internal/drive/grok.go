@@ -91,26 +91,27 @@ func grokEnv(more ...string) []string {
 
 const grokPluginName = "mimamori-gate-"
 
-var grokPluginLock sync.Mutex
+// gateLock guards the folders below: two first turns at once would each make one, or read the other's half-written file.
+var gateLock sync.Mutex
+
+// gateDir is the folder of own whose name starts with prefix, else a new one under a name no one can guess: a loaded
+// session keeps the folders it was created with. Called with gateLock held.
+func gateDir(own, prefix string) string {
+	entries, _ := os.ReadDir(own)
+	for _, e := range entries {
+		if e.IsDir() && strings.HasPrefix(e.Name(), prefix) {
+			return filepath.Join(own, e.Name())
+		}
+	}
+	return filepath.Join(own, prefix+newAskID()[:16])
+}
 
 // grokPlugin writes the plugin that holds the gate. Its folder is made once per machine under a name no one can guess:
 // a loaded session keeps the plugin folders it was created with.
 func grokPlugin(home string) (string, error) {
-	// Two first turns at once would each make a folder, or read the other's half-written file.
-	grokPluginLock.Lock()
-	defer grokPluginLock.Unlock()
-	own := filepath.Join(credentials.Dir(home), "agents", "grok")
-	dir := ""
-	entries, _ := os.ReadDir(own)
-	for _, e := range entries {
-		if e.IsDir() && strings.HasPrefix(e.Name(), grokPluginName) {
-			dir = filepath.Join(own, e.Name())
-			break
-		}
-	}
-	if dir == "" {
-		dir = filepath.Join(own, grokPluginName+newAskID()[:16])
-	}
+	gateLock.Lock()
+	defer gateLock.Unlock()
+	dir := gateDir(filepath.Join(credentials.Dir(home), "agents", "grok"), grokPluginName)
 	program, err := os.Executable()
 	if err != nil {
 		return "", err
@@ -698,9 +699,9 @@ func grokRequest(input map[string]any, title string, masker *mask.Masker) string
 }
 
 // agentOwn are the folders and files that decide how an agent, or git, runs: a change there is asked for even where
-// edits are accepted (Grok, OpenCode and Pi).
+// edits are accepted (Grok, OpenCode, Pi and Antigravity). agy reads `.agents` by the three names after it too.
 var agentOwn = []string{".git", ".grok", ".claude", ".cursor", ".agents", ".codex", ".mcp.json", ".opencode",
-	"opencode.json", "opencode.jsonc", ".pi"}
+	"opencode.json", "opencode.jsonc", ".pi", ".agent", "_agents", "_agent"}
 
 // inProject says whether an edit of these files stays in the thread's folder and out of the folders above, both by the
 // name it was given and by where that really goes.
@@ -723,26 +724,67 @@ func inProject(files []string, dir string) bool {
 				return false
 			}
 		}
-		// A file not yet written has no links to follow: its folder's are.
-		rest := ""
-		for {
-			real, err := filepath.EvalSymlinks(file)
-			if err == nil {
-				file = filepath.Join(real, rest)
-				break
-			}
-			parent := filepath.Dir(file)
-			if !errors.Is(err, os.ErrNotExist) || parent == file {
-				return false
-			}
-			file, rest = parent, filepath.Join(filepath.Base(file), rest)
+		real, ok := goesTo(file)
+		if !ok {
+			return false
 		}
-		within, ok := ordinary(file, root)
+		within, ok := ordinary(real, root)
 		if !ok || !unlinked(root, within) {
 			return false
 		}
 	}
 	return true
+}
+
+// goesTo is where file really goes, its links followed. A file not yet written has none to follow: its folder's are.
+func goesTo(file string) (string, bool) {
+	rest := ""
+	for {
+		real, err := filepath.EvalSymlinks(file)
+		if err == nil {
+			return filepath.Join(real, rest), true
+		}
+		parent := filepath.Dir(file)
+		if !errors.Is(err, os.ErrNotExist) || parent == file {
+			return "", false
+		}
+		file, rest = parent, filepath.Join(filepath.Base(file), rest)
+	}
+}
+
+// guarded says whether a write of file may land in one of agentOwn: by its name, by where it really goes, or through a
+// link or a junction that hides where. A file in the thread's folder must be ordinary (inProject); one elsewhere must
+// name none of them and go through no link. Antigravity's gate asks about these, and leaves the rest to agy.
+func guarded(file, dir string) bool {
+	if inProject([]string{file}, dir) {
+		return false
+	}
+	named := strings.Split(filepath.ToSlash(file), "/")
+	if !filepath.IsAbs(file) || slices.Contains(named, "..") {
+		return true
+	}
+	under := func(root string) bool {
+		within, err := filepath.Rel(root, file)
+		return err == nil && filepath.IsLocal(within)
+	}
+	root, err := filepath.EvalSymlinks(dir)
+	if err != nil || under(dir) || under(root) {
+		return true
+	}
+	real, ok := goesTo(file)
+	if !ok || slices.ContainsFunc(named, owns) || slices.ContainsFunc(strings.Split(filepath.ToSlash(real), "/"), owns) {
+		return true
+	}
+	top := filepath.VolumeName(real) + string(filepath.Separator)
+	within, err := filepath.Rel(top, real)
+	return err != nil || !unlinked(top, within)
+}
+
+// owns says whether a part of a path is one of agentOwn. Windows reads a name with a trailing dot or space, or followed
+// by a stream's name, as the name itself.
+func owns(part string) bool {
+	name, _, _ := strings.Cut(strings.ToLower(part), ":")
+	return slices.Contains(agentOwn, strings.TrimRight(name, ". "))
 }
 
 // ordinary is the file's place under root, and whether it is one and in none of agentOwn.
@@ -751,11 +793,8 @@ func ordinary(file, root string) (string, bool) {
 	if err != nil || !filepath.IsLocal(within) {
 		return "", false
 	}
-	for _, part := range strings.Split(filepath.ToSlash(strings.ToLower(within)), "/") {
-		// Windows reads a name with a trailing dot or space as the name without it.
-		if slices.Contains(agentOwn, strings.TrimRight(part, ". ")) {
-			return "", false
-		}
+	if slices.ContainsFunc(strings.Split(filepath.ToSlash(within), "/"), owns) {
+		return "", false
 	}
 	return within, true
 }

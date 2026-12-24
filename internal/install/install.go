@@ -653,6 +653,9 @@ func shellWord(path, goos string) string {
 	return `"` + escaped + `"`
 }
 
+// ShellWord is shellWord for a hook another package writes (decision 0078, MIM-189).
+func ShellWord(path, goos string) string { return shellWord(path, goos) }
+
 func treeMatches(dir string, files map[string][]byte) bool {
 	for path, want := range files {
 		got, err := os.ReadFile(filepath.Join(dir, filepath.FromSlash(path)))

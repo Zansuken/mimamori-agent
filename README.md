@@ -224,11 +224,18 @@ lists a pull request, reads no comment, writes nothing on GitHub, and keeps and 
 
 An Antigravity thread runs your own `agy`, signed in as you, through its ACP server: one `agy acp` process per turn
 (decision 0078). `mima` never reads or relays your Google credential; sign in with `agy acp --login`. It drives agy in
-two modes: Accept edits, where agy changes files in the project and the system's temporary folder without asking and asks before a
-command or a change elsewhere, and Plan. What agy asks shows in the thread with Approve and Deny, for that one time; your own
-agy permission rules still apply, so a command you allowed there does not ask. A denial ends its turn. A mode you change
-during a turn applies from your next message. Stop asks agy to cancel, then kills its process tree after 2 seconds. The
-service starts agy with `MIMAMORI_THREAD`, the thread's id, so the hook reports the thread and not a second session.
+two modes: Accept edits, where agy may change files in the project and the system's temporary folder without asking and
+asks before a command or a change elsewhere, and Plan. What agy asks shows in the thread with Approve and Deny, for that
+one time; your own agy permission rules still apply, so a command you allowed there does not ask. A denial ends its turn.
+A mode you change during a turn applies from your next message. Stop asks agy to cancel, then kills its process tree
+after 2 seconds. The service starts agy with `MIMAMORI_THREAD`, the thread's id, so the hook reports the thread and not a
+second session.
+
+agy writes by itself most of what decides how an agent runs, so `mima` makes it ask (see the list below): each turn's
+`agy acp` is given a folder of `mima`'s, from `~/.mimamori`, whose hook answers for that process only. Before it sends
+your message, it sends a line starting `mimamori-check` that the hook ends before the model: if the hook doesn't end it,
+your message doesn't run. agy keeps that line in its conversation. Nothing is written in your agy settings or in the
+project. Tried on Windows with agy 1.6.4.
 
 An OpenCode thread runs your own `opencode`, signed in as you, through ACP: one `opencode acp` process per turn
 (decision 0107). `mima` never reads or relays your credentials; sign in with `opencode auth login`. It has four modes:
@@ -239,9 +246,9 @@ writes nothing in your settings or the project's. What your own settings deny st
 one time, and a denial ends the turn. Subagents, questions, slash commands and usage are not offered. A teammate can read
 a shared thread but not act on it, as OpenCode's terms keep your account to you.
 
-Where edits are accepted for OpenCode, Pi or Grok, a change to what decides how an agent or git runs (`.git`,
-`.claude`, `.opencode`, `.pi`, `.mcp.json`, `opencode.json` and the like) is still asked for, and one that reaches them
-through a link is asked for or refused.
+Where edits are accepted for Antigravity, OpenCode, Pi or Grok, a change to what decides how an agent or git runs
+(`.git`, `.claude`, `.agents`, `.opencode`, `.pi`, `.mcp.json`, `opencode.json` and the like) is still asked for, and one
+that reaches them through a link is asked for or refused.
 
 A Grok thread runs your own `grok`, signed in as you, through ACP: one `grok agent stdio` process per turn (decision
 0108). `mima` never reads or relays your credentials; sign in with `grok login`. It has four modes: Ask each time,

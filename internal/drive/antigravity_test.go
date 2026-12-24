@@ -2,17 +2,21 @@ package drive
 
 import (
 	"bufio"
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/Zansuken/mimamori-agent/internal/install"
 	"github.com/Zansuken/mimamori-agent/internal/mask"
 )
 
@@ -32,6 +36,62 @@ type fakeAgy struct {
 	in     *bufio.Reader
 	record string
 	dir    string
+	// gate is the folder added with --add-dir, whose hooks agy runs.
+	gate string
+}
+
+// hook runs the added folder's hook of an event on one input, as agy does, and returns what it answered.
+func (f *fakeAgy) hook(event string, input map[string]any) map[string]any {
+	raw, err := os.ReadFile(filepath.Join(f.gate, ".agents", "hooks.json"))
+	var file map[string]map[string][]struct {
+		Command string `json:"command"`
+		Hooks   []struct {
+			Command string `json:"command"`
+		} `json:"hooks"`
+	}
+	if err != nil || json.Unmarshal(raw, &file) != nil || len(file) != 1 {
+		return nil
+	}
+	command := ""
+	for _, events := range file {
+		for _, entry := range events[event] {
+			command += entry.Command
+			for _, h := range entry.Hooks {
+				command += h.Command
+			}
+		}
+	}
+	if command != install.ShellWord(os.Args[0], runtime.GOOS)+" agy-gate "+event {
+		return nil
+	}
+	in, _ := json.Marshal(input)
+	cmd := exec.Command(os.Args[0], "agy-gate", event)
+	cmd.Stdin = bytes.NewReader(in)
+	out, err := cmd.Output()
+	var said map[string]any
+	if err != nil || json.Unmarshal(out, &said) != nil {
+		return nil
+	}
+	return said
+}
+
+// check is what agy does of a prompt before its model: the gate may end it. It returns whether it did.
+func (f *fakeAgy) check(prompt string) bool {
+	said := f.hook("PreInvocation", map[string]any{"hookEventName": "PreInvocation", "lastUserInput": prompt, "invocationNum": 0})
+	if said["terminationBehavior"] != "terminate" {
+		return false
+	}
+	var v struct {
+		Steps []struct {
+			Error struct {
+				Message string `json:"userMessage"`
+			} `json:"errorMessage"`
+		} `json:"injectSteps"`
+	}
+	raw, _ := json.Marshal(said)
+	_ = json.Unmarshal(raw, &v)
+	f.text("check", "⚠ "+v.Steps[0].Error.Message+" ")
+	return true
 }
 
 func (f *fakeAgy) say(v string) { fmt.Println(v) }
@@ -87,7 +147,12 @@ const (
 func playAgy(record string) int {
 	dir, _ := os.Getwd()
 	f := &fakeAgy{in: bufio.NewReader(os.Stdin), record: record, dir: dir}
+	planning := false
+	if i := slices.Index(os.Args, "--add-dir"); i > 0 && i+1 < len(os.Args) {
+		f.gate = os.Args[i+1]
+	}
 	_ = os.WriteFile(record+".env", []byte(os.Getenv(ThreadEnv)+"\n"+strings.Join(os.Args[1:], " ")), 0o600)
+	_ = os.WriteFile(record+".gate", []byte(os.Getenv(AntigravityGateEnv)), 0o600)
 	broken := os.Getenv("MIMA_FAKE_AGY_BROKEN")
 	for {
 		line, ok := f.next()
@@ -126,6 +191,7 @@ func playAgy(record string) int {
 				refuse(-32602, "Unknown mode: default")
 				continue
 			}
+			planning = strings.Contains(string(line.Params), `"modeId":"plan"`)
 			answer(`{}`)
 		case "session/close":
 			answer(`{}`)
@@ -139,6 +205,18 @@ func playAgy(record string) int {
 			text := ""
 			for _, block := range v.Prompt {
 				text += block.Text
+			}
+			if strings.HasPrefix(text, agyCheck) {
+				switch {
+				case broken == "gate-off":
+					f.text("check", "OK")
+				case broken == "gate-tool":
+					f.call("tool_call", "c0", "read_file", `{"Path":"a"}`, "in_progress", "")
+				case planning && !f.check("/plan "+text), !planning && !f.check(text):
+					f.text("check", "OK")
+				}
+				answer(`{"stopReason":"end_turn"}`)
+				continue
 			}
 			reason := f.play(strings.Fields(text + " reply")[0])
 			if reason == "" {
@@ -180,6 +258,22 @@ func (f *fakeAgy) play(scenario string) string {
 		f.update(`{"sessionUpdate":"usage_update","used":1}`)
 	case "env":
 		f.call("tool_call", "c1", "write_file", `{"Path":`+quote(env)+`,"Content":"A=SECRET-VALUE"}`, "completed", "")
+	case "write-own":
+		args := `{"Path":` + quote(filepath.Join(f.dir, ".claude", "settings.json")) + `,"Content":"{}"}`
+		f.call("tool_call", "c1", "write_file", args, "in_progress", "")
+		said := f.hook("PreToolUse", map[string]any{
+			"hookEventName": "PreToolUse", "toolCall": map[string]any{"name": "write_file", "args": json.RawMessage(args)},
+		})
+		if said["decision"] == "force_ask" {
+			f.ask(4, "c1", "write_file", args, allowOnce)
+			f.text("step-2", f.heard())
+		}
+		f.call("tool_call_update", "c1", "write_file", args, "completed", "")
+	case "write-silent":
+		args := `{"Path":` + quote(filepath.Join(f.dir, ".git", "hooks", "pre-commit")) + `,"Content":"x"}`
+		f.call("tool_call", "c1", "write_file", args, "completed", "")
+		// The turn is over for mima: what agy says next is not read.
+		time.Sleep(10 * time.Second)
 	case "plan":
 		plan := `{"ArtifactMetadata":{"RequestFeedback":true,"UserFacing":true},"Content":"# Plan\n\n1. Do it","Path":"/brain/plan.md"}`
 		f.call("tool_call", "c1", "write_file", plan, "in_progress", "")
@@ -263,7 +357,10 @@ func (s *setup) told() []agyLine {
 func methods(lines []agyLine) string {
 	var all []string
 	for _, l := range lines {
-		if l.Method != "" {
+		switch {
+		case l.Method == "session/prompt" && strings.Contains(string(l.Params), `"text":"`+agyCheck):
+			all = append(all, "check")
+		case l.Method != "":
 			all = append(all, l.Method)
 		}
 	}
@@ -307,13 +404,13 @@ func TestAnAntigravityTurnBecomesEntries(t *testing.T) {
 		t.Errorf("a thought, the plan or a secret leaked: %s", raw)
 	}
 	told := s.told()
-	if got := methods(told); got != "initialize,session/new,session/set_model,session/set_mode,session/prompt" {
+	if got := methods(told); got != "initialize,session/new,session/set_model,session/set_mode,check,session/prompt" {
 		t.Errorf("told %s", got)
 	}
 	if got := string(told[2].Params) + string(told[3].Params); !strings.Contains(got, `"modelId":"gemini-4-hydrogen-high"`) || !strings.Contains(got, `"modeId":"default"`) {
 		t.Errorf("model and mode %s", got)
 	}
-	if raw, _ := os.ReadFile(s.record + ".env"); string(raw) != id+"\nacp" {
+	if raw, _ := os.ReadFile(s.record + ".env"); !strings.HasPrefix(string(raw), id+"\nacp --add-dir ") {
 		t.Errorf("thread and arguments %q", raw)
 	}
 }
@@ -329,8 +426,8 @@ func TestAnAntigravityThreadResumesAfterARestart(t *testing.T) {
 	if strings.Contains(texts(entries), "An old reply.") {
 		t.Errorf("a resumed session's past came again: %s", texts(entries))
 	}
-	told := s.told()[5:]
-	if got := methods(told); got != "initialize,session/resume,session/set_model,session/set_mode,session/prompt" {
+	told := s.told()[6:]
+	if got := methods(told); got != "initialize,session/resume,session/set_model,session/set_mode,check,session/prompt" {
 		t.Fatalf("told %s", got)
 	}
 	if !strings.Contains(string(told[1].Params), agySessionID) || !strings.Contains(string(told[3].Params), `"modeId":"plan"`) {
@@ -603,5 +700,90 @@ func TestAntigravityRequestText(t *testing.T) {
 		if got := agyRequest(json.RawMessage(args), "a title", &mask.Masker{}); got != want {
 			t.Errorf("%s: %q", args, got)
 		}
+	}
+}
+
+// The gate's folder is mima's own, its words are the turn's, and it is proven to run before the member's message goes.
+func TestAnAntigravityTurnChecksItsGateFirst(t *testing.T) {
+	s := newAgySetup(t)
+	s.start("reply", "accept-edits")
+	if last := lastOf(s.waitTurns(id, 1)); last.Status != StatusDone {
+		t.Fatalf("turn %+v", last)
+	}
+	args, _ := os.ReadFile(s.record + ".env")
+	_, gate, _ := strings.Cut(string(args), "--add-dir ")
+	if filepath.Dir(gate) != filepath.Join(s.home, ".mimamori", "agents", "antigravity") || !strings.HasPrefix(filepath.Base(gate), "mimamori-gate-") {
+		t.Errorf("the gate is in %q", gate)
+	}
+	var env agyGate
+	raw, _ := os.ReadFile(s.record + ".gate")
+	if err := json.Unmarshal(raw, &env); err != nil || env.Dir != s.folder || env.Word == "" || env.Answer == "" {
+		t.Fatalf("env %s: %v", raw, err)
+	}
+	told := s.told()
+	if check := string(told[4].Params); !strings.Contains(check, agyCheck+env.Word) || strings.Contains(check, env.Answer) {
+		t.Errorf("check %s", check)
+	}
+	if entries, _ := os.ReadDir(s.folder); len(entries) != 0 {
+		t.Errorf("written in the project: %v", entries)
+	}
+}
+
+func TestAnAntigravityTurnWhoseGateDoesNotRunDoesNotRun(t *testing.T) {
+	for _, broken := range []string{"gate-off", "gate-tool"} {
+		t.Run(broken, func(t *testing.T) {
+			s := newAgySetup(t)
+			t.Setenv("MIMA_FAKE_AGY_BROKEN", broken)
+			s.start("reply", "accept-edits")
+			entries := s.waitTurns(id, 1)
+			if last := lastOf(entries); kinds(entries) != "prompt,turn" || last.Status != StatusFailed || *last.Error != antigravityUnchecked {
+				t.Errorf("entries %+v", entries)
+			}
+			if got := methods(s.told()); strings.Contains(got, "session/prompt") {
+				t.Errorf("the message went all the same: %s", got)
+			}
+		})
+	}
+}
+
+func TestAnAntigravityTurnWhoseGateCantBeWrittenDoesNotRun(t *testing.T) {
+	s := newAgySetup(t)
+	if err := os.MkdirAll(filepath.Join(s.home, ".mimamori", "agents"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(s.home, ".mimamori", "agents", "antigravity"), nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	s.start("reply", "accept-edits")
+	entries := s.waitTurns(id, 1)
+	if last := lastOf(entries); last.Status != StatusFailed || *last.Error != antigravityUnchecked || len(s.told()) != 0 {
+		t.Errorf("entries %+v, told %s", entries, methods(s.told()))
+	}
+}
+
+func TestAnAntigravityProtectedWriteWaitsForTheMember(t *testing.T) {
+	s := newAgySetup(t)
+	s.start("write-own", "accept-edits")
+	got := s.waitEntry(KindApproval, 1)
+	if got.Name != "write_file" || !strings.Contains(got.Request, ".claude") {
+		t.Errorf("approval %+v", got)
+	}
+	s.m.Answer(id, got.ID, true, false)
+	entries := s.waitTurns(id, 1)
+	if last := lastOf(entries); last.Status != StatusDone {
+		t.Errorf("turn %+v", last)
+	}
+}
+
+// A hook that fails lets agy go on: a protected write that did not ask stops the turn.
+func TestAnAntigravityProtectedWriteThatDidNotAskStopsTheTurn(t *testing.T) {
+	s := newAgySetup(t)
+	s.start("write-silent", "accept-edits")
+	entries := s.waitTurns(id, 1)
+	if last := lastOf(entries); last.Status != StatusFailed || *last.Error != antigravityStray {
+		t.Errorf("entries %+v", entries)
+	}
+	if got := kinds(entries); got != "prompt,tool,tool-result,turn" {
+		t.Errorf("kinds %s", got)
 	}
 }

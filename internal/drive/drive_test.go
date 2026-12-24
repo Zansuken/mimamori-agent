@@ -44,6 +44,9 @@ func TestMain(m *testing.M) {
 	if record := os.Getenv("MIMA_FAKE_PI"); record != "" {
 		os.Exit(playPi(record))
 	}
+	if len(os.Args) == 3 && os.Args[1] == "agy-gate" {
+		os.Exit(AntigravityGate(os.Getenv(AntigravityGateEnv), os.Args[2], os.Stdin, os.Stdout))
+	}
 	if len(os.Args) == 2 && os.Args[1] == "grok-gate" {
 		os.Exit(GrokGate(os.Getenv(GrokGateEnv), os.Stdin, os.Stdout))
 	}

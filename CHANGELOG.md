@@ -2,6 +2,16 @@
 
 What each `mima` release changes in what leaves the machine, and how it behaves.
 
+## 0.1.31
+
+- **Antigravity asks before it changes what decides how an agent runs (MIM-189, decision 0078).** In "Accept edits", agy
+  asked for `.git` by itself but wrote `.claude`, `.cursor`, `.agents`, `.mcp.json` and the like without a word. Now a
+  driven thread asks for each, also through a link or a junction. `.agent`, `_agents` and `_agent`, which agy reads as
+  `.agents`, are asked for too, by Antigravity, Grok, OpenCode and Pi. How it behaves: each turn's `agy acp` is given a
+  hook of `mima`'s, for that process only. Before your message, `mima` sends a line that the hook ends before the model,
+  and your message doesn't run if it doesn't. That line stays in agy's conversation, and `mima hook` counts it as no
+  turn of yours. Nothing is written in your agy settings or in the project, and nothing more leaves the machine.
+
 ## 0.1.30 (2026-12-24)
 
 - **The first OpenCode turn on a machine gets the time to install (MIM-114).** OpenCode installs the packages its

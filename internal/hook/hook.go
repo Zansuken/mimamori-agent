@@ -56,6 +56,8 @@ type Options struct {
 	Thread string
 	// Driven is MIMAMORI_DRIVEN, set on a driven Claude Code turn, whose session is the thread's id already.
 	Driven string
+	// Check is the line `mima serve` sends a driven Antigravity turn to check its gate (MIM-189), or empty.
+	Check string
 }
 
 // Run handles one hook call. It never returns an error: the agent must not notice Mimamori.
@@ -77,6 +79,10 @@ func queue(opts Options) {
 	now := opts.Now()
 	ev, ok, err := event.Map(raw, opts.Via, now, opts.NewID)
 	if err != nil {
+		return
+	}
+	// The check of a driven turn is no prompt of the member's: it starts no turn and ends none.
+	if opts.Check != "" && (ev.Kind == "prompt-submit" || ev.Kind == "stop") && event.AgyPromptHolds(raw, opts.Check) {
 		return
 	}
 	// Codex's PostModelRequest is no event: it only carries a model request's usage (MIM-32), held below.

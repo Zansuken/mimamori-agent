@@ -20,7 +20,9 @@ import (
 
 // Antigravity (MIM-77, decision 0078), driven through the ACP server of the member's own `agy`: one `agy acp` process
 // per turn. agy chooses its session's id, which the thread's state keeps; its hook is told the thread's through
-// ThreadEnv. What agy must ask for becomes an approval, and only the member's answer lets it go ahead.
+// ThreadEnv. What agy must ask for becomes an approval, and only the member's answer lets it go ahead. A hook of mima's
+// makes it ask before a write that decides what runs later (antigravity_gate.go): that it runs is checked before each
+// prompt, and such a write that did not ask stops the turn.
 
 // ThreadEnv names the thread to agy's hook: `mima hook` reports it as the session.
 const ThreadEnv = "MIMAMORI_THREAD"
@@ -39,6 +41,8 @@ const (
 	antigravityNoResult  = "Antigravity ended without a result"
 	antigravityProtocol  = "This version of Antigravity speaks another protocol than this mima"
 	antigravityNoMode    = "Antigravity has no such permission mode"
+	antigravityUnchecked = "Mimamori couldn't check that Antigravity asks before changing protected files, so your message didn't run. Check that Antigravity and mima are up to date on this machine."
+	antigravityStray     = "Antigravity changed a protected file without asking, so the turn was stopped. Look at that change before you go on."
 )
 
 type antigravity struct{ m *Manager }
@@ -151,10 +155,21 @@ func (d antigravity) turn(t *thread, msg message, dir string) (string, string) {
 		m.opts.Log("thread %s: an image was not downloaded: %v", t.id, err)
 		return StatusFailed, noImage
 	}
-	cmd := exec.Command(agy, "acp")
+	gate, err := agyGateFolder(m.opts.Home)
+	if err != nil {
+		m.opts.Log("thread %s: the Antigravity gate was not written: %v", t.id, err)
+		return StatusFailed, antigravityUnchecked
+	}
+	word, answer := newAskID(), "mimamori:"+newAskID()
+	env, _ := json.Marshal(agyGate{Dir: dir, Word: word, Answer: answer})
+	// The gate's folder is added to this process only: nothing is written in agy's settings or in the project.
+	cmd := exec.Command(agy, "acp", "--add-dir", gate)
 	cmd.Dir = dir
-	cmd.Env = append(os.Environ(), ThreadEnv+"="+t.id)
-	play := &antigravityTurn{m: m, t: t, dir: dir, model: msg.model, calls: map[string]*agyCall{}}
+	cmd.Env = append(os.Environ(), ThreadEnv+"="+t.id, AntigravityGateEnv+"="+string(env))
+	play := &antigravityTurn{
+		m: m, t: t, dir: dir, model: msg.model, word: word, answer: answer,
+		calls: map[string]*agyCall{}, asked: map[string]bool{},
+	}
 	out, exited, status, failure := m.launch(t, cmd, "Antigravity", func() {
 		play.client = acp.New(t.stdin.send, play)
 		t.acp = play.client
@@ -182,9 +197,10 @@ func (d antigravity) turn(t *thread, msg message, dir string) (string, string) {
 	play.flush()
 	t.prompting = false
 	stopping := t.stopping || m.closing
+	loose := play.loose
 	m.mu.Unlock()
 	// agy ends by itself once its stdin is closed, which leaves what its hook started in the background alone.
-	if stopping {
+	if stopping || loose != "" {
 		go killTree(cmd, t.done)
 	} else {
 		t.stdin.close()
@@ -198,6 +214,9 @@ func (d antigravity) turn(t *thread, msg message, dir string) (string, string) {
 	}
 	<-read
 
+	if loose != "" {
+		return StatusFailed, loose
+	}
 	if failed != nil {
 		var refusal *acp.Error
 		switch {
@@ -293,6 +312,56 @@ type antigravityTurn struct {
 	calls   map[string]*agyCall
 	// heard: agy said or asked something since the prompt.
 	heard bool
+	// word and answer are the check's (agyGate). checking: its prompt is out, and checked is what agy said to it.
+	word, answer string
+	checking     bool
+	checked      strings.Builder
+	// asked are the calls agy asked the member about.
+	asked map[string]bool
+	// loose says why the turn was stopped: the gate is not proven to run, or a write did not ask.
+	loose string
+}
+
+type agyBlock struct {
+	Type     string `json:"type"`
+	Text     string `json:"text,omitempty"`
+	MimeType string `json:"mimeType,omitempty"`
+	Data     []byte `json:"data,omitempty"`
+}
+
+// check sends a prompt that the gate ends before a model is called, and reads that it was the gate that ended it. An agy
+// whose gate does not run would answer it instead: the turn then ends before the member's message is sent.
+func (p *antigravityTurn) check(ctx context.Context, session string) error {
+	p.m.mu.Lock()
+	p.checking = true
+	p.m.mu.Unlock()
+	err := setupCall(ctx, p.client, "session/prompt", map[string]any{"sessionId": session, "prompt": []agyBlock{{
+		Type: "text", Text: agyCheck + p.word + ": Mimamori checks this machine, nothing to answer.",
+	}}}, nil)
+	p.m.mu.Lock()
+	defer p.m.mu.Unlock()
+	p.checking = false
+	switch {
+	case p.loose != "":
+		return shownError(p.loose)
+	case err != nil:
+		return err
+	case !strings.Contains(p.checked.String(), p.answer):
+		p.stray(antigravityUnchecked)
+		return shownError(antigravityUnchecked)
+	}
+	return nil
+}
+
+// stray ends a turn that did not keep to the rules. Called with the lock held.
+func (p *antigravityTurn) stray(why string) {
+	if p.loose != "" {
+		return
+	}
+	p.loose = why
+	p.m.opts.Log("thread %s: %s", p.t.id, why)
+	p.m.withdraw(p.t, func(ask) bool { return true })
+	p.client.Close()
 }
 
 type agyCall struct {
@@ -334,18 +403,21 @@ func (p *antigravityTurn) converse(dir, mode string, msg message, images [][]byt
 	if err := setupCall(ctx, p.client, "session/set_mode", map[string]string{"sessionId": session, "modeId": mode}, nil); err != nil {
 		return "", err
 	}
-	type block struct {
-		Type     string `json:"type"`
-		Text     string `json:"text,omitempty"`
-		MimeType string `json:"mimeType,omitempty"`
-		Data     []byte `json:"data,omitempty"`
+	p.m.mu.Lock()
+	stopped := p.t.stopping || p.m.closing
+	p.m.mu.Unlock()
+	if stopped {
+		return "cancelled", nil
 	}
-	var prompt []block
+	if err := p.check(ctx, session); err != nil {
+		return "", err
+	}
+	var prompt []agyBlock
 	for i, image := range images {
-		prompt = append(prompt, block{Type: "image", MimeType: msg.images[i].Type, Data: image})
+		prompt = append(prompt, agyBlock{Type: "image", MimeType: msg.images[i].Type, Data: image})
 	}
 	if msg.text != "" {
-		prompt = append(prompt, block{Type: "text", Text: msg.text})
+		prompt = append(prompt, agyBlock{Type: "text", Text: msg.text})
 	}
 	p.m.mu.Lock()
 	if p.t.stopping || p.m.closing {
@@ -403,7 +475,22 @@ func (p *antigravityTurn) Notification(method string, params json.RawMessage) {
 	var v struct {
 		Update agyUpdate `json:"update"`
 	}
-	if method != "session/update" || !p.t.prompting || json.Unmarshal(params, &v) != nil {
+	if method != "session/update" || (!p.t.prompting && !p.checking) || p.loose != "" || json.Unmarshal(params, &v) != nil {
+		return
+	}
+	if p.checking {
+		var content struct {
+			Text string `json:"text"`
+		}
+		switch v.Update.Kind {
+		case "agent_message_chunk":
+			if json.Unmarshal(v.Update.Content, &content) == nil {
+				p.checked.WriteString(content.Text)
+			}
+		case "tool_call", "tool_call_update":
+			// The gate ends the check before anything: a call means it did not.
+			p.stray(antigravityUnchecked)
+		}
 		return
 	}
 	p.heard = true
@@ -460,6 +547,13 @@ func (p *antigravityTurn) tool(u agyUpdate) {
 	}
 	p.flush()
 	ended := u.Status == "completed" || u.Status == "failed"
+	// agy lets a call go ahead when its hook fails: a protected write that did not ask stops the turn, once shown.
+	if u.Status == "completed" && !p.asked[u.ID] {
+		var args map[string]any
+		if json.Unmarshal(c.args, &args) == nil && agyGuarded(c.name, args, p.dir) {
+			defer p.stray(antigravityStray)
+		}
+	}
 	plan := planOf(c.args)
 	if plan != "" && u.Status != "failed" {
 		// The plan agy hands over: its member reads it as one, not as a file written out of the project.
@@ -528,10 +622,16 @@ func (p *antigravityTurn) Request(id json.RawMessage, method string, params json
 		// A request may name its call without repeating what it does.
 		a.input = known.args
 	}
+	if p.checking {
+		p.stray(antigravityUnchecked)
+	}
+	if method == "session/request_permission" {
+		p.asked[a.call] = true
+	}
 	switch {
-	case (p.t.stopping || !p.t.prompting) && method == "elicitation/create":
+	case (p.t.stopping || !p.t.prompting || p.loose != "") && method == "elicitation/create":
 		p.client.Respond(a.rpc, map[string]string{"action": "cancel"})
-	case p.t.stopping || !p.t.prompting:
+	case p.t.stopping || !p.t.prompting || p.loose != "":
 		refuseAsk(p.client, a)
 	case a.questions == nil && method == "elicitation/create":
 		p.client.Respond(a.rpc, map[string]string{"action": "decline"})

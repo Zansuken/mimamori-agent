@@ -720,3 +720,39 @@ func TestADrivenAntigravityThreadIsKnownByItsID(t *testing.T) {
 		}
 	}
 }
+
+// MIM-189: `mima serve` checks its gate with a line of its own before each prompt, which agy's hooks hear as a turn. It
+// is no prompt of the member's: it counts for none, and shows no turn that ended.
+func TestTheAntigravityHookIgnoresTheCheckOfADrivenTurn(t *testing.T) {
+	const check = "mimamori-check w0rd"
+	start := strings.Replace(agyPrompt, "PreInvocation", "SessionStart", 1)
+	for _, said := range []string{check + ": nothing to answer.", "/plan " + check + ": nothing to answer."} {
+		home := linkedHome(t)
+		with := func(in string) string { return strings.Replace(in, "SECRET prompt", said, 1) }
+		for _, c := range []struct{ input, check string }{
+			{with(start), check}, {with(agyPrompt), check}, {with(agyStop), check},
+			{agyPrompt, check}, {agyStop, check},
+		} {
+			var out bytes.Buffer
+			Run(Options{Via: event.ViaAntigravity, Stdin: strings.NewReader(c.input), Stdout: &out, Home: home,
+				Now: func() time.Time { return t0 }, NewID: func() string { return "evt_test" },
+				StartSender: (&starter{}).start, Check: c.check})
+			if out.String() != "{}" {
+				t.Errorf("printed %q", out.String())
+			}
+		}
+		var got []string
+		for _, ev := range queued(t, home) {
+			got = append(got, ev.Kind)
+		}
+		if strings.Join(got, ",") != "session-start,prompt-submit,stop" {
+			t.Errorf("%q: queued %v", said, got)
+		}
+	}
+	// Without a turn's check, nothing is left out.
+	home := linkedHome(t)
+	run(home, event.ViaAntigravity, strings.Replace(agyPrompt, "SECRET prompt", check, 1), &starter{})
+	if events := queued(t, home); len(events) != 1 {
+		t.Errorf("queued %+v", events)
+	}
+}

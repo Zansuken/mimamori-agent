@@ -74,6 +74,8 @@ func main() {
 		os.Exit(runUpdate())
 	case "grok-gate":
 		os.Exit(drive.GrokGate(os.Getenv(drive.GrokGateEnv), os.Stdin, os.Stdout))
+	case "agy-gate":
+		os.Exit(drive.AntigravityGate(os.Getenv(drive.AntigravityGateEnv), strings.Join(os.Args[2:], " "), os.Stdin, os.Stdout))
 	case "serve":
 		os.Exit(runServe(os.Args[2:]))
 	default:
@@ -336,6 +338,8 @@ func runHook(args []string) {
 		Thread: os.Getenv("MIMAMORI_THREAD"),
 		// A Claude Code turn driven from Mimamori.
 		Driven: os.Getenv("MIMAMORI_DRIVEN"),
+		// The line that checks a driven Antigravity turn's gate (MIM-189).
+		Check: drive.AntigravityCheck(os.Getenv(drive.AntigravityGateEnv)),
 		StartSender: func() error {
 			exe, err := os.Executable()
 			if err != nil {

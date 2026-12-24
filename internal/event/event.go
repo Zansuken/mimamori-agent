@@ -279,6 +279,15 @@ func mapAntigravity(in input, now time.Time, newID func() string) (Event, bool, 
 	return ev, true, nil
 }
 
+// AgyPromptHolds says whether the prompt behind an Antigravity hook holds text. The prompt is only compared: it goes
+// into no event.
+func AgyPromptHolds(raw []byte, text string) bool {
+	var v struct {
+		Prompt string `json:"lastUserInput"`
+	}
+	return json.Unmarshal(raw, &v) == nil && strings.Contains(v.Prompt, text)
+}
+
 // subagentOf is the subagent the hook fired in, or nil: a run id from agent_id or subagent_id (Cursor), cut to the
 // contract's bound, and its type through SubagentType. agent_type alone (a session started with --agent) is no subagent.
 func subagentOf(in input) *Subagent {
