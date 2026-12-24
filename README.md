@@ -143,7 +143,7 @@ questions and its plans wait there for your answer too (decision 0076).
 
 On each connection, and when you open New thread, at most once a minute, the service tells Mimamori which agents this machine
 can drive (decision 0079): for Claude Code, Codex, Antigravity, Pi, OpenCode and Grok, whether it is installed, its version,
-whether someone is signed in (not for Claude Code or Pi), and the models it offers. Never the account, its plan, a credential, a path or any other
+whether someone is signed in (not for Claude Code or Pi), the models it offers and, for Claude Code, Codex and OpenCode, the thinking levels each model takes (decision 0109). Never the account, its plan, a credential, a path or any other
 program. To learn Antigravity's, it opens a session of `agy acp` in `~/.mimamori/agents` and closes it, with no prompt: it
 spends none of your quota. Only you see the list, and turning driving off deletes it.
 

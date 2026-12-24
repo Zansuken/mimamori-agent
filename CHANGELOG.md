@@ -4,6 +4,12 @@ What each `mima` release changes in what leaves the machine, and how it behaves.
 
 ## 0.1.31
 
+- **How hard a driven thread thinks (MIM-153, decision 0109).** With its models, `mima serve` now says the thinking
+  levels each one takes, for Claude Code, Codex and OpenCode, to you only. You can pick one from a thread's model menu;
+  with Default, the agent is started as before. To read Claude Code's, it starts one `claude` with no prompt, hook or
+  session, and keeps only the levels of its four aliases. With a level set, `CLAUDE_CODE_EFFORT_LEVEL` is taken out of
+  that turn's environment, which would win over it. An OpenCode session keeps a level: back to Default, `mima` puts back
+  what the session had. The agent's thoughts never leave the machine.
 - **OpenCode settings that don't read are named (MIM-190).** With a syntax error or a wrong value in your
   `opencode.json`, a driven thread said that OpenCode had not kept to the permission settings, and to update. It now says
   that OpenCode can't read its settings, and to run `opencode debug config` on that machine. The turn still does not run,
