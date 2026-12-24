@@ -3,7 +3,6 @@ package drive
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -288,21 +287,21 @@ func (m *Manager) learn(t *thread, session string) {
 func (m *Manager) takeUp(t *thread, st state, msg message) error {
 	folder, linked := m.linked(st.Path)
 	if !linked {
-		return errors.New(notLinked)
+		return shownError(notLinked)
 	}
 	s, dir, _, failure := m.locate(st.Resume)
 	switch failure {
 	case sessionGone:
-		return errors.New(noSession)
+		return shownError(noSession)
 	case sessionFolderGone:
-		return errors.New(noSessionFolder)
+		return shownError(noSessionFolder)
 	case sessionNotLinked:
-		return errors.New(notLinked)
+		return shownError(notLinked)
 	}
 	ctx, cancel := context.WithTimeout(m.ctx, gitTime)
 	defer cancel()
 	if !covers(ctx, folder, dir) {
-		return errors.New(notLinked)
+		return shownError(notLinked)
 	}
 	m.mu.Lock()
 	defer m.mu.Unlock()

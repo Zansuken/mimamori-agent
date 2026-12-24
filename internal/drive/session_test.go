@@ -72,7 +72,7 @@ var toolResult = []any{map[string]any{"type": "tool_result", "tool_use_id": "too
 func (s *terminal) path(session string) string {
 	name := []rune(s.start)
 	for i, r := range name {
-		if !(r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' || r >= '0' && r <= '9') {
+		if (r < 'a' || r > 'z') && (r < 'A' || r > 'Z') && (r < '0' || r > '9') {
 			name[i] = '-'
 		}
 	}

@@ -461,7 +461,7 @@ func (p *grokTurn) Notification(method string, params json.RawMessage) {
 		Session string     `json:"sessionId"`
 		Update  grokUpdate `json:"update"`
 	}
-	if method != "session/update" || !(p.t.prompting || p.checking) || p.loose || json.Unmarshal(params, &v) != nil {
+	if method != "session/update" || (!p.t.prompting && !p.checking) || p.loose || json.Unmarshal(params, &v) != nil {
 		return
 	}
 	u := v.Update
@@ -683,7 +683,7 @@ func grokRequest(input map[string]any, title string, masker *mask.Masker) string
 	command, plain := input["command"].(string)
 	for name, value := range input {
 		// Grok's own words about the call, and a background that is off, change nothing of what it does.
-		if name != "command" && name != "description" && !(name == "is_background" && value == false) {
+		if name != "command" && name != "description" && (name != "is_background" || value != false) {
 			plain = false
 		}
 	}
