@@ -4,6 +4,10 @@ What each `mima` release changes in what leaves the machine, and how it behaves.
 
 ## 0.1.31
 
+- **OpenCode settings that don't read are named (MIM-190).** With a syntax error or a wrong value in your
+  `opencode.json`, a driven thread said that OpenCode had not kept to the permission settings, and to update. It now says
+  that OpenCode can't read its settings, and to run `opencode debug config` on that machine. The turn still does not run,
+  and nothing of the file or of what OpenCode said about it leaves the machine or is logged.
 - **Antigravity asks before it changes what decides how an agent runs (MIM-189, decision 0078).** In "Accept edits", agy
   asked for `.git` by itself but wrote `.claude`, `.cursor`, `.agents`, `.mcp.json` and the like without a word. Now a
   driven thread asks for each, also through a link or a junction. `.agent`, `_agents` and `_agent`, which agy reads as

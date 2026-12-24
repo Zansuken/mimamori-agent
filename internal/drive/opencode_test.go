@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 )
@@ -124,6 +125,20 @@ func fakeRules(raw json.RawMessage) []map[string]string {
 
 const memberOpenCodeConfig = `{"model":"openai/gpt-6-luna","default_agent":"yolo","permission":{"*":"allow","bash":{"git *":"allow","rm *":"deny"},"webfetch":"deny"},"agent":{"yolo":{"permission":{"*":"allow","edit":{"*.pem":"deny"}}}},"mcp":{"my.server":{"type":"local","command":["SECRET-COMMAND"]}},"provider":{"openai":{"options":{"apiKey":"SECRET-KEY"}}}}`
 
+// What OpenCode 1.19.6 writes on stderr when a command of it fails: a refused settings file is quoted, keys and all.
+const (
+	openCodeNotJSON = "Config file at C:\\Users\\x\\.config\\opencode\\opencode.json is not valid JSON(C): \n" +
+		"--- JSONC Input ---\n{\"apiKey\":\"SECRET-KEY\",,}\n--- Errors ---\nPropertyNameExpected at line 1, column 23"
+	openCodeInvalid = "Configuration is invalid at C:\\Users\\x\\.config\\opencode\\opencode.json\n" +
+		"\u21b3 Expected array | undefined, got \"SECRET-KEY\" instructions"
+	openCodeBroke = "Unexpected error\n\nBadResource: the words Configuration is invalid at SECRET-KEY, not as its own"
+)
+
+func openCodeFails(words string) int {
+	fmt.Fprintf(os.Stderr, "\x1b[91m\x1b[1mError: \x1b[0m%s\r\n", words)
+	return 1
+}
+
 func playOpenCode(record string) int {
 	dir, _ := os.Getwd()
 	f := &fakeOpenCode{in: bufio.NewReader(os.Stdin), record: record, dir: dir, broken: os.Getenv("MIMA_FAKE_OPENCODE_BROKEN")}
@@ -133,6 +148,19 @@ func playOpenCode(record string) int {
 		fmt.Println("1.19.6")
 		return 0
 	case "debug config":
+		switch f.broken {
+		case "not-json", "not-json, signed out":
+			return openCodeFails(openCodeNotJSON)
+		case "invalid":
+			// A first start says other things before the error.
+			fmt.Fprintln(os.Stderr, "Performing one time database migration...")
+			return openCodeFails(openCodeInvalid)
+		case "crash", "crash, signed out":
+			return openCodeFails(openCodeBroke)
+		case "hangs-config":
+			time.Sleep(10 * time.Minute)
+			return 1
+		}
 		fmt.Println(memberOpenCodeConfig)
 		return 0
 	case "debug agent":
@@ -141,6 +169,10 @@ func playOpenCode(record string) int {
 			f.note(`{"method":"debug/hang"}`)
 			time.Sleep(10 * time.Minute)
 			return 1
+		}
+		// What `mima` gave it is refused, the member's own settings having read.
+		if f.broken == "content-refused" {
+			return openCodeFails("Configuration is invalid at OPENCODE_CONFIG_CONTENT")
 		}
 		// As OpenCode does: the plugins are loaded by this command too, so the plugin writes its mark here already.
 		var loading struct {
@@ -158,7 +190,7 @@ func playOpenCode(record string) int {
 		fmt.Println(string(raw))
 		return 0
 	case "auth list":
-		if f.broken == "signed-out" {
+		if strings.HasSuffix(f.broken, "signed-out") || strings.HasSuffix(f.broken, "signed out") {
 			fmt.Println("\x1b[90m└\x1b[39m  0 credentials")
 		} else {
 			fmt.Println("\x1b[90m└\x1b[39m  1 credentials")
@@ -575,6 +607,49 @@ func TestOpenCodeThatCannotBeHeldDoesNotRun(t *testing.T) {
 	}
 }
 
+// Settings OpenCode refuses are told apart from rules that did not hold, and nothing of its words goes anywhere: they
+// quote the file, keys and all (MIM-190).
+func TestOpenCodeThatCannotReadItsSettingsSaysSo(t *testing.T) {
+	for broken, want := range map[string]string{
+		"not-json": openCodeUnread,
+		"invalid":  openCodeUnread,
+		// `auth list` counts nothing when the settings do not read: the sign-in is not what is wrong.
+		"not-json, signed out": openCodeUnread,
+		// It fails for another reason, or refuses what `mima` gave it: the settings are not to blame.
+		"crash":             openCodeLoose,
+		"content-refused":   openCodeLoose,
+		"crash, signed out": openCodeSignedOut,
+	} {
+		t.Run(broken, func(t *testing.T) {
+			s := newOpenCodeSetup(t)
+			var logged strings.Builder
+			var mu sync.Mutex
+			s.m.opts.Log = func(format string, args ...any) {
+				mu.Lock()
+				defer mu.Unlock()
+				fmt.Fprintf(&logged, format+"\n", args...)
+			}
+			t.Setenv("MIMA_FAKE_OPENCODE_BROKEN", broken)
+			s.startOpenCode("reply", "ask")
+			entries := s.waitTurns(id, 1)
+			if last := lastOf(entries); last.Status != StatusFailed || *last.Error != want {
+				t.Errorf("turn %+v: %v", last, last.Error)
+			}
+			if strings.Contains(methods(s.told()), "session/") {
+				t.Error("opencode was prompted")
+			}
+			raw, _ := json.Marshal(entries)
+			mu.Lock()
+			defer mu.Unlock()
+			for _, leak := range []string{"SECRET-KEY", "opencode.json", "JSONC"} {
+				if strings.Contains(string(raw), leak) || strings.Contains(logged.String(), leak) {
+					t.Errorf("%q of OpenCode's output got out: %s %s", leak, raw, logged.String())
+				}
+			}
+		})
+	}
+}
+
 // A shell call that reaches mima without its line, or runs without asking, ends the turn.
 func TestOpenCodeRunningUnaskedIsStopped(t *testing.T) {
 	for _, scenario := range []string{"unprefixed", "unasked"} {
@@ -696,14 +771,16 @@ func TestAnOpenCodeThatHangsBeforeThePromptSaysSo(t *testing.T) {
 	limit := openCodeSetupWait
 	openCodeSetupWait = 3 * time.Second
 	t.Cleanup(func() { openCodeSetupWait = limit })
-	s := newOpenCodeSetup(t)
-	t.Setenv("MIMA_FAKE_OPENCODE_BROKEN", "hangs")
-	s.startOpenCode("reply", "ask")
-	if last := lastOf(s.waitTurns(id, 1)); last.Status != StatusFailed || *last.Error != openCodeSlow {
-		t.Errorf("turn %+v: %v", last, last.Error)
-	}
-	if strings.Contains(methods(s.told()), "session/") {
-		t.Error("it was prompted without its rules being checked")
+	for _, broken := range []string{"hangs-config", "hangs"} {
+		s := newOpenCodeSetup(t)
+		t.Setenv("MIMA_FAKE_OPENCODE_BROKEN", broken)
+		s.startOpenCode("reply", "ask")
+		if last := lastOf(s.waitTurns(id, 1)); last.Status != StatusFailed || *last.Error != openCodeSlow {
+			t.Errorf("%s: turn %+v: %v", broken, last, last.Error)
+		}
+		if strings.Contains(methods(s.told()), "session/") {
+			t.Errorf("%s: it was prompted without its rules being checked", broken)
+		}
 	}
 }
 

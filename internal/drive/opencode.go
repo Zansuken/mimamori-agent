@@ -50,7 +50,18 @@ const (
 	openCodeGone      = "OpenCode no longer has this conversation on this machine. Start a new thread."
 	openCodeSlash     = "Mimamori doesn't run OpenCode's slash commands. Write your message without the leading /."
 	openCodeLoose     = "OpenCode did not keep to Mimamori's permission settings, so the turn was stopped. Check that your OpenCode and mima are up to date."
+	openCodeUnread    = "OpenCode can't read its settings on this machine, so the turn was not run. Run `opencode debug config` there to see why, then send your message again."
 )
+
+// openCodeRefused is how OpenCode begins when it refuses a settings file. What follows quotes the file, keys and all:
+// none of it is kept.
+var openCodeRefused = regexp.MustCompile(`(?m)^Error: (?:Config file at .* is not valid JSON|Configuration is invalid)`)
+
+// refusedSettings says whether that is why a command of OpenCode failed.
+func refusedSettings(err error) bool {
+	var exit *exec.ExitError
+	return errors.As(err, &exit) && openCodeRefused.Match(ansiCodes.ReplaceAll(exit.Stderr, nil))
+}
 
 type openCode struct{ m *Manager }
 
@@ -178,6 +189,12 @@ func (d openCode) prepare(ctx context.Context, t *thread, path, dir, mode, model
 		return run, openCodeLoose
 	}
 	out, err := openCodeSays(ctx, path, dir, openCodeEnv(), "debug", "config")
+	// Told apart here only: this command reads the member's settings alone, a later one also what `mima` gives it. And
+	// before the sign-ins are counted, as `auth list` counts none when the settings do not read.
+	if refusedSettings(err) {
+		m.opts.Log("thread %s: OpenCode can't read its settings", t.id)
+		return run, openCodeUnread
+	}
 	if err != nil {
 		return failed("opencode debug config", err)
 	}
