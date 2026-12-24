@@ -61,6 +61,8 @@ type Options struct {
 	PongWait  time.Duration
 	// ProgressEvery is a seam too.
 	ProgressEvery time.Duration
+	// WatchTick is how often the watches due are looked at (MIM-137).
+	WatchTick time.Duration
 	// Scan lists the machine's Git folders (decision 0071): its declared folders, else its home folder.
 	Scan func() gitfolders.Report
 	// Claude finds the member's `claude` for driven threads (decision 0072).
@@ -252,6 +254,9 @@ func withDefaults(opts Options) Options {
 	if opts.PongWait == 0 {
 		opts.PongWait = PongWait
 	}
+	if opts.WatchTick == 0 {
+		opts.WatchTick = 5 * time.Second
+	}
 	if opts.ProgressEvery == 0 {
 		opts.ProgressEvery = ProgressEvery
 	}
@@ -379,7 +384,7 @@ func session(ctx context.Context, opts Options, api, token string, threads *driv
 		return nil
 	}
 	// Then each thread's latest changes, and where its ship stands, that the room has not stored (decision 0088).
-	reported, shipped := map[string]int{}, map[string]int{}
+	reported, shipped, watched := map[string]int{}, map[string]int{}, map[string]int{}
 	sendReports := func() error {
 		for _, r := range threads.Reports() {
 			if reported[r.Thread] == r.Rev {
@@ -401,8 +406,31 @@ func session(ctx context.Context, opts Options, api, token string, threads *driv
 			}
 			shipped[r.Thread] = r.Rev
 		}
+		// Each watch, and why one stopped (decision 0110).
+		for _, r := range threads.Watches() {
+			if watched[r.Thread] == r.Rev {
+				continue
+			}
+			message, _ := json.Marshal(NewWatchState(r))
+			if err := conn.Write(ctx, string(message)); err != nil {
+				return err
+			}
+			watched[r.Thread] = r.Rev
+		}
 		return nil
 	}
+	// What a watched thread asks to do, asked once: a connection lost asks again at a later look.
+	sendClaims := func() error {
+		for _, c := range threads.Claims() {
+			message, _ := json.Marshal(NewWatchClaim(c))
+			if err := conn.Write(ctx, string(message)); err != nil {
+				return err
+			}
+		}
+		return nil
+	}
+	// Every watch is said again on a new connection: the room answers one it stopped while the machine was away.
+	threads.Reconnected()
 	if err := sendEntries(); err != nil {
 		return err
 	}
@@ -477,6 +505,9 @@ func session(ctx context.Context, opts Options, api, token string, threads *driv
 
 	ticker := time.NewTicker(opts.PingEvery)
 	defer ticker.Stop()
+	// Pull requests are read only while the room is reached, which answers before anything is done about them.
+	watch := time.NewTicker(opts.WatchTick)
+	defer watch.Stop()
 	var pongDue <-chan time.Time
 	for {
 		select {
@@ -559,6 +590,14 @@ func session(ctx context.Context, opts Options, api, token string, threads *driv
 				return err
 			}
 			if err := sendFound(); err != nil {
+				return err
+			}
+			if err := sendClaims(); err != nil {
+				return err
+			}
+		case <-watch.C:
+			threads.LookWatches()
+			if err := sendClaims(); err != nil {
 				return err
 			}
 		case <-threads.Progressed():
@@ -725,6 +764,13 @@ func runThreadCommand(opts Options, threads *drive.Manager, command Command) {
 	case "thread-merge":
 		opts.Log("thread %s: merge", command.Thread)
 		threads.MergeOnce(command.ID, command.Thread, command.Merge, command.At)
+	case "thread-watch":
+		opts.Log("thread %s: watch", command.Thread)
+		threads.WatchOnce(command.ID, command.Thread, command.Watch)
+	case "thread-watch-go":
+		threads.Allow(command.Thread, command.Go)
+	case "thread-watch-ack":
+		threads.AckWatch(command.Thread, command.Rev)
 	case "thread-look":
 		threads.Look(command.Thread)
 	case "thread-rest":

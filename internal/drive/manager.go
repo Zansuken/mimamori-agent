@@ -112,6 +112,13 @@ type state struct {
 	LevelWas   string `json:"levelWas,omitempty"`
 	// MergeSeen is the pull request as it was known when its merge failed (merge.go), nil when it wasn't.
 	MergeSeen *seenPull `json:"mergeSeen,omitempty"`
+	// Watch is the watch on its pull request (watch.go), Watched the events that gave a turn already; WatchOut what the
+	// room has not stored of it, WatchRev and WatchDue as ShipRev and ShipDue.
+	Watch    *watchState  `json:"watch,omitempty"`
+	Watched  []string     `json:"watched,omitempty"`
+	WatchOut *watchReport `json:"watchOut,omitempty"`
+	WatchRev int          `json:"watchRev,omitempty"`
+	WatchDue bool         `json:"watchDue,omitempty"`
 }
 
 // maxHandled bounds Handled: the room sends a command again within seconds only, the member a little later.
@@ -124,6 +131,8 @@ type message struct {
 	images []Image
 	// command is the id it came with, if any.
 	command string
+	// watch says the watch of the pull request started it (watch.go).
+	watch bool
 }
 
 type thread struct {
@@ -170,6 +179,13 @@ type thread struct {
 	stopShip context.CancelFunc
 	// tree is held while its folder is made ready or removed.
 	tree sync.Mutex
+	// lookAt is the watch's next look, lookDue one due at once; looking says one runs, claim what it asked the room, and
+	// watchPushing that the running ship is the watch's (watch.go).
+	lookAt       time.Time
+	lookDue      bool
+	looking      bool
+	claim        *claimed
+	watchPushing bool
 }
 
 // Manager runs the machine's driven threads. It lives as long as the daemon, across connections: its entries wait in
@@ -288,6 +304,9 @@ func Open(opts Options) (*Manager, error) {
 		m.threads[id] = t
 		if t.state.Running {
 			t.state.Running = false
+			if t.state.Watch != nil {
+				t.state.Watch.Push = false
+			}
 			m.emit(t, turnEntry(m.opts.Now(), StatusFailed, serveStopped))
 			opts.Log("thread %s: turn ended with the daemon", id)
 			t.state.Due = true
@@ -446,6 +465,9 @@ func (at Turns) SendOnce(command, id, text, model, mode string, images ...Image)
 		return
 	}
 	msg := message{text: text, model: model, mode: mode, level: at.level, images: images, command: command}
+	if mode == "plan" {
+		m.unwatch(t)
+	}
 	if t.busy {
 		t.queue = append(t.queue, msg)
 		return
@@ -471,6 +493,10 @@ func (m *Manager) StopOnce(command, id string) {
 	if ok && t.handled(command) {
 		m.opts.Log("thread %s: stop already taken", id)
 		return
+	}
+	if ok {
+		// The owner's stop ends the watch too (MIM-137).
+		m.unwatch(t)
 	}
 	if ok && t.busy {
 		t.take(command)
@@ -508,6 +534,7 @@ func (m *Manager) stop(t *thread) {
 func (m *Manager) StopAll() {
 	m.mu.Lock()
 	for _, t := range m.threads {
+		m.unwatch(t)
 		m.stop(t)
 		if t.stopShip != nil {
 			t.stopShip()
@@ -601,6 +628,10 @@ func (m *Manager) run(t *thread, msg message) {
 		if t.stopping {
 			status, failure = StatusStopped, ""
 		}
+		if w := t.state.Watch; w != nil {
+			// Only what a turn that ended well left is pushed, once no other one waits.
+			w.Push, t.lookDue = status == StatusDone, true
+		}
 		m.emit(t, turnEntry(m.opts.Now(), status, failure))
 		m.opts.Log("thread %s: turn %s", t.id, status)
 		t.state.At = m.opts.Now().UnixMilli()
@@ -643,7 +674,7 @@ func (m *Manager) turn(t *thread, msg message) (string, string) {
 		gone = m.takeUp(t, st, msg)
 	}
 	m.mu.Lock()
-	m.emit(t, Entry{Kind: KindPrompt, At: stamp(m.opts.Now()), Text: cut(t.masker.Text(msg.text), MaxText), Model: msg.model, Mode: msg.mode, Images: msg.images})
+	m.emit(t, Entry{Kind: KindPrompt, At: stamp(m.opts.Now()), Text: cut(t.masker.Text(msg.text), MaxText), Model: msg.model, Mode: msg.mode, Images: msg.images, Watch: msg.watch})
 	st = t.state
 	m.mu.Unlock()
 	if st.Lost {

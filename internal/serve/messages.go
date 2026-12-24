@@ -93,6 +93,9 @@ type Command struct {
 	Message string
 	// Session is the Claude Code session a session-find asks about, or a thread-start continues (decision 0099).
 	Session string
+	// Watch is a thread-watch's order, and Go the answer a thread-watch-go brings (decision 0110).
+	Watch drive.WatchOrder
+	Go    drive.WatchGo
 }
 
 // maxProjectID bounds a project's id, as the server does.
@@ -147,7 +150,8 @@ func ParseCommand(text string) (Command, error) {
 	case "issues-list", "issue-read":
 		return parseIssueAsk(head.Type, text)
 	case "thread-start", "thread-send", "thread-stop", "thread-answer", "thread-reply", "thread-mode", "thread-ack",
-		"thread-changes-ack", "thread-look", "thread-rest", "thread-ship", "thread-ship-ack", "thread-merge", "thread-fetch", "thread-push":
+		"thread-changes-ack", "thread-look", "thread-rest", "thread-ship", "thread-ship-ack", "thread-merge", "thread-fetch", "thread-push",
+		"thread-watch", "thread-watch-go", "thread-watch-ack":
 		return parseThreadCommand(head.Type, text)
 	}
 	return Command{}, ErrUnknownCommand
@@ -286,6 +290,40 @@ func NewThreadShipState(r drive.ShipReport) ThreadShipState {
 	return ThreadShipState{Type: "thread-ship-state", Thread: r.Thread, Rev: r.Rev, Ship: r.Ship}
 }
 
+// WatchClaim asks the room for a turn or a push of a watched thread (decision 0110).
+type WatchClaim struct {
+	Type   string `json:"type"`
+	Thread string `json:"thread"`
+	Watch  string `json:"watch"`
+	Step   string `json:"step"`
+	Event  string `json:"event,omitempty"`
+}
+
+// NewWatchClaim wraps a claim for the channel.
+func NewWatchClaim(c drive.WatchClaim) WatchClaim {
+	return WatchClaim{Type: "thread-watch-claim", Thread: c.Thread, Watch: c.Watch, Step: c.Step, Event: c.Event}
+}
+
+// WatchState says a watch is on, or why it stopped, and how many comments came: never a word of them. The room acks
+// its rev once stored.
+type WatchState struct {
+	Type     string  `json:"type"`
+	Thread   string  `json:"thread"`
+	Watch    string  `json:"watch"`
+	Rev      int     `json:"rev"`
+	Stopped  *string `json:"stopped"`
+	Comments int     `json:"comments"`
+}
+
+// NewWatchState wraps a watch's report for the channel.
+func NewWatchState(r drive.WatchReport) WatchState {
+	s := WatchState{Type: "thread-watch-state", Thread: r.Thread, Watch: r.Watch, Rev: r.Rev, Comments: r.Comments}
+	if r.Stopped != "" {
+		s.Stopped = &r.Stopped
+	}
+	return s
+}
+
 // validOrder checks a ship's order as packages/protocol ShipOrder does.
 func validOrder(o drive.ShipOrder) error {
 	switch {
@@ -353,6 +391,11 @@ func parseThreadCommand(kind, text string) (Command, error) {
 		Number *int           `json:"number"`
 		Head   *string        `json:"head"`
 		Method *string        `json:"method"`
+		Watch  *string        `json:"watch"`
+		On     *bool          `json:"on"`
+		Until  *string        `json:"until"`
+		Step   *string        `json:"step"`
+		OK     *bool          `json:"ok"`
 	}
 	if err := strict(text, &v); err != nil {
 		return Command{}, err
@@ -374,7 +417,8 @@ func parseThreadCommand(kind, text string) (Command, error) {
 		"message": v.Message != nil, "title": v.Title != nil, "into": v.Into != nil,
 		"approval": v.Approval != nil, "approve": v.Approve != nil,
 		"question": v.Question != nil, "answers": v.Answers != nil, "branch": v.Branch != nil,
-		"at": v.At != nil, "number": v.Number != nil, "head": v.Head != nil, "method": v.Method != nil}
+		"at": v.At != nil, "number": v.Number != nil, "head": v.Head != nil, "method": v.Method != nil,
+		"watch": v.Watch != nil, "on": v.On != nil, "until": v.Until != nil, "step": v.Step != nil, "ok": v.OK != nil}
 	want := map[string][]string{
 		"thread-start":  {"path", "worktree", "prompt", "model", "mode"},
 		"thread-send":   {"text", "model", "mode"},
@@ -392,7 +436,17 @@ func parseThreadCommand(kind, text string) (Command, error) {
 		"thread-fetch":       {"path", "branch"},
 		"thread-push":        {"branch", "message"},
 		"thread-merge":       {"at", "number", "head", "into", "method"},
+		"thread-watch":       {"watch", "on"},
+		"thread-watch-go":    {"watch", "step", "ok"},
+		"thread-watch-ack":   {"rev"},
 	}[kind]
+	// A watch turned on carries more than one turned off, and a turn allowed more than any other answer.
+	if kind == "thread-watch" && v.On != nil && *v.On {
+		want = append(want, "branch", "message", "until")
+	}
+	if kind == "thread-watch-go" && v.OK != nil && *v.OK && v.Step != nil && *v.Step == "turn" {
+		want = append(want, "text", "model", "mode")
+	}
 	if v.Images != nil && kind != "thread-start" && kind != "thread-send" {
 		return Command{}, errors.New("a field of another command")
 	}
@@ -509,7 +563,37 @@ func parseThreadCommand(kind, text string) (Command, error) {
 		return cmd, nil
 	case "thread-stop", "thread-look":
 		return cmd, nil
-	case "thread-changes-ack", "thread-ship-ack":
+	case "thread-watch":
+		if !drive.ValidID(*v.Watch) {
+			return Command{}, errors.New("not a watch id")
+		}
+		cmd.Watch = drive.WatchOrder{Watch: *v.Watch, On: *v.On}
+		if !*v.On {
+			return cmd, nil
+		}
+		if n := drive.Length(*v.Message); n == 0 || n > drive.MaxCommitMessage {
+			return Command{}, errors.New("a commit message empty or too long")
+		}
+		until, err := time.Parse(time.RFC3339, *v.Until)
+		if err != nil {
+			return Command{}, errors.New("not a time")
+		}
+		cmd.Watch.Branch, cmd.Watch.Message, cmd.Watch.Until = *v.Branch, *v.Message, until
+		return cmd, nil
+	case "thread-watch-go":
+		if !drive.ValidID(*v.Watch) || (*v.Step != "turn" && *v.Step != "push") {
+			return Command{}, errors.New("not a watch id or a step")
+		}
+		cmd.Go = drive.WatchGo{Watch: *v.Watch, Step: *v.Step, OK: *v.OK}
+		if v.Text == nil {
+			return cmd, nil
+		}
+		if n := drive.Length(*v.Text); n == 0 || n > drive.MaxText || !drive.ValidModel(*v.Model) || !drive.ValidMode(*v.Mode) {
+			return Command{}, errors.New("a turn's text, model or mode out of bounds")
+		}
+		cmd.Go.Text, cmd.Go.Model, cmd.Go.Mode = *v.Text, *v.Model, *v.Mode
+		return cmd, nil
+	case "thread-changes-ack", "thread-ship-ack", "thread-watch-ack":
 		if *v.Rev < 1 {
 			return Command{}, errors.New("rev out of bounds")
 		}

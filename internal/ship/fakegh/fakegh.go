@@ -14,7 +14,7 @@ import (
 	"strings"
 )
 
-// State is what it knows, and how it behaves: Mode is "", signed-out, base-missing or refused. MergeMode is how a merge
+// State is what it knows, and how it behaves: Mode is "", signed-out, base-missing, refused or rate-limited. MergeMode is how a merge
 // goes: "" merges, "refused" is GitHub saying no ("refused-long": at more than a thousand characters), "auto" turns auto-merge on instead (a queue turned on meanwhile),
 // "silent" says nothing and leaves it open.
 type State struct {
@@ -36,6 +36,31 @@ type State struct {
 	Asked [][]string
 	// Calls are the arguments of every run that changes something.
 	Calls [][]string
+	// Comments are the pull request's: on the code, or a review's when Review is set. gh's user is "me".
+	Comments []Comment
+}
+
+// Comment is one of them, published At (RFC 3339).
+type Comment struct {
+	Author, At, Body string
+	Review           bool
+}
+
+// comments answers the query that counts them.
+func comments(s State) int {
+	threads, reviews := []any{}, []any{}
+	for _, c := range s.Comments {
+		author := map[string]any{"login": c.Author}
+		if c.Review {
+			reviews = append(reviews, map[string]any{"submittedAt": c.At, "bodyText": c.Body, "author": author})
+			continue
+		}
+		threads = append(threads, map[string]any{"comments": map[string]any{"nodes": []any{map[string]any{"publishedAt": c.At, "author": author}}}})
+	}
+	out, _ := json.Marshal(map[string]any{"data": map[string]any{"viewer": map[string]any{"login": "me"}, "repository": map[string]any{
+		"pullRequest": map[string]any{"reviewThreads": map[string]any{"nodes": threads}, "reviews": map[string]any{"nodes": reviews}}}}})
+	fmt.Println(string(out))
+	return 0
 }
 
 // Issue is one of them. URL is made from the repository it is asked of, unless set.
@@ -174,6 +199,9 @@ func graphql(dir string, s State, args []string, say func(int, string) int) int 
 	if fields["owner"] != "acme" || fields["name"] != "api" || fields["number"] != fmt.Sprint(s.Number) {
 		return say(1, "GraphQL: Could not resolve to a PullRequest")
 	}
+	if strings.Contains(fields["query"], "reviewThreads") {
+		return comments(s)
+	}
 	allowed := s.Allowed
 	if allowed == nil {
 		allowed = []string{"merge", "squash", "rebase"}
@@ -202,6 +230,9 @@ func Play(dir string) int {
 	}
 	if s.Mode == "signed-out" {
 		return say(4, "To get started with GitHub CLI, please run:  gh auth login")
+	}
+	if s.Mode == "rate-limited" {
+		return say(1, "GraphQL: API rate limit exceeded for user ID 1.")
 	}
 	if len(args) > 1 && args[0] == "issue" && (args[1] == "list" || args[1] == "view") {
 		return issues(dir, s, args, say)

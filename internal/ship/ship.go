@@ -49,6 +49,8 @@ type Pull struct {
 	Head string
 	// Merging is set on an open pull request once it was read (see Gh.Merging).
 	Merging *Merging
+	// Running says a check still runs, whatever Checks says of those that ended.
+	Running bool
 	// settling: GitHub has not worked out yet whether it conflicts.
 	settling bool
 }
@@ -287,6 +289,7 @@ func (g Gh) View(ctx context.Context, dir, branch string) (*Pull, *Failure) {
 			bad = true
 		}
 	}
+	p.Running = running
 	switch {
 	case bad:
 		p.Checks = "failed"
