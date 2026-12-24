@@ -2,7 +2,7 @@
 
 What each `mima` release changes in what leaves the machine, and how it behaves.
 
-## 0.1.30 (not released)
+## 0.1.30 (2026-12-24)
 
 - **The first OpenCode turn on a machine gets the time to install (MIM-114).** OpenCode installs the packages its
   plugins need before it answers its first command, which can take more than a minute: `mima` now waits up to five
