@@ -5,21 +5,21 @@ Claude Code, Cursor, Codex CLI, Gemini CLI, Google Antigravity and OpenCode, so 
 
 ## What it sends
 
-Metadata only, never content. Each event holds: an event id, the time, the tool (`claude-code`,
+An event is metadata only, never content. Each one holds: an event id, the time, the tool (`claude-code`,
 `cursor`, `grok`, `codex`, `gemini`, `antigravity` or `opencode`), the session id, the project's **name** (the git repository's name, read from its
 `origin` remote, else the folder's; never a path, a remote URL or its owner), the kind of event, and the
 name of the tool the agent uses (`Edit`, `Bash`…) without its input. Inside a subagent it also holds the tool's own
 id for that run and the subagent's type: a built-in name (`Explore`, `Plan`…) or `custom`, never the name of one you
 wrote. A stop says how many background tasks still run, a count only.
 
-Never sent: prompts, agent replies, file content, shell commands, file paths. The tests enforce it:
+Never in an event: prompts, agent replies, file content, shell commands, file paths. The tests enforce it:
 every fixture hides content in strings containing `SECRET`, and none may reach an event
 (`internal/event/event_test.go`).
 
 OpenCode sends events only, never usage or chat: it has a plugin instead of command hooks, which hands `mima hook`
 nothing but the event's name, ids, the folder, a tool's name and a subagent's name (decision 0106).
 
-**Driven threads, the one exception.** A thread you start and drive from Mimamori, through `mima serve` on a machine
+**Driven threads.** A thread you start and drive from Mimamori, through `mima serve` on a machine
 where you enabled it, sends its content: prompts, replies, tool calls with their input and output, the approvals and
 questions it asks you, its plans and your answers, and its diff: the files it changed, with their paths and lines
 (decision 0088), then its pull request and how shipping it went. In a project folder that is everything changed there since the thread started, yours included. Mimamori keeps it encrypted with a key per team for 90 days.
