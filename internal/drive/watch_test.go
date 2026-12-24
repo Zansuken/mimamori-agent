@@ -510,6 +510,32 @@ func TestAWatchCountsOthersNewCommentsOnly(t *testing.T) {
 	}
 }
 
+// The room refuses a report over the contract's bound (packages/protocol MAX_WATCH_COMMENTS), so every one is under it.
+func TestAWatchReportsNoMoreCommentsThanTheContractTakes(t *testing.T) {
+	w := newWatch(t, passed)
+	now := w.m.opts.Now()
+	more := func(after time.Duration) {
+		w.github(func(g *fakegh.State) {
+			for range 600 {
+				g.Comments = append(g.Comments, fakegh.Comment{Author: "reviewer", At: now.Add(after).Format(time.RFC3339)})
+			}
+		})
+		w.quietLook()
+	}
+	said := func(stopped string) {
+		t.Helper()
+		if got := w.m.Watches(); len(got) != 1 || got[0].Comments != 1_000 || got[0].Stopped != stopped {
+			t.Fatalf("reports %+v", got)
+		}
+	}
+	more(time.Minute)
+	more(2 * time.Minute)
+	said("")
+	w.github(func(g *fakegh.State) { g.State = "MERGED" })
+	w.quietLook()
+	said("merged")
+}
+
 func TestAWatchIsSaidAgainOnANewConnection(t *testing.T) {
 	w := newWatch(t, passed)
 	w.m.Reconnected()

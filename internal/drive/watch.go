@@ -26,6 +26,8 @@ const (
 	maxSeen = 50
 	// claimLost forgets a claim the room never answered.
 	claimLost = time.Minute
+	// maxComments is the most a report says: packages/protocol MAX_WATCH_COMMENTS, and the room refuses more.
+	maxComments = 1_000
 )
 
 // watchPace shortens both waits for a real trial: set with -ldflags -X only, never by the member.
@@ -179,6 +181,7 @@ func (m *Manager) endWatch(t *thread, reason string) {
 
 // sayWatch keeps what the room has to learn of the watch. Called with the lock held.
 func (m *Manager) sayWatch(t *thread, out watchReport) {
+	out.Comments = min(out.Comments, maxComments)
 	t.state.WatchOut, t.state.WatchDue = &out, true
 	if t.state.Lost && t.state.WatchRev == 0 {
 		// As setShip: the room may hold a later one, the clock is above any.
@@ -413,7 +416,7 @@ func (m *Manager) newComments(ctx context.Context, st state, pull *ship.Pull) (i
 			count, latest = count+1, max(latest, at.UnixMilli())
 		}
 	}
-	return min(count, 1_000), latest
+	return count, latest
 }
 
 // turnFailed ends the watch whose last turn failed. Nothing is left to push and its event is answered, so no look would
