@@ -4,6 +4,11 @@ What each `mima` release changes in what leaves the machine, and how it behaves.
 
 ## 0.1.30 (not released)
 
+- **The first OpenCode turn on a machine gets the time to install (MIM-114).** OpenCode installs the packages its
+  plugins need before it answers its first command, which can take more than a minute: `mima` now waits up to five
+  before the prompt, where it gave up after one. Stop still ends it at once.
+- **A long refusal to merge keeps its beginning (MIM-114).** GitHub says why first: `mima` sends the start of what it
+  said, cut at the end of a line, where it sent the end. Still masked, and no more than before.
 - **Stopping a Codex thread.** `mima` now always tells Codex to interrupt the turn, also when it was waiting for an
   approval or had just started.
 - **"Accept edits" asks before a change to what decides how an agent runs (MIM-114).** For OpenCode and Pi, as for

@@ -43,6 +43,7 @@ const (
 	openCodeMissing   = "OpenCode is not installed on this machine"
 	openCodeSignedOut = "OpenCode is not signed in on this machine. Run `opencode auth login` there, then send your message again."
 	openCodeSilent    = "OpenCode did not answer"
+	openCodeSlow      = "OpenCode did not answer in time. Its first start installs packages: check that this machine can reach npm, then send your message again."
 	openCodeNoResult  = "OpenCode ended without a result"
 	openCodeProtocol  = "This version of OpenCode speaks another protocol than this mima"
 	openCodeNoMode    = "OpenCode has no such permission mode"
@@ -139,6 +140,10 @@ func openCodeCredentials(ctx context.Context, path, dir string) *int {
 	return &total
 }
 
+// openCodeSetupWait bounds everything before `opencode acp`. On a machine's first start OpenCode installs the
+// packages its plugins need before it answers, which alone has taken more than a minute.
+var openCodeSetupWait = 5 * time.Minute
+
 // openCodeRun is what one turn gives its process.
 type openCodeRun struct {
 	agent, mark, loaded string
@@ -168,7 +173,7 @@ func (d openCode) prepare(ctx context.Context, t *thread, path, dir, mode, model
 		}
 		m.opts.Log("thread %s: %s: %v", t.id, why, err)
 		if ctx.Err() != nil {
-			return run, openCodeSilent
+			return run, openCodeSlow
 		}
 		return run, openCodeLoose
 	}
@@ -287,7 +292,7 @@ func (d openCode) turn(t *thread, msg message, dir string) (string, string) {
 		m.opts.Log("thread %s: an image was not downloaded: %v", t.id, err)
 		return StatusFailed, noImage
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), setupWait)
+	ctx, cancel := context.WithTimeout(context.Background(), openCodeSetupWait)
 	defer cancel()
 	m.mu.Lock()
 	if t.stopping || m.closing {

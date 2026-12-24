@@ -176,3 +176,44 @@ func TestAMergeLeftRunningIsEndedByTheNextDaemon(t *testing.T) {
 		t.Errorf("after a whole report %+v", after)
 	}
 }
+
+// GitHub says why first: a long refusal keeps its beginning, cut at the end of a line (MIM-114).
+func TestALongMergeRefusalKeepsItsBeginning(t *testing.T) {
+	s, _, fake := newShip(t)
+	o := s.mergeOrder()
+	st := fakegh.Read(fake)
+	st.MergeMode = "refused-long"
+	fakegh.Write(fake, st)
+	s.merge("", o, s.m.opts.Now())
+	s.until("answered", func() bool {
+		s.m.mu.Lock()
+		defer s.m.mu.Unlock()
+		m := s.m.threads[id].state.Ship.Merge
+		return !s.m.threads[id].shipping && m != nil && m.Failure != nil
+	})
+	s.m.mu.Lock()
+	said := s.m.threads[id].state.Ship.Merge.Failure.Detail
+	s.m.mu.Unlock()
+	if !strings.HasPrefix(said, "GraphQL: Repository rule violations found.\n") {
+		t.Errorf("the reason is lost: %q", said)
+	}
+	if !strings.HasSuffix(said, "is expected.\n\u2026") || Length(said) > MaxShipDetail {
+		t.Errorf("%d units, ending %q", Length(said), said[max(0, len(said)-60):])
+	}
+}
+
+func TestFirstLines(t *testing.T) {
+	for _, c := range []struct{ said, want string }{
+		{"one\ntwo", "one\ntwo"},
+		{"\x1b[31mred\x1b[0m\r\n", "red"},
+		{"one\ntwo\nthree four", "one\ntwo\n\u2026"},
+		{"one two three four", "one two \u2026"},
+		{"no\nabcdefghijklmnop", "no\nabcdef\u2026"},
+		{"0123456789abcdef", "012345678\u2026"},
+		{"", ""},
+	} {
+		if got := firstLines(c.said, 10); got != c.want || Length(got) > 10 {
+			t.Errorf("%q: %q", c.said, got)
+		}
+	}
+}

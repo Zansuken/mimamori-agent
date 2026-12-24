@@ -157,7 +157,8 @@ func (m *Manager) MergeOnce(command, id string, order MergeOrder, at time.Time) 
 		}
 		if failure != nil {
 			merge := *last.Merge
-			merge.Failure = &ShipFailure{failure.Code, lastLines(t.masker.Text(failure.Detail), MaxShipDetail)}
+			// GitHub says why it refuses first.
+			merge.Failure = &ShipFailure{failure.Code, firstLines(t.masker.Text(failure.Detail), MaxShipDetail)}
 			last.Merge = &merge
 			// Unread, the next reading says what it is on.
 			if pull != nil {

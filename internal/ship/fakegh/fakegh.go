@@ -15,7 +15,7 @@ import (
 )
 
 // State is what it knows, and how it behaves: Mode is "", signed-out, base-missing or refused. MergeMode is how a merge
-// goes: "" merges, "refused" is GitHub saying no, "auto" turns auto-merge on instead (a queue turned on meanwhile),
+// goes: "" merges, "refused" is GitHub saying no ("refused-long": at more than a thousand characters), "auto" turns auto-merge on instead (a queue turned on meanwhile),
 // "silent" says nothing and leaves it open.
 type State struct {
 	Mode                     string
@@ -250,6 +250,10 @@ func Play(dir string) int {
 		case "refused":
 			Write(dir, s)
 			return say(1, "X Pull request acme/api#1 is not mergeable: the base branch policy prohibits the merge.\nTo use administrator privileges to immediately merge the pull request, add the `--admin` flag.")
+		case "refused-long":
+			// A ruleset says why first, then lists what it wants, at length.
+			Write(dir, s)
+			return say(1, "GraphQL: Repository rule violations found.\n"+strings.Repeat("Required status check \"build\" is expected.\n", 60))
 		case "auto":
 			s.AutoMerge = true
 		case "silent":

@@ -136,6 +136,12 @@ func playOpenCode(record string) int {
 		fmt.Println(memberOpenCodeConfig)
 		return 0
 	case "debug agent":
+		// As on a first start that installs its packages, or one that hangs.
+		if f.broken == "hangs" {
+			f.note(`{"method":"debug/hang"}`)
+			time.Sleep(10 * time.Minute)
+			return 1
+		}
 		// As OpenCode does: the plugins are loaded by this command too, so the plugin writes its mark here already.
 		var loading struct {
 			Loaded string `json:"loaded"`
@@ -676,5 +682,38 @@ func TestOpenCodeKeepsWhatTheMemberDenies(t *testing.T) {
 				t.Errorf("%s, %s: held without the member's denials", c.name, mode)
 			}
 		}
+	}
+}
+
+// OpenCode's first start on a machine installs its packages: seen at 65 s, so a minute is not enough (MIM-114).
+func TestAFirstOpenCodeStartHasMinutesToInstall(t *testing.T) {
+	if openCodeSetupWait < 3*time.Minute {
+		t.Errorf("limit %s", openCodeSetupWait)
+	}
+}
+
+func TestAnOpenCodeThatHangsBeforeThePromptSaysSo(t *testing.T) {
+	limit := openCodeSetupWait
+	openCodeSetupWait = 3 * time.Second
+	t.Cleanup(func() { openCodeSetupWait = limit })
+	s := newOpenCodeSetup(t)
+	t.Setenv("MIMA_FAKE_OPENCODE_BROKEN", "hangs")
+	s.startOpenCode("reply", "ask")
+	if last := lastOf(s.waitTurns(id, 1)); last.Status != StatusFailed || *last.Error != openCodeSlow {
+		t.Errorf("turn %+v: %v", last, last.Error)
+	}
+	if strings.Contains(methods(s.told()), "session/") {
+		t.Error("it was prompted without its rules being checked")
+	}
+}
+
+func TestStopAnOpenCodeTurnWhileItPrepares(t *testing.T) {
+	s := newOpenCodeSetup(t)
+	t.Setenv("MIMA_FAKE_OPENCODE_BROKEN", "hangs")
+	s.startOpenCode("reply", "ask")
+	waitFor(t, func() bool { return strings.Contains(methods(s.told()), "debug/hang") })
+	s.m.Stop(id)
+	if last := lastOf(s.waitTurns(id, 1)); last.Status != StatusStopped || last.Error != nil {
+		t.Errorf("turn %+v", last)
 	}
 }

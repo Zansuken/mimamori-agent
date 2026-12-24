@@ -377,9 +377,31 @@ func (m *Manager) merged(ctx context.Context, st state) bool {
 
 var ansi = regexp.MustCompile(`\x1b\[[0-9;?]*[A-Za-z]`)
 
+// printed is what a program said, without colours or carriage returns.
+func printed(s string) string {
+	return strings.TrimSpace(strings.ReplaceAll(ansi.ReplaceAllString(strings.ToValidUTF8(s, "\uFFFD"), ""), "\r", "\n"))
+}
+
+// firstLines is the beginning of what a program said, at most max UTF-16 units, cut after a line, else after a word,
+// with an ellipsis where something is missing.
+func firstLines(s string, max int) string {
+	s = printed(s)
+	if Length(s) <= max {
+		return s
+	}
+	kept := cut(s, max-1)
+	// A line end too far back would drop most of what fits.
+	if at := strings.LastIndexByte(kept, '\n'); at >= len(kept)/2 {
+		kept = kept[:at+1]
+	} else if at := strings.LastIndexByte(kept, ' '); at >= len(kept)/2 {
+		kept = kept[:at+1]
+	}
+	return kept + "\u2026"
+}
+
 // lastLines is the end of what a program said, at most max UTF-16 units, from the start of a line when it has one.
 func lastLines(s string, max int) string {
-	s = strings.TrimSpace(strings.ReplaceAll(ansi.ReplaceAllString(strings.ToValidUTF8(s, "\uFFFD"), ""), "\r", "\n"))
+	s = printed(s)
 	runes := []rune(s)
 	at, n := len(runes), 0
 	for at > 0 && n+units(runes[at-1]) <= max {
