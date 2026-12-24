@@ -1,0 +1,9 @@
+{
+	"type": "thread-send",
+	"thread": "7c2e4b90-1d3f-4a6b-8c5d-9e0f1a2b3c4d",
+	"command": "c4a7e1d2-8b3f-4d5e-9f6a-0b1c2d3e4f5a",
+	"text": "Cover empty input too.",
+	"model": "sonnet",
+	"mode": "ask",
+	"ask": "3d8f2a61-5b7c-4e9d-a1f0-6c4b2e8d7a53"
+}

@@ -1,0 +1,10 @@
+{
+	"type": "thread-send",
+	"thread": "0b9d6c1e-2f4a-4f0e-9a51-7f3c2d1e8a90",
+	"command": "c4a7e1d2-8b3f-4d5e-9f6a-0b1c2d3e4f5a",
+	"text": "Split this in two.",
+	"model": "sonnet",
+	"mode": "ask",
+	"ask": "3d8f2a61-5b7c-4e9d-a1f0-6c4b2e8d7a53",
+	"helpers": true
+}

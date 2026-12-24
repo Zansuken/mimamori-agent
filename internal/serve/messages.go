@@ -98,6 +98,14 @@ type Command struct {
 	// Watch is a thread-watch's order, and Go the answer a thread-watch-go brings (decision 0110).
 	Watch drive.WatchOrder
 	Go    drive.WatchGo
+	// Helper is a thread-start's that helps another thread, Ask the lead's ask that start or a thread-send answers, and
+	// Helpers that a thread-send's agent may ask for some; Answer and Wake are a thread-helper-answer's and a
+	// thread-helper-go's (decision 0113).
+	Helper  *drive.HelperOf
+	Ask     string
+	Helpers bool
+	Answer  drive.HelperAnswer
+	Wake    drive.HelperGo
 }
 
 // maxProjectID bounds a project's id, as the server does.
@@ -155,6 +163,10 @@ func ParseCommand(text string) (Command, error) {
 		"thread-changes-ack", "thread-look", "thread-rest", "thread-rules", "thread-ship", "thread-ship-ack", "thread-merge", "thread-fetch", "thread-push",
 		"thread-watch", "thread-watch-go", "thread-watch-ack":
 		return parseThreadCommand(head.Type, text)
+	case "thread-helper-answer":
+		return parseHelperAnswer(text)
+	case "thread-helper-go":
+		return parseHelperGo(text)
 	case "skills-list":
 		return parseSkillsCommand(text)
 	}
@@ -400,10 +412,14 @@ func parseThreadCommand(kind, text string) (Command, error) {
 		Until  *string        `json:"until"`
 		Step   *string        `json:"step"`
 		OK     *bool          `json:"ok"`
-		Rules  *struct {
-			Mode   *string   `json:"mode"`
-			Agents *[]string `json:"agents"`
-		} `json:"rules"`
+		Rules  *sentRules     `json:"rules"`
+		Helper *struct {
+			Lead   string `json:"lead"`
+			Number int    `json:"number"`
+			Ask    string `json:"ask"`
+		} `json:"helper"`
+		Ask     *string `json:"ask"`
+		Helpers *bool   `json:"helpers"`
 	}
 	if err := strict(text, &v); err != nil {
 		return Command{}, err
@@ -477,25 +493,27 @@ func parseThreadCommand(kind, text string) (Command, error) {
 		if kind != "thread-start" && kind != "thread-send" && kind != "thread-rules" && !turn {
 			return Command{}, errors.New("a field of another command")
 		}
-		rules = &drive.Rules{}
-		if v.Rules.Mode != nil {
-			if !drive.ValidMode(*v.Rules.Mode) {
-				return Command{}, errors.New("unknown mode in the rules")
-			}
-			rules.Mode = *v.Rules.Mode
-		}
-		if v.Rules.Agents != nil {
-			// An agent this mima doesn't know is kept: a newer server's, which allows nothing here.
-			if n := len(*v.Rules.Agents); n == 0 || n > drive.MaxRuleAgents {
-				return Command{}, fmt.Errorf("%d agents in the rules", n)
-			}
-			rules.Agents = *v.Rules.Agents
+		var err error
+		if rules, err = v.Rules.read(); err != nil {
+			return Command{}, err
 		}
 		if !turn {
 			cmd.Rules = rules
 		}
 	}
-	if (v.Agent != nil || v.Resume != nil) && kind != "thread-start" {
+	if v.Helpers != nil {
+		if (kind != "thread-send" && !turn) || !*v.Helpers || v.Ask != nil {
+			return Command{}, errors.New("helpers go with a turn that may have them, only")
+		}
+		cmd.Helpers = !turn
+	}
+	if v.Ask != nil {
+		if kind != "thread-send" || !drive.ValidID(*v.Ask) {
+			return Command{}, errors.New("an ask of another command, or not an ask id")
+		}
+		cmd.Ask = *v.Ask
+	}
+	if (v.Agent != nil || v.Resume != nil || v.Helper != nil) && kind != "thread-start" {
 		return Command{}, errors.New("a field of another command")
 	}
 	if v.Always != nil && kind != "thread-answer" {
@@ -554,6 +572,12 @@ func parseThreadCommand(kind, text string) (Command, error) {
 				return Command{}, errors.New("a base without its branch")
 			}
 			cmd.Base = *v.Base
+		}
+		if h := v.Helper; h != nil {
+			if !*v.Worktree || v.From != nil || !drive.ValidID(h.Lead) || !drive.ValidID(h.Ask) || h.Number < 1 || h.Number > drive.MaxHelpers {
+				return Command{}, errors.New("a helper has a lead, a number, an ask and a worktree of its own")
+			}
+			cmd.Helper, cmd.Ask = &drive.HelperOf{Lead: h.Lead, Number: h.Number}, h.Ask
 		}
 	case "thread-send":
 		cmd.Text = *v.Text
@@ -628,6 +652,7 @@ func parseThreadCommand(kind, text string) (Command, error) {
 			return Command{}, errors.New("a turn's text, model or mode out of bounds")
 		}
 		cmd.Go.Text, cmd.Go.Model, cmd.Go.Mode, cmd.Go.Rules = *v.Text, *v.Model, *v.Mode, rules
+		cmd.Go.Helpers = v.Helpers != nil
 		return cmd, nil
 	case "thread-changes-ack", "thread-ship-ack", "thread-watch-ack":
 		if *v.Rev < 1 {

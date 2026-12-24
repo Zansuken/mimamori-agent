@@ -1,0 +1,13 @@
+{
+	"type": "thread-entry",
+	"thread": "7c2e4b90-1d3f-4a6b-8c5d-9e0f1a2b3c4d",
+	"seq": 0,
+	"entry": {
+		"kind": "prompt",
+		"at": "2026-12-25T09:30:00.000Z",
+		"text": "Write the tests of the parser.",
+		"model": "sonnet",
+		"mode": "ask",
+		"from": "lead"
+	}
+}

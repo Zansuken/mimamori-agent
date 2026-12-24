@@ -94,6 +94,8 @@ type WatchGo struct {
 	Text, Model, Mode string
 	// Rules are the team's for that turn (rules.go), nil for none.
 	Rules *Rules
+	// Helpers says the turn's agent may ask for helpers (helpers.go).
+	Helpers bool
 }
 
 // WatchReport is a thread's watch, on or why it ended, not yet acked. Stopped is empty while it is on.

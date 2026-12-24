@@ -138,10 +138,12 @@ type Entry struct {
 	Text string
 	// Model is a prompt's model code, or the model id a reply reports.
 	Model string
-	// Mode, Images and Watch are a prompt's: Watch, that the watch of the pull request started the turn.
+	// Mode, Images, Watch and From are a prompt's: Watch, that the watch of the pull request started the turn; From, that
+	// its owner did not write it, FromHelper or FromLead (decision 0113).
 	Mode   string
 	Images []Image
 	Watch  bool
+	From   string
 	// ID names a tool call, and its result; or an approval, and its answer.
 	ID string
 	// Name is the tool a call, or an approval, is for.
@@ -179,7 +181,8 @@ func (e Entry) MarshalJSON() ([]byte, error) {
 			Mode   string  `json:"mode"`
 			Images []Image `json:"images,omitempty"`
 			Watch  bool    `json:"watch,omitempty"`
-		}{e.Kind, e.At, e.Text, e.Model, e.Mode, e.Images, e.Watch})
+			From   string  `json:"from,omitempty"`
+		}{e.Kind, e.At, e.Text, e.Model, e.Mode, e.Images, e.Watch, e.From})
 	case KindText:
 		return json.Marshal(struct {
 			Kind  string `json:"kind"`
@@ -272,6 +275,7 @@ func (e *Entry) UnmarshalJSON(raw []byte) error {
 		Mode      string          `json:"mode"`
 		Images    []Image         `json:"images"`
 		Watch     bool            `json:"watch"`
+		From      string          `json:"from"`
 		ID        string          `json:"id"`
 		Name      string          `json:"name"`
 		Summary   string          `json:"summary"`
@@ -290,7 +294,7 @@ func (e *Entry) UnmarshalJSON(raw []byte) error {
 	if err := json.Unmarshal(raw, &v); err != nil {
 		return err
 	}
-	*e = Entry{Kind: v.Kind, At: v.At, Text: v.Text, Model: v.Model, Mode: v.Mode, Images: v.Images, Watch: v.Watch, ID: v.ID, Name: v.Name,
+	*e = Entry{Kind: v.Kind, At: v.At, Text: v.Text, Model: v.Model, Mode: v.Mode, Images: v.Images, Watch: v.Watch, From: v.From, ID: v.ID, Name: v.Name,
 		Summary: v.Summary, Input: v.Input, Output: v.Output, Request: v.Request, Cut: v.Cut, Reason: v.Reason,
 		Always: v.Always, Answer: v.Answer, Questions: v.Questions, Answers: v.Answers, Status: v.Status}
 	switch v.Kind {
