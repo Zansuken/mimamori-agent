@@ -4,6 +4,8 @@ What each `mima` release changes in what leaves the machine, and how it behaves.
 
 ## 0.1.30 (not released)
 
+- **Stopping a Codex thread.** `mima` now always tells Codex to interrupt the turn, also when it was waiting for an
+  approval or had just started.
 - **"Accept edits" asks before a change to what decides how an agent runs (MIM-114).** For OpenCode and Pi, as for
   Grok, a change to `.git`, `.claude`, `.opencode`, `.pi`, `.mcp.json`, `opencode.json` and the like is asked for, and
   one that reaches them through a link or a junction is asked for or refused. Before, a file written to `.git/hooks` ran

@@ -67,15 +67,12 @@ func (d codex) interrupt(t *thread) {
 		go killTree(cmd, done)
 		return
 	}
+	// Before the refusals: a refused request ends the turn, and the process is then killed at once. Written here, the
+	// interrupt is ahead of them.
+	t.acp.Send("turn/interrupt", map[string]string{"threadId": t.state.Session, "turnId": t.codexTurn})
 	for _, a := range t.asks {
 		refuseCodex(t.acp, a)
 	}
-	client, params := t.acp, map[string]string{"threadId": t.state.Session, "turnId": t.codexTurn}
-	go func() {
-		ctx, cancel := context.WithTimeout(context.Background(), stopGrace)
-		defer cancel()
-		_ = client.Call(ctx, "turn/interrupt", params, nil)
-	}()
 	go func() {
 		select {
 		case <-done:
@@ -447,6 +444,7 @@ func (p *codexTurn) Notification(method string, params json.RawMessage) {
 		Item      codexItem       `json:"item"`
 		RequestID json.RawMessage `json:"requestId"`
 		Turn      struct {
+			ID     string `json:"id"`
 			Status string `json:"status"`
 			Error  *struct {
 				Message string `json:"message"`
@@ -476,6 +474,10 @@ func (p *codexTurn) Notification(method string, params json.RawMessage) {
 		return
 	}
 	switch method {
+	case "turn/started":
+		// The turn's id, needed to interrupt it, taken here in the order of the lines: the answer to `turn/start` is read
+		// by another goroutine, which what follows it can outrun.
+		p.t.codexTurn = v.Turn.ID
 	case "item/started":
 		p.started(v.Item)
 	case "item/completed":

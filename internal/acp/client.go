@@ -104,6 +104,17 @@ func (c *Client) Call(ctx context.Context, method string, params, result any) er
 	}
 }
 
+// Send is a request whose answer nobody waits for. It is written before Send returns.
+func (c *Client) Send(method string, params any) {
+	c.mu.Lock()
+	c.next++
+	id, closed := c.next, c.closed
+	c.mu.Unlock()
+	if !closed {
+		_ = c.write(map[string]any{"id": id, "method": method, "params": params})
+	}
+}
+
 // Notify sends a message that has no answer.
 func (c *Client) Notify(method string, params any) {
 	_ = c.write(map[string]any{"method": method, "params": params})
