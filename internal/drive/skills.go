@@ -394,7 +394,7 @@ func frontMatter(file string) (name, description string, ok bool) {
 	if err != nil {
 		return "", "", false
 	}
-	defer f.Close()
+	defer func() { _ = f.Close() }()
 	raw, err := io.ReadAll(io.LimitReader(f, maxFrontMatter))
 	if err != nil {
 		return "", "", false
