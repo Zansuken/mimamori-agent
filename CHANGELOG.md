@@ -4,6 +4,13 @@ What each `mima` release changes in what leaves the machine, and how it behaves.
 
 ## 0.1.31
 
+- **The commands and skills an agent has (MIM-139, decision 0111).** When you open the menu of a thread's composer (`/`,
+  or the Commands button on a phone), `mima serve` says the names of that agent's commands and skills in the linked
+  project, with one line of each (150 characters at most, masked, 100 entries at most), to you only. Mimamori keeps and
+  logs none of it. Never a path, a skill's content, or a skill of a folder that is not linked; a description that quotes
+  a path is left out. For Claude Code, `mima` asks one `claude` with no prompt, hook or session, from a folder of its
+  own with the project added; for Codex, one app server with no thread; for Antigravity, it reads its skill folders, and
+  only the head of each file. A `/compact` in a Codex thread is now Codex's own compaction, not text.
 - **How hard a driven thread thinks (MIM-153, decision 0109).** With its models, `mima serve` now says the thinking
   levels each one takes, for Claude Code, Codex and OpenCode, to you only. You can pick one from a thread's model menu;
   with Default, the agent is started as before. To read Claude Code's, it starts one `claude` with no prompt, hook or

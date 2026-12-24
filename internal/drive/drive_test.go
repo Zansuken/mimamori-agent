@@ -103,6 +103,9 @@ func fakeClaude(record string) int {
 		_, _ = f.Write(append(raw, '\n'))
 		_ = f.Close()
 	}
+	if slices.Contains(os.Args, "--add-dir") {
+		return claudeCommandsAnswer()
+	}
 	if slices.Contains(os.Args, "--no-session-persistence") {
 		return claudeModelsAnswer()
 	}
@@ -112,6 +115,13 @@ func fakeClaude(record string) int {
 		_, _ = io.Copy(io.Discard, stdin)
 	}
 	return code
+}
+
+// claudeCommandsAnswer is an `initialize` answer's commands, as MIMA_FAKE_CLAUDE_COMMANDS holds them.
+func claudeCommandsAnswer() int {
+	fmt.Println(`{"type":"control_response","response":{"subtype":"success","request_id":"levels","response":{"account":{"email":"SECRET@example.com"},"commands":` +
+		os.Getenv("MIMA_FAKE_CLAUDE_COMMANDS") + `,"models":[]}}}`)
+	return 0
 }
 
 // claudeModelsAnswer is what Claude Code 2.1.358 answers an `initialize`, cut down: its models, and the account.

@@ -56,21 +56,26 @@ func parseIssueAsk(kind, text string) (Command, error) {
 	return Command{Type: kind, ID: ask.Command, Project: ask.Project, Search: ask.Search, Number: ask.Number}, nil
 }
 
-// linkedFolder is the folder linked to the project on this machine, when it is still there. The server names a project,
-// never a folder.
+// linkedFolder is where a project is linked on this machine, when that folder is there.
 func linkedFolder(home, project string) (string, bool) {
+	folder, _, ok := linkedFolderPath(home, project)
+	return folder, ok
+}
+
+// linkedFolderPath is linkedFolder with the path as it was linked.
+func linkedFolderPath(home, project string) (folder, path string, ok bool) {
 	for _, link := range LoadLinks(home) {
 		if link.Project != project {
 			continue
 		}
-		folder := home
+		folder = home
 		if link.Path != "~" {
 			folder = filepath.Join(home, filepath.FromSlash(strings.TrimPrefix(link.Path, "~/")))
 		}
 		info, err := os.Stat(folder)
-		return folder, err == nil && info.IsDir()
+		return folder, link.Path, err == nil && info.IsDir()
 	}
-	return "", false
+	return "", "", false
 }
 
 // answerIssues reads what was asked with the member's own gh. A failure is a code: what gh said stays on the machine.

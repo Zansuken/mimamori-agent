@@ -1,0 +1,18 @@
+{
+	"type": "skills",
+	"command": "6f1d2c3b-4a59-4e8d-9c7b-1a2b3c4d5e6f",
+	"skills": [
+		{
+			"name": "compact",
+			"description": "Free up context by summarizing the conversation so far"
+		},
+		{
+			"name": "review-api:check",
+			"description": "Review an endpoint before it ships"
+		},
+		{
+			"name": "release.notes_v2",
+			"description": ""
+		}
+	]
+}

@@ -110,6 +110,13 @@ func playCodex(record string) int {
 				`{"id":"not an id","displayName":"Odd","hidden":false,"isDefault":false}],"nextCursor":null}`)
 		case "thread/start":
 			answer(opened)
+		case "skills/list":
+			answer(`{"data":[{"cwd":"/x","skills":` + os.Getenv("MIMA_FAKE_CODEX_SKILLS") + `,"errors":[]}]}`)
+		case "thread/compact/start":
+			answer(`{}`)
+			f.notify("turn/started", `{"threadId":"`+codexThreadID+`","turn":{"id":"turn-1"}}`)
+			f.item("completed", `{"type":"contextCompaction","id":"cc1"}`)
+			f.completed("completed", "")
 		case "thread/resume":
 			if broken == "gone" {
 				refuse(-32600, "no rollout found for thread id "+codexThreadID)

@@ -122,27 +122,11 @@ func probeClaude(ctx context.Context, home string, find func() (string, error)) 
 	return agent
 }
 
-// claudeLevels asks a `claude` that gets no prompt what its models take, by alias: it runs no hook and keeps no session.
-// Its answer holds the account too, which is not read.
+// claudeLevels asks a `claude` that gets no prompt what its models take, by alias. Its answer holds the account too,
+// which is not read.
 func claudeLevels(ctx context.Context, home, path string) map[string][]string {
-	// A folder of its own: no project of the member's is opened.
-	dir := filepath.Join(credentials.Dir(home), "agents")
-	if os.MkdirAll(dir, 0o700) != nil {
-		return nil
-	}
-	// A file, not an argument: `claude` may be a script that would mangle the quotes of one.
-	settings := filepath.Join(dir, "claude-probe.json")
-	if os.WriteFile(settings, []byte(`{"disableAllHooks":true}`), 0o600) != nil {
-		return nil
-	}
-	cmd := exec.CommandContext(ctx, path, "--print", "--input-format", "stream-json", "--output-format", "stream-json",
-		"--verbose", "--no-session-persistence", "--strict-mcp-config", "--settings", settings)
-	cmd.Dir = dir
-	cmd.WaitDelay = time.Second
-	cmd.Stdin = strings.NewReader(`{"type":"control_request","request_id":"levels","request":{"subtype":"initialize"}}` + "\n")
-	detach(cmd)
-	out, err := cmd.Output()
-	if err != nil && len(out) == 0 {
+	out := askClaude(ctx, home, path)
+	if len(out) == 0 {
 		return nil
 	}
 	levels := map[string][]string{}

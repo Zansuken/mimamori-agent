@@ -348,7 +348,8 @@ func (p *codexTurn) converse(dir, approval, sandbox string, msg message, files [
 		params["model"] = msg.model
 	}
 	var opened codexOpened
-	if session == "" {
+	resumed := session != ""
+	if !resumed {
 		if err := setupCall(ctx, p.client, "thread/start", params, &opened); err != nil {
 			return codexEnd{}, err
 		}
@@ -381,6 +382,13 @@ func (p *codexTurn) converse(dir, approval, sandbox string, msg message, files [
 	p.t.prompting = true
 	p.session = session
 	p.m.mu.Unlock()
+	// Codex's app server reads no command in a message: it has a call of its own to compact (decision 0111).
+	if resumed && len(files) == 0 && strings.TrimSpace(msg.text) == "/compact" {
+		if err := setupCall(ctx, p.client, "thread/compact/start", map[string]any{"threadId": session}, nil); err != nil {
+			return codexEnd{}, err
+		}
+		return <-p.ended, nil
+	}
 	var started struct {
 		Turn struct {
 			ID string `json:"id"`
@@ -782,44 +790,11 @@ func probeCodex(ctx context.Context, home string, find func() (string, error)) M
 	if os.MkdirAll(dir, 0o700) != nil {
 		return agent
 	}
-	cmd := exec.Command(path, "app-server")
-	cmd.Dir = dir
-	cmd.WaitDelay = time.Second
-	detach(cmd)
-	stdin, err := cmd.StdinPipe()
+	client, stop, err := codexServer(path, dir)
 	if err != nil {
 		return agent
 	}
-	out, err := cmd.StdoutPipe()
-	if err != nil || cmd.Start() != nil {
-		return agent
-	}
-	afterStart(cmd)
-	in := feed(stdin)
-	client := acp.New(in.send, silent{})
-	done := make(chan struct{})
-	go func() {
-		defer close(done)
-		reader := bufio.NewReader(out)
-		for {
-			line, err := reader.ReadBytes('\n')
-			client.Read(line)
-			if err != nil {
-				client.Close()
-				_ = cmd.Wait()
-				release(cmd)
-				return
-			}
-		}
-	}()
-	defer func() {
-		in.close()
-		select {
-		case <-done:
-		case <-time.After(stopGrace):
-			killTree(cmd, done)
-		}
-	}()
+	defer stop()
 	if openCodex(ctx, client) != nil {
 		return agent
 	}
@@ -874,4 +849,49 @@ func probeCodex(ctx context.Context, home string, find func() (string, error)) M
 		}
 	}
 	return agent
+}
+
+// codexServer starts an app server in dir, asked nothing yet. stop ends it.
+func codexServer(path, dir string) (client *acp.Client, stop func(), err error) {
+	cmd := exec.Command(path, "app-server")
+	cmd.Dir = dir
+	cmd.WaitDelay = time.Second
+	detach(cmd)
+	stdin, err := cmd.StdinPipe()
+	if err != nil {
+		return nil, nil, err
+	}
+	out, err := cmd.StdoutPipe()
+	if err != nil {
+		return nil, nil, err
+	}
+	if err := cmd.Start(); err != nil {
+		return nil, nil, err
+	}
+	afterStart(cmd)
+	in := feed(stdin)
+	client = acp.New(in.send, silent{})
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		reader := bufio.NewReader(out)
+		for {
+			line, err := reader.ReadBytes('\n')
+			client.Read(line)
+			if err != nil {
+				client.Close()
+				_ = cmd.Wait()
+				release(cmd)
+				return
+			}
+		}
+	}()
+	return client, func() {
+		in.close()
+		select {
+		case <-done:
+		case <-time.After(stopGrace):
+			killTree(cmd, done)
+		}
+	}, nil
 }

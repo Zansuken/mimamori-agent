@@ -1,0 +1,410 @@
+{
+	"type": "skills",
+	"command": "6f1d2c3b-4a59-4e8d-9c7b-1a2b3c4d5e6f",
+	"skills": [
+		{
+			"name": "skill-0",
+			"description": ""
+		},
+		{
+			"name": "skill-1",
+			"description": ""
+		},
+		{
+			"name": "skill-2",
+			"description": ""
+		},
+		{
+			"name": "skill-3",
+			"description": ""
+		},
+		{
+			"name": "skill-4",
+			"description": ""
+		},
+		{
+			"name": "skill-5",
+			"description": ""
+		},
+		{
+			"name": "skill-6",
+			"description": ""
+		},
+		{
+			"name": "skill-7",
+			"description": ""
+		},
+		{
+			"name": "skill-8",
+			"description": ""
+		},
+		{
+			"name": "skill-9",
+			"description": ""
+		},
+		{
+			"name": "skill-10",
+			"description": ""
+		},
+		{
+			"name": "skill-11",
+			"description": ""
+		},
+		{
+			"name": "skill-12",
+			"description": ""
+		},
+		{
+			"name": "skill-13",
+			"description": ""
+		},
+		{
+			"name": "skill-14",
+			"description": ""
+		},
+		{
+			"name": "skill-15",
+			"description": ""
+		},
+		{
+			"name": "skill-16",
+			"description": ""
+		},
+		{
+			"name": "skill-17",
+			"description": ""
+		},
+		{
+			"name": "skill-18",
+			"description": ""
+		},
+		{
+			"name": "skill-19",
+			"description": ""
+		},
+		{
+			"name": "skill-20",
+			"description": ""
+		},
+		{
+			"name": "skill-21",
+			"description": ""
+		},
+		{
+			"name": "skill-22",
+			"description": ""
+		},
+		{
+			"name": "skill-23",
+			"description": ""
+		},
+		{
+			"name": "skill-24",
+			"description": ""
+		},
+		{
+			"name": "skill-25",
+			"description": ""
+		},
+		{
+			"name": "skill-26",
+			"description": ""
+		},
+		{
+			"name": "skill-27",
+			"description": ""
+		},
+		{
+			"name": "skill-28",
+			"description": ""
+		},
+		{
+			"name": "skill-29",
+			"description": ""
+		},
+		{
+			"name": "skill-30",
+			"description": ""
+		},
+		{
+			"name": "skill-31",
+			"description": ""
+		},
+		{
+			"name": "skill-32",
+			"description": ""
+		},
+		{
+			"name": "skill-33",
+			"description": ""
+		},
+		{
+			"name": "skill-34",
+			"description": ""
+		},
+		{
+			"name": "skill-35",
+			"description": ""
+		},
+		{
+			"name": "skill-36",
+			"description": ""
+		},
+		{
+			"name": "skill-37",
+			"description": ""
+		},
+		{
+			"name": "skill-38",
+			"description": ""
+		},
+		{
+			"name": "skill-39",
+			"description": ""
+		},
+		{
+			"name": "skill-40",
+			"description": ""
+		},
+		{
+			"name": "skill-41",
+			"description": ""
+		},
+		{
+			"name": "skill-42",
+			"description": ""
+		},
+		{
+			"name": "skill-43",
+			"description": ""
+		},
+		{
+			"name": "skill-44",
+			"description": ""
+		},
+		{
+			"name": "skill-45",
+			"description": ""
+		},
+		{
+			"name": "skill-46",
+			"description": ""
+		},
+		{
+			"name": "skill-47",
+			"description": ""
+		},
+		{
+			"name": "skill-48",
+			"description": ""
+		},
+		{
+			"name": "skill-49",
+			"description": ""
+		},
+		{
+			"name": "skill-50",
+			"description": ""
+		},
+		{
+			"name": "skill-51",
+			"description": ""
+		},
+		{
+			"name": "skill-52",
+			"description": ""
+		},
+		{
+			"name": "skill-53",
+			"description": ""
+		},
+		{
+			"name": "skill-54",
+			"description": ""
+		},
+		{
+			"name": "skill-55",
+			"description": ""
+		},
+		{
+			"name": "skill-56",
+			"description": ""
+		},
+		{
+			"name": "skill-57",
+			"description": ""
+		},
+		{
+			"name": "skill-58",
+			"description": ""
+		},
+		{
+			"name": "skill-59",
+			"description": ""
+		},
+		{
+			"name": "skill-60",
+			"description": ""
+		},
+		{
+			"name": "skill-61",
+			"description": ""
+		},
+		{
+			"name": "skill-62",
+			"description": ""
+		},
+		{
+			"name": "skill-63",
+			"description": ""
+		},
+		{
+			"name": "skill-64",
+			"description": ""
+		},
+		{
+			"name": "skill-65",
+			"description": ""
+		},
+		{
+			"name": "skill-66",
+			"description": ""
+		},
+		{
+			"name": "skill-67",
+			"description": ""
+		},
+		{
+			"name": "skill-68",
+			"description": ""
+		},
+		{
+			"name": "skill-69",
+			"description": ""
+		},
+		{
+			"name": "skill-70",
+			"description": ""
+		},
+		{
+			"name": "skill-71",
+			"description": ""
+		},
+		{
+			"name": "skill-72",
+			"description": ""
+		},
+		{
+			"name": "skill-73",
+			"description": ""
+		},
+		{
+			"name": "skill-74",
+			"description": ""
+		},
+		{
+			"name": "skill-75",
+			"description": ""
+		},
+		{
+			"name": "skill-76",
+			"description": ""
+		},
+		{
+			"name": "skill-77",
+			"description": ""
+		},
+		{
+			"name": "skill-78",
+			"description": ""
+		},
+		{
+			"name": "skill-79",
+			"description": ""
+		},
+		{
+			"name": "skill-80",
+			"description": ""
+		},
+		{
+			"name": "skill-81",
+			"description": ""
+		},
+		{
+			"name": "skill-82",
+			"description": ""
+		},
+		{
+			"name": "skill-83",
+			"description": ""
+		},
+		{
+			"name": "skill-84",
+			"description": ""
+		},
+		{
+			"name": "skill-85",
+			"description": ""
+		},
+		{
+			"name": "skill-86",
+			"description": ""
+		},
+		{
+			"name": "skill-87",
+			"description": ""
+		},
+		{
+			"name": "skill-88",
+			"description": ""
+		},
+		{
+			"name": "skill-89",
+			"description": ""
+		},
+		{
+			"name": "skill-90",
+			"description": ""
+		},
+		{
+			"name": "skill-91",
+			"description": ""
+		},
+		{
+			"name": "skill-92",
+			"description": ""
+		},
+		{
+			"name": "skill-93",
+			"description": ""
+		},
+		{
+			"name": "skill-94",
+			"description": ""
+		},
+		{
+			"name": "skill-95",
+			"description": ""
+		},
+		{
+			"name": "skill-96",
+			"description": ""
+		},
+		{
+			"name": "skill-97",
+			"description": ""
+		},
+		{
+			"name": "skill-98",
+			"description": ""
+		},
+		{
+			"name": "skill-99",
+			"description": ""
+		},
+		{
+			"name": "skill-100",
+			"description": ""
+		}
+	]
+}

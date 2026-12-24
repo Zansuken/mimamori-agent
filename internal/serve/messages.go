@@ -37,13 +37,13 @@ type Link struct {
 // `logo` (decision 0077), or a driven thread's `thread-start`, `thread-send`, `thread-stop`, `thread-answer`,
 // `thread-reply`, `thread-mode` or `thread-ack` (MIM-79, MIM-93, MIM-75), `thread-changes-ack`, `thread-look`,
 // `thread-rest`, `thread-ship` or `thread-ship-ack` (MIM-76), `thread-fetch` or `thread-push` (MIM-109), or
-// `session-find` (MIM-110), or `issues-list` or `issue-read` (MIM-111).
+// `session-find` (MIM-110), `issues-list` or `issue-read` (MIM-111), or `skills-list` (MIM-139).
 type Command struct {
 	Type  string
 	Links []Link
 	// Latest is a scan's: mark the folder used last (decision 0095).
 	Latest bool
-	// Project is a logo's or an issue question's: which linked project; Hash is the SHA-256 of the copy the room holds,
+	// Project is a logo's, an issue question's or a skills-list's: which linked project; Hash is the SHA-256 of the copy the room holds,
 	// empty for none.
 	Project string
 	Hash    string
@@ -149,6 +149,8 @@ func ParseCommand(text string) (Command, error) {
 	case "thread-start", "thread-send", "thread-stop", "thread-answer", "thread-reply", "thread-mode", "thread-ack",
 		"thread-changes-ack", "thread-look", "thread-rest", "thread-ship", "thread-ship-ack", "thread-merge", "thread-fetch", "thread-push":
 		return parseThreadCommand(head.Type, text)
+	case "skills-list":
+		return parseSkillsCommand(text)
 	}
 	return Command{}, ErrUnknownCommand
 }
