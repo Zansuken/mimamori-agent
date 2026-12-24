@@ -7,7 +7,9 @@ What each `mima` release changes in what leaves the machine, and how it behaves.
 - **Driving Grok Build (MIM-114, decision 0108).** With driving on, a thread can run your own `grok`, in Ask each time,
   Accept edits, Plan or Accept everything. What leaves the machine: a driven thread's content, as for the other agents,
   and in the list of what the machine drives, whether Grok is installed, its version, whether it is signed in and at most
-  20 model names. The driver collects no usage. How it behaves: one `grok agent stdio` process per turn, given a hook of
+  20 model names. Usage is as for a Grok
+  terminal session: the driver reads none, but where the Claude Code plugin is installed and the team's Usage is on, its
+  hooks send a driven session's model and token counts, under Grok's own session id. How it behaves: one `grok agent stdio` process per turn, given a hook of
   `mima`'s that makes it ask before each call, for that process only, checked with a prompt that never reaches the model
   before yours is sent. That check line stays in Grok's prompt history for the folder. `--always-approve` is never
   passed and nothing is written in your Grok settings. Web fetch runs in Accept everything only, and questions and slash

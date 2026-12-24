@@ -15,6 +15,7 @@ import (
 	"runtime"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/Zansuken/mimamori-agent/internal/acp"
@@ -39,6 +40,7 @@ const (
 	grokGone      = "Grok Build no longer has this conversation on this machine. Start a new thread."
 	grokSlash     = "Mimamori doesn't run Grok Build's slash commands. Write your message without the leading /."
 	grokBlocked   = "A hook of this machine's Grok Build blocked the message"
+	grokCancelled = "Grok Build stopped the turn by itself. Send your message again to go on."
 	grokLoose     = "Grok Build did not ask before acting, so the turn was stopped. Check that your Grok Build and mima are up to date, and that no hook setting of yours turns plugins off."
 )
 
@@ -55,6 +57,10 @@ func (d grok) mode(t *thread, mode string) { antigravity(d).mode(t, mode) }
 func (d grok) interrupt(t *thread) { antigravity(d).interrupt(t) }
 
 func (d grok) answer(t *thread, a ask, approve, always bool) string {
+	if !approve {
+		// Grok ends the turn it is refused in as cancelled (turn).
+		t.denied = true
+	}
 	return antigravity(d).answer(t, a, approve, always)
 }
 
@@ -85,9 +91,14 @@ func grokEnv(more ...string) []string {
 
 const grokPluginName = "mimamori-gate-"
 
+var grokPluginLock sync.Mutex
+
 // grokPlugin writes the plugin that holds the gate. Its folder is made once per machine under a name no one can guess:
 // a loaded session keeps the plugin folders it was created with.
 func grokPlugin(home string) (string, error) {
+	// Two first turns at once would each make a folder, or read the other's half-written file.
+	grokPluginLock.Lock()
+	defer grokPluginLock.Unlock()
 	own := filepath.Join(credentials.Dir(home), "agents", "grok")
 	dir := ""
 	entries, _ := os.ReadDir(own)
@@ -112,10 +123,37 @@ func grokPlugin(home string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	if err := writeOwn(filepath.Join(dir, ".claude-plugin", "plugin.json"), manifest); err != nil {
+	if err := writeWhole(filepath.Join(dir, ".claude-plugin", "plugin.json"), manifest); err != nil {
 		return "", err
 	}
-	return dir, writeOwn(filepath.Join(dir, "hooks", "hooks.json"), hooks)
+	return dir, writeWhole(filepath.Join(dir, "hooks", "hooks.json"), hooks)
+}
+
+// writeWhole writes a file of mima's own that a `grok` may be reading: only when it differs, and whole or not at all.
+func writeWhole(path string, content []byte) error {
+	if now, err := os.ReadFile(path); err == nil && bytes.Equal(now, content) {
+		return nil
+	}
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+		return err
+	}
+	temp, err := os.CreateTemp(filepath.Dir(path), ".writing-*")
+	if err != nil {
+		return err
+	}
+	defer func() { _ = os.Remove(temp.Name()) }()
+	_, written := temp.Write(content)
+	if err := errors.Join(written, temp.Close()); err != nil {
+		return err
+	}
+	// Windows refuses to replace a file another process has open: it is read in an instant.
+	for range 20 {
+		if err = os.Rename(temp.Name(), path); err == nil {
+			return nil
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+	return err
 }
 
 func (d grok) turn(t *thread, msg message, dir string) (string, string) {
@@ -177,7 +215,7 @@ func (d grok) turn(t *thread, msg message, dir string) (string, string) {
 	play.flush()
 	t.prompting = false
 	stopping := t.stopping || m.closing
-	loose := play.loose
+	loose, denied := play.loose, t.denied
 	m.mu.Unlock()
 	if stopping || loose {
 		go killTree(cmd, t.done)
@@ -225,8 +263,10 @@ func (d grok) turn(t *thread, msg message, dir string) (string, string) {
 	case end.Meta.Category == grokHookDenied:
 		return StatusFailed, grokBlocked
 	// Grok ends a turn it was denied in as cancelled: a member's own stop was answered above.
-	case end.Reason == "end_turn" || end.Reason == "cancelled":
+	case end.Reason == "end_turn" || (end.Reason == "cancelled" && denied):
 		return StatusDone, ""
+	case end.Reason == "cancelled":
+		return StatusFailed, grokCancelled
 	}
 	return StatusFailed, "Grok Build stopped: " + end.Reason
 }
@@ -660,16 +700,26 @@ func grokRequest(input map[string]any, title string, masker *mask.Masker) string
 // grokOwnFolders hold what decides how an agent runs: a change there is asked for even where edits are accepted.
 var grokOwnFolders = []string{".git", ".grok", ".claude", ".cursor", ".agents", ".codex", ".mcp.json"}
 
-// inProject says whether an edit of these files stays in the thread's folder and out of the folders above, links
-// followed.
+// inProject says whether an edit of these files stays in the thread's folder and out of the folders above, both by the
+// name it was given and by where that really goes.
 func inProject(files []string, dir string) bool {
 	root, err := filepath.EvalSymlinks(dir)
 	if err != nil || len(files) == 0 {
 		return false
 	}
 	for _, file := range files {
+		// A ".." after a link does not lead where the text says.
+		if slices.Contains(strings.Split(filepath.ToSlash(file), "/"), "..") {
+			return false
+		}
 		if !filepath.IsAbs(file) {
 			file = filepath.Join(dir, file)
+		}
+		// As named: one of those folders may itself be a link.
+		if _, ok := ordinary(file, dir); !ok {
+			if _, ok := ordinary(file, root); !ok {
+				return false
+			}
 		}
 		// A file not yet written has no links to follow: its folder's are.
 		rest := ""
@@ -685,15 +735,41 @@ func inProject(files []string, dir string) bool {
 			}
 			file, rest = parent, filepath.Join(filepath.Base(file), rest)
 		}
-		within, err := filepath.Rel(root, file)
-		if err != nil || !filepath.IsLocal(within) {
+		within, ok := ordinary(file, root)
+		if !ok || !unlinked(root, within) {
 			return false
 		}
-		for _, part := range strings.Split(filepath.ToSlash(strings.ToLower(within)), "/") {
-			// Windows reads a name with a trailing dot or space as the name without it.
-			if slices.Contains(grokOwnFolders, strings.TrimRight(part, ". ")) {
-				return false
-			}
+	}
+	return true
+}
+
+// ordinary is the file's place under root, and whether it is one and in none of grokOwnFolders.
+func ordinary(file, root string) (string, bool) {
+	within, err := filepath.Rel(root, file)
+	if err != nil || !filepath.IsLocal(within) {
+		return "", false
+	}
+	for _, part := range strings.Split(filepath.ToSlash(strings.ToLower(within)), "/") {
+		// Windows reads a name with a trailing dot or space as the name without it.
+		if slices.Contains(grokOwnFolders, strings.TrimRight(part, ". ")) {
+			return "", false
+		}
+	}
+	return within, true
+}
+
+// unlinked says whether no link is left on the way to a resolved file. EvalSymlinks does not follow a Windows junction,
+// and takes a link whose target is missing for a file not written yet: a write through either may land anywhere.
+func unlinked(root, within string) bool {
+	path := root
+	for _, part := range strings.Split(within, string(filepath.Separator)) {
+		path = filepath.Join(path, part)
+		info, err := os.Lstat(path)
+		if errors.Is(err, os.ErrNotExist) {
+			return true
+		}
+		if err != nil || info.Mode()&(os.ModeSymlink|os.ModeIrregular) != 0 {
+			return false
 		}
 	}
 	return true

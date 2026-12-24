@@ -248,12 +248,20 @@ func (f *fakeGrok) play(scenario string) string {
 		f.call("c1", "run_terminal_command", bash("ls"))
 		f.ask(4, "c1", "run_terminal_command", "ls", "execute", bash("ls"),
 			`[{"optionId":"z-always","kind":"allow_always","name":"allow once"},{"optionId":"z-no","kind":"reject_once","name":"allow"},{"optionId":"z-yes","kind":"allow_once","name":"always allow"}]`)
-		f.text(f.heard())
+		said := f.heard()
+		f.text(said)
+		if strings.Contains(said, `"z-no"`) {
+			return "cancelled"
+		}
 	case "no-once":
 		f.call("c1", "run_terminal_command", bash("ls"))
 		f.ask(4, "c1", "run_terminal_command", "ls", "execute", bash("ls"),
 			`[{"optionId":"always-allow","kind":"allow_always","name":"always allow"},{"optionId":"reject-once","kind":"reject_once","name":"reject once"}]`)
 		f.text(f.heard())
+		return "cancelled"
+	case "cancels":
+		f.text("Half a reply")
+		return "cancelled"
 	case "edit":
 		f.text(edit("c1", filepath.Join(f.dir, "a.txt")))
 	case "edit-outside":
@@ -456,6 +464,19 @@ func TestAGrokTurnSendsWhatItsHooksQueued(t *testing.T) {
 	}
 }
 
+// A cancellation nothing was refused before is not a finished turn, a turn after a denial included.
+func TestAGrokTurnItCancelsByItselfFailed(t *testing.T) {
+	s := newGrokSetup(t)
+	s.startGrok("ask", "ask")
+	s.m.Answer(id, s.waitEntry(KindApproval, 1).ID, false, false)
+	s.waitTurns(id, 1)
+	s.m.Send(id, "cancels", "grok-4.7", "ask")
+	last := lastOf(s.waitTurns(id, 2))
+	if last.Status != StatusFailed || last.Error == nil || *last.Error != grokCancelled {
+		t.Errorf("turn %+v", last)
+	}
+}
+
 func TestGrokWithNoOnceOptionIsRefused(t *testing.T) {
 	s := newGrokSetup(t)
 	s.startGrok("no-once", "ask")
@@ -465,6 +486,9 @@ func TestGrokWithNoOnceOptionIsRefused(t *testing.T) {
 	}
 	if said := entries[len(entries)-2].Text; !strings.Contains(said, `"reject-once"`) {
 		t.Errorf("answered %s", said)
+	}
+	if last := lastOf(entries); last.Status != StatusDone {
+		t.Errorf("mima refused for the member, so Grok ending it is no failure: %+v", last)
 	}
 }
 

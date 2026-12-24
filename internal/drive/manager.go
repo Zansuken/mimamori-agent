@@ -140,6 +140,8 @@ type thread struct {
 	// acp is an Antigravity turn's connection, and prompting says its prompt was sent and has not ended.
 	acp       *acp.Client
 	prompting bool
+	// denied: a request of the running Grok turn was refused (grok.go).
+	denied bool
 	// codexTurn is a Codex turn's id, once Codex has started it (codex.go).
 	codexTurn string
 	// progress is what the running step is writing, nil when unknown (progress.go).
@@ -566,7 +568,7 @@ func (m *Manager) run(t *thread, msg message) {
 	for {
 		status, failure := m.turn(t, msg)
 		m.mu.Lock()
-		t.cmd, t.done, t.stdin, t.asks, t.acp, t.prompting = nil, nil, nil, nil, nil, false
+		t.cmd, t.done, t.stdin, t.asks, t.acp, t.prompting, t.denied = nil, nil, nil, nil, nil, false, false
 		if t.refused {
 			t.refused = false
 			status, failure = StatusFailed, modeRefused

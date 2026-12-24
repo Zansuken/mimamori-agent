@@ -244,8 +244,10 @@ gives that one process a plugin of its own, from `~/.mimamori`, whose hook asks 
 message, it sends a line starting `mimamori-check` that the hook blocks before the model: if it isn't blocked, the turn
 stops. Grok keeps that line in its prompt history for the folder. `mima` never passes `--always-approve` and writes
 nothing in your settings or the project's; what you or your organization deny stays denied. An approval is for that one
-time, and a denial ends the turn. Web fetch runs in Accept everything only. Questions and slash commands are refused,
-and the driver collects no usage. A teammate can read a shared thread but not act on it, as xAI's terms keep your
+time, and a denial ends the turn. Web fetch runs in Accept everything only. Questions and slash commands are refused. The
+driver reads no usage itself, but the Claude Code plugin's hooks, where `mima install` added it, count a driven session
+as they count a terminal one: while your team's Usage is on, its model and token counts are sent, under Grok's own
+session id (decision 0046). A teammate can read a shared thread but not act on it, as xAI's terms keep your
 account to you. Tried on Windows with Grok Build 2.0.25.
 
 A prompt may carry up to five images (decision 0073). `mima serve` downloads them from Mimamori with the runner token,
