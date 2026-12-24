@@ -334,6 +334,8 @@ func runHook(args []string) {
 		Remote: os.Getenv("CLAUDE_CODE_REMOTE") != "",
 		// An Antigravity turn driven from Mimamori (MIM-77).
 		Thread: os.Getenv("MIMAMORI_THREAD"),
+		// A Claude Code turn driven from Mimamori.
+		Driven: os.Getenv("MIMAMORI_DRIVEN"),
 		StartSender: func() error {
 			exe, err := os.Executable()
 			if err != nil {

@@ -74,6 +74,8 @@ type invocation struct {
 	// Prompt is the first line on stdin; Text, the text of its message.
 	Prompt string `json:"prompt"`
 	Text   string `json:"text"`
+	// Driven is DrivenEnv as the run got it: its hook notes no chat then.
+	Driven string `json:"driven"`
 }
 
 func fakeClaude(record string) int {
@@ -86,7 +88,7 @@ func fakeClaude(record string) int {
 		prompt += block.Text
 	}
 	dir, _ := os.Getwd()
-	raw, _ := json.Marshal(invocation{Args: os.Args[1:], Dir: dir, Prompt: line, Text: prompt})
+	raw, _ := json.Marshal(invocation{Args: os.Args[1:], Dir: dir, Prompt: line, Text: prompt, Driven: os.Getenv(DrivenEnv)})
 	if f, err := os.OpenFile(record, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o600); err == nil {
 		_, _ = f.Write(append(raw, '\n'))
 		_ = f.Close()
@@ -326,6 +328,9 @@ func TestATurnBecomesEntries(t *testing.T) {
 	}
 	if calls[0].Text != "reply please" || !sameDir(calls[0].Dir, s.folder) {
 		t.Errorf("prompt %q in %s", calls[0].Prompt, calls[0].Dir)
+	}
+	if calls[0].Driven != id {
+		t.Errorf("driven %q", calls[0].Driven)
 	}
 }
 

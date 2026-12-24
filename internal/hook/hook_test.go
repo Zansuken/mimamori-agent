@@ -673,8 +673,8 @@ func TestTheAntigravityHookNotesItsChatAndUsage(t *testing.T) {
 	}
 }
 
-// A thread driven from Mimamori is known by its own id, for its activity, chat and usage (MIM-77, decisions 0078 and
-// 0083): only Antigravity's and Codex's, and only by an id as the server makes them.
+// A thread driven from Mimamori is known by its own id, for its activity and usage (MIM-77, decisions 0078 and
+// 0083); its chat is never noted (0065). only Antigravity's and Codex's, and only by an id as the server makes them.
 func TestADrivenAntigravityThreadIsKnownByItsID(t *testing.T) {
 	const thread, own = "0b9d6c1e-2f4a-4f0e-9a51-7f3c2d1e8a90", "3b6f1d2e-9a4c-4f7e-8b1d-5c2e7a9f0d41"
 	for _, tc := range []struct{ via, input, thread, want string }{
@@ -702,8 +702,15 @@ func TestADrivenAntigravityThreadIsKnownByItsID(t *testing.T) {
 		if tc.via != event.ViaAntigravity {
 			continue
 		}
+		driven := tc.want == thread
 		for _, dir := range []string{chat.Dir(home), usage.Dir(home)} {
 			notes, _ := filepath.Glob(filepath.Join(dir, "*.json"))
+			if driven && dir == chat.Dir(home) {
+				if len(notes) != 0 {
+					t.Errorf("%q: chat noted %v", tc.thread, notes)
+				}
+				continue
+			}
 			if len(notes) != 1 {
 				t.Fatalf("notes %v", notes)
 			}

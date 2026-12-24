@@ -16,6 +16,7 @@ import (
 	"github.com/Zansuken/mimamori-agent/internal/chat"
 	"github.com/Zansuken/mimamori-agent/internal/credentials"
 	"github.com/Zansuken/mimamori-agent/internal/event"
+	"github.com/Zansuken/mimamori-agent/internal/floor"
 	"github.com/Zansuken/mimamori-agent/internal/folders"
 	"github.com/Zansuken/mimamori-agent/internal/spool"
 	"github.com/Zansuken/mimamori-agent/internal/state"
@@ -53,6 +54,8 @@ type Options struct {
 	// Thread is MIMAMORI_THREAD, which `mima serve` sets on the Antigravity and Codex turns it drives (decisions 0078 and
 	// 0083): the session is known by its thread's id, so the live view shows it once.
 	Thread string
+	// Driven is MIMAMORI_DRIVEN, set on a driven Claude Code turn, whose session is the thread's id already.
+	Driven string
 }
 
 // Run handles one hook call. It never returns an error: the agent must not notice Mimamori.
@@ -102,6 +105,15 @@ func queue(opts Options) {
 	if err != nil || st.Unlinked(*creds) {
 		return
 	}
+	// A driven thread's content never goes through the shared chat (decisions 0027 and 0065): nothing of this turn is
+	// noted, an earlier note goes, and a terminal that resumes the session, under the agent's own id too, shares only
+	// what it says from then on. Usage is as any session's.
+	driven := driveThread.MatchString(opts.Thread) || driveThread.MatchString(opts.Driven)
+	if driven {
+		chat.Untrack(opts.Home, ev.Tool, ev.Session)
+		chat.Untrack(opts.Home, ev.Tool, own)
+		_ = floor.MuteChat(opts.Home, own, now)
+	}
 	// The folder scope (MIM-38, decision 0050), checked on the machine: an agent outside the declared folders sends
 	// nothing, chat and usage included. A Claude Code cloud environment works for the team: it is exempt.
 	if opts.RemoteSession == "" {
@@ -122,7 +134,7 @@ func queue(opts Options) {
 	}
 	// The chat is shared (decision 0027): note where the transcript is, for flush. Nothing is read or sent here.
 	// OpenCode shares no chat and no usage (decision 0106).
-	if st.Chat && ev.Tool != "opencode" {
+	if st.Chat && !driven && ev.Tool != "opencode" {
 		switch {
 		case ev.Tool == "codex":
 			// Codex's transcript is no stable interface: its hooks give the prompt, tool names and reply (MIM-32).

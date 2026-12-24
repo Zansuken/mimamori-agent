@@ -25,6 +25,10 @@ import (
 // ThreadEnv names the thread to agy's hook: `mima hook` reports it as the session.
 const ThreadEnv = "MIMAMORI_THREAD"
 
+// DrivenEnv names the thread to a driven Claude Code turn's hooks, whose session is the thread's own id: it notes no
+// shared chat (decision 0065). Not ThreadEnv, which would rename an agent this turn starts.
+const DrivenEnv = "MIMAMORI_DRIVEN"
+
 // setupWait bounds each step before the prompt: agy answers within a few seconds.
 const setupWait = time.Minute
 

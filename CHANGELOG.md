@@ -4,6 +4,10 @@ What each `mima` release changes in what leaves the machine, and how it behaves.
 
 ## 0.1.30 (not released)
 
+- **A driven thread is never in the shared chat (MIM-114, decisions 0027 and 0065).** Until now, with agent chats
+  allowed and yours shared, a thread driven from Mimamori also sent its prompts and replies to the team's live view,
+  shared or not. Now nothing of it leaves that way, and a terminal that resumes its session shares only what is said
+  after. The server drops it from older versions too.
 - **Driving Grok Build (MIM-114, decision 0108).** With driving on, a thread can run your own `grok`, in Ask each time,
   Accept edits, Plan or Accept everything. What leaves the machine: a driven thread's content, as for the other agents,
   and in the list of what the machine drives, whether Grok is installed, its version, whether it is signed in and at most

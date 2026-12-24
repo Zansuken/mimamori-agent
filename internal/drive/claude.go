@@ -57,7 +57,7 @@ func (d claude) turn(t *thread, msg message, dir string) (string, string) {
 		return StatusFailed, noImage
 	}
 	cmd := exec.Command(path, args...)
-	cmd.Dir = dir
+	cmd.Dir, cmd.Env = dir, append(os.Environ(), DrivenEnv+"="+t.id)
 	var listen *listener
 	out, exited, status, failure := m.launch(t, cmd, "Claude Code", func() {
 		t.live = msg.mode

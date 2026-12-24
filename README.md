@@ -41,7 +41,9 @@ hooks and its replies from its transcript. What hooks give is kept in a log of `
 input or output (commands, file content, diffs), never thinking, never a path. Inside a subagent, only the names of the
 tools it calls, marked with its run and type (a built-in name, or `custom` for one you wrote). The server keeps the
 last 200 messages of each session for at most 24 hours, and deletes them when either switch is
-turned off. The tests enforce what is kept (`internal/chat/*_test.go`).
+turned off. A thread you drive from Mimamori is never sent there, shared or not, and a terminal that resumes its
+session shares only what is said from then on (for Claude Code, the server drops all of that session's chat). The tests
+enforce what is kept (`internal/chat/*_test.go`, `internal/hook/driven_test.go`).
 
 **The team's scope.** The team's owner chooses what its agents send: Activity (always), Usage and Chat. The
 server says the team's choice in every reply; `mima` keeps it in `~/.mimamori/state.json` and sends nothing

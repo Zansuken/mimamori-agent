@@ -209,7 +209,7 @@ notes:
 			messages, note.RepliesOffset = withAntigravityReplies(messages, note)
 		}
 		// What a copy holds from before it was said in a terminal (decision 0099): it stays there.
-		keep := floor.Keeps(home, note.Session)
+		keep := floor.KeepsChat(home, note.Session)
 		messages = slices.DeleteFunc(messages, func(m Message) bool { return !keep(m.At) })
 		// A line without a usable time is dated by its reading, so the server does not refuse the whole batch.
 		for i := range messages {
