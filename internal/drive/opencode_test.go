@@ -299,6 +299,12 @@ func playOpenCode(record string) int {
 			for _, block := range v.Prompt {
 				text += block.Text
 			}
+			if word := strings.Fields(text + " reply")[0]; word == "steered" || word == "refusing" || word == "mute" {
+				if !f.steered(word, line.ID) {
+					return 7
+				}
+				continue
+			}
 			reason := f.play(strings.Fields(text + " reply")[0])
 			if reason == "" {
 				return 7

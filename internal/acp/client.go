@@ -50,7 +50,7 @@ type Client struct {
 
 	mu     sync.Mutex
 	next   int
-	calls  map[string]chan reply
+	calls  map[string]func(reply)
 	closed bool
 }
 
@@ -69,30 +69,17 @@ type message struct {
 
 // New is a client that writes with send, which must not block.
 func New(send func(line []byte), handler Handler) *Client {
-	return &Client{send: send, handler: handler, calls: map[string]chan reply{}}
+	return &Client{send: send, handler: handler, calls: map[string]func(reply){}}
 }
 
 // Call sends a request and waits for its answer, read into result unless it is nil.
 func (c *Client) Call(ctx context.Context, method string, params, result any) error {
 	answer := make(chan reply, 1)
-	c.mu.Lock()
-	if c.closed {
-		c.mu.Unlock()
-		return ErrClosed
-	}
-	c.next++
-	id := c.next
-	key := fmt.Sprint(id)
-	c.calls[key] = answer
-	c.mu.Unlock()
-	defer func() {
-		c.mu.Lock()
-		delete(c.calls, key)
-		c.mu.Unlock()
-	}()
-	if err := c.write(map[string]any{"id": id, "method": method, "params": params}); err != nil {
+	key, err := c.request(method, params, func(got reply) { answer <- got })
+	if err != nil {
 		return err
 	}
+	defer c.forget(key)
 	select {
 	case got := <-answer:
 		if got.err != nil || result == nil {
@@ -102,6 +89,38 @@ func (c *Client) Call(ctx context.Context, method string, params, result any) er
 	case <-ctx.Done():
 		return ctx.Err()
 	}
+}
+
+// Start writes a request and hands its answer to then, once: from Read, in the order of the agent's lines, or with
+// ErrClosed when the agent ends first. An error says the request was not written, and then is not called.
+func (c *Client) Start(method string, params any, then func(result json.RawMessage, err error)) error {
+	_, err := c.request(method, params, func(got reply) { then(got.result, got.err) })
+	return err
+}
+
+// request writes a request, what is written next coming after it, and keeps what takes its answer.
+func (c *Client) request(method string, params any, answer func(reply)) (string, error) {
+	c.mu.Lock()
+	if c.closed {
+		c.mu.Unlock()
+		return "", ErrClosed
+	}
+	c.next++
+	id := c.next
+	key := fmt.Sprint(id)
+	c.calls[key] = answer
+	c.mu.Unlock()
+	if err := c.write(map[string]any{"id": id, "method": method, "params": params}); err != nil {
+		c.forget(key)
+		return "", err
+	}
+	return key, nil
+}
+
+func (c *Client) forget(key string) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	delete(c.calls, key)
 }
 
 // Send is a request whose answer nobody waits for. It is written before Send returns.
@@ -158,10 +177,10 @@ func (c *Client) Read(line []byte) {
 			return
 		}
 		if m.Error != nil {
-			answer <- reply{err: m.Error}
+			answer(reply{err: m.Error})
 			return
 		}
-		answer <- reply{result: m.Result}
+		answer(reply{result: m.Result})
 	}
 }
 
@@ -171,7 +190,8 @@ func (c *Client) Close() {
 	defer c.mu.Unlock()
 	c.closed = true
 	for id, answer := range c.calls {
-		answer <- reply{err: ErrClosed}
 		delete(c.calls, id)
+		// Off this call's path: its caller may hold a lock that what takes the answer needs.
+		go answer(reply{err: ErrClosed})
 	}
 }

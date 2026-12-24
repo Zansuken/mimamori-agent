@@ -118,6 +118,15 @@ func playPi(record string) int {
 	f.say(`{"type":"agent_start"}`)
 	f.say(`{"type":"message_end","message":{"role":"user","content":[{"type":"text","text":` + quote(text) + `}]}}`)
 	switch scenario {
+	case "steered", "refusing", "mute", "late":
+		if !f.steered(scenario) {
+			return 7
+		}
+		for {
+			if _, ok := f.next(); !ok {
+				return 0
+			}
+		}
 	case "reply":
 		f.reply("Reading the config.", "toolUse", "")
 		f.call("c1", "read", `{"path":".env"}`, "DB_HOST=SECRET\n# comment")

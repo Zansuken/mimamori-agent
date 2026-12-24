@@ -151,6 +151,8 @@ func (f *fakeCodex) play(scenario string) bool {
 	login := filepath.Join(f.dir, "src", "login.ts")
 	env := filepath.Join(f.dir, ".env")
 	switch scenario {
+	case "steered", "refusing", "mute":
+		return f.steered(scenario)
 	case "reply":
 		f.item("started", `{"type":"reasoning","id":"r1","summary":["SECRET-THOUGHT"],"content":[]}`)
 		f.message("Reading the config.")

@@ -35,7 +35,7 @@ type Link struct {
 
 // Command is a message from the room: `scan`, `agents-ask` (decision 0079), `links` with the machine's whole list,
 // `logo` (decision 0077), or a driven thread's `thread-start`, `thread-send`, `thread-stop`, `thread-answer`,
-// `thread-reply`, `thread-mode` or `thread-ack` (MIM-79, MIM-93, MIM-75), `thread-changes-ack`, `thread-look`,
+// `thread-reply`, `thread-mode` or `thread-ack` (MIM-79, MIM-93, MIM-75), `thread-now` (MIM-151), `thread-changes-ack`, `thread-look`,
 // `thread-rest`, `thread-ship` or `thread-ship-ack` (MIM-76), `thread-fetch` or `thread-push` (MIM-109), or
 // `session-find` (MIM-110), `issues-list` or `issue-read` (MIM-111), or `skills-list` (MIM-139).
 type Command struct {
@@ -66,6 +66,10 @@ type Command struct {
 	Level string
 	// Rules are the team's, of a thread-start, a thread-send or a thread-rules (decision 0112); nil for none.
 	Rules *drive.Rules
+	// Now is a thread-send's: the message goes into the running turn (decision 0114). Waiting is a thread-now's: the
+	// id of the message of the queue that goes in now.
+	Now     bool
+	Waiting string
 	// Images are the prompt's or the text's, by reference; nil for none.
 	Images []drive.Image
 	// Approval, Approve and Always are a thread-answer's: which request, whether it may go ahead, and whether the commands
@@ -153,7 +157,7 @@ func ParseCommand(text string) (Command, error) {
 		return parseIssueAsk(head.Type, text)
 	case "thread-start", "thread-send", "thread-stop", "thread-answer", "thread-reply", "thread-mode", "thread-ack",
 		"thread-changes-ack", "thread-look", "thread-rest", "thread-rules", "thread-ship", "thread-ship-ack", "thread-merge", "thread-fetch", "thread-push",
-		"thread-watch", "thread-watch-go", "thread-watch-ack":
+		"thread-watch", "thread-watch-go", "thread-watch-ack", "thread-now":
 		return parseThreadCommand(head.Type, text)
 	case "skills-list":
 		return parseSkillsCommand(text)
@@ -371,6 +375,7 @@ func parseThreadCommand(kind, text string) (Command, error) {
 		Model    *string `json:"model"`
 		Mode     *string `json:"mode"`
 		Level    *string `json:"level"`
+		Now      *bool   `json:"now"`
 		Seq      *int    `json:"seq"`
 		Rev      *int    `json:"rev"`
 		Gone     *bool   `json:"gone"`
@@ -431,6 +436,7 @@ func parseThreadCommand(kind, text string) (Command, error) {
 		"thread-start":  {"path", "worktree", "prompt", "model", "mode"},
 		"thread-send":   {"text", "model", "mode"},
 		"thread-stop":   {},
+		"thread-now":    {"message"},
 		"thread-answer": {"approval", "approve"},
 		"thread-reply":  {"question", "answers"},
 		"thread-mode":   {"mode"},
@@ -468,13 +474,19 @@ func parseThreadCommand(kind, text string) (Command, error) {
 		}
 		cmd.Level = *v.Level
 	}
+	if v.Now != nil {
+		if kind != "thread-send" || !*v.Now {
+			return Command{}, errors.New("a field of another command")
+		}
+		cmd.Now = true
+	}
 	turn := kind == "thread-watch-go" && v.Text != nil
 	if kind == "thread-rules" && v.Rules == nil {
 		return Command{}, errors.New("no rules")
 	}
 	var rules *drive.Rules
 	if v.Rules != nil {
-		if kind != "thread-start" && kind != "thread-send" && kind != "thread-rules" && !turn {
+		if kind != "thread-start" && kind != "thread-send" && kind != "thread-rules" && kind != "thread-now" && !turn {
 			return Command{}, errors.New("a field of another command")
 		}
 		rules = &drive.Rules{}
@@ -598,6 +610,12 @@ func parseThreadCommand(kind, text string) (Command, error) {
 		cmd.Mode = *v.Mode
 		return cmd, nil
 	case "thread-stop", "thread-look", "thread-rules":
+		return cmd, nil
+	case "thread-now":
+		if cmd.ID == "" || !drive.ValidID(*v.Message) {
+			return Command{}, errors.New("a waiting message goes in once: it needs its command id and the message's")
+		}
+		cmd.Waiting = *v.Message
 		return cmd, nil
 	case "thread-watch":
 		if !drive.ValidID(*v.Watch) {

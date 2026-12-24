@@ -322,6 +322,8 @@ type antigravityTurn struct {
 	asked map[string]bool
 	// loose says why the turn was stopped: the gate is not proven to run, or a write did not ask.
 	loose string
+	// prompts are the turn's, once its first is sent (steeracp.go).
+	prompts *acpPrompts
 }
 
 type agyBlock struct {
@@ -414,13 +416,7 @@ func (p *antigravityTurn) converse(dir, mode string, msg message, images [][]byt
 	if err := p.check(ctx, session); err != nil {
 		return "", err
 	}
-	var prompt []agyBlock
-	for i, image := range images {
-		prompt = append(prompt, agyBlock{Type: "image", MimeType: msg.images[i].Type, Data: image})
-	}
-	if msg.text != "" {
-		prompt = append(prompt, agyBlock{Type: "text", Text: msg.text})
-	}
+	prompt := agyPrompt(msg, images)
 	p.m.mu.Lock()
 	if p.t.stopping || p.m.closing {
 		p.m.mu.Unlock()
@@ -436,10 +432,12 @@ func (p *antigravityTurn) converse(dir, mode string, msg message, images [][]byt
 		p.m.save(p.t)
 	}
 	p.m.mu.Unlock()
-	var end struct {
-		Reason string `json:"stopReason"`
-	}
-	err := p.client.Call(ctx, "session/prompt", map[string]any{"sessionId": session, "prompt": prompt}, &end)
+	p.prompts = &acpPrompts{m: p.m, t: p.t, client: p.client, handover: true, flush: p.flush,
+		params: func(sent message) (any, error) {
+			images, err := p.m.download(p.t, sent)
+			return map[string]any{"sessionId": session, "prompt": agyPrompt(sent, images)}, err
+		}}
+	reason, err := p.prompts.send(map[string]any{"sessionId": session, "prompt": prompt})
 	if err != nil && fresh {
 		p.m.mu.Lock()
 		if !p.heard {
@@ -449,7 +447,19 @@ func (p *antigravityTurn) converse(dir, mode string, msg message, images [][]byt
 		}
 		p.m.mu.Unlock()
 	}
-	return end.Reason, err
+	return reason, err
+}
+
+// agyPrompt is a message as `session/prompt` takes it: its images, then its text.
+func agyPrompt(msg message, images [][]byte) []agyBlock {
+	var prompt []agyBlock
+	for i, image := range images {
+		prompt = append(prompt, agyBlock{Type: "image", MimeType: msg.images[i].Type, Data: image})
+	}
+	if msg.text != "" {
+		prompt = append(prompt, agyBlock{Type: "text", Text: msg.text})
+	}
+	return prompt
 }
 
 // agyUpdate is a session/update agy sends. A tool_call_update may leave out what did not change.

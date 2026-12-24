@@ -27,7 +27,7 @@ func (d claude) turn(t *thread, msg message, dir string) (string, string) {
 	m.mu.Lock()
 	st := t.state
 	m.mu.Unlock()
-	args := []string{"--print", "--output-format", "stream-json", "--verbose"}
+	args := []string{"--print", "--output-format", "stream-json", "--verbose", "--replay-user-messages"}
 	if msg.model != "default" {
 		args = append(args, "--model", msg.model)
 	}
@@ -57,7 +57,7 @@ func (d claude) turn(t *thread, msg message, dir string) (string, string) {
 	default:
 		args = append(args, "--session-id", t.id)
 	}
-	prompt, err := m.userLine(t, msg)
+	prompt, err := m.userLine(t, msg, "")
 	if err != nil {
 		m.opts.Log("thread %s: an image was not downloaded: %v", t.id, err)
 		return StatusFailed, noImage
@@ -65,6 +65,26 @@ func (d claude) turn(t *thread, msg message, dir string) (string, string) {
 	cmd := exec.Command(path, args...)
 	cmd.Dir, cmd.Env = dir, claudeEnv(msg.level, DrivenEnv+"="+t.id)
 	var listen *listener
+	// gives are the messages sent into the turn, written in order once their images are here.
+	var gives lane
+	port := func(s *steering) {
+		stdin := t.stdin
+		gives.run(func() {
+			line, err := m.userLine(t, s.msg, s.msg.command)
+			m.mu.Lock()
+			defer m.mu.Unlock()
+			if err != nil {
+				m.opts.Log("thread %s: an image was not downloaded: %v", t.id, err)
+			}
+			if t.given(s.msg.command) != s {
+				return
+			}
+			if err != nil || !stdin.try(line) {
+				m.refused(t, s)
+				listen.shutIfDone()
+			}
+		})
+	}
 	out, exited, status, failure := m.launch(t, msg.mode, cmd, "Claude Code", func() {
 		t.live = msg.mode
 		t.stdin.send(prompt)
@@ -72,24 +92,36 @@ func (d claude) turn(t *thread, msg message, dir string) (string, string) {
 			// Changed while the turn was being set up.
 			t.stdin.send(modeLine(t.mode))
 		}
-		listen = &listener{stdin: t.stdin, linger: lingerAfterTasks}
+		listen = &listener{stdin: t.stdin, linger: lingerAfterTasks, mu: &m.mu, held: t.awaits}
+		m.listens(t, port)
 	})
 	if status != "" {
 		return status, failure
 	}
-	defer listen.end()
+	defer func() {
+		m.mu.Lock()
+		defer m.mu.Unlock()
+		listen.end()
+	}()
 
 	s := newStream(dir, m.opts.Now, &t.masker)
 	seen := false
 	for {
 		line, err := out.ReadBytes('\n')
 		if len(bytes.TrimSpace(line)) > 0 {
-			listen.line(line)
 			var entries []Entry
 			if !m.control(t, line) {
 				entries = s.read(line)
 			}
 			m.mu.Lock()
+			listen.line(line)
+			if sent := t.given(takenID(line)); sent != nil {
+				if t.over {
+					m.began(t, sent)
+				} else {
+					m.taken(t, sent)
+				}
+			}
 			// A copy exists once a line names it: what Claude Code says of one it could not make names another.
 			if !seen && (!copies || sessionNamed(line) == t.id) {
 				seen = true
@@ -99,6 +131,15 @@ func (d claude) turn(t *thread, msg message, dir string) (string, string) {
 			for _, entry := range entries {
 				m.emit(t, entry)
 			}
+			// A message given in the agent's last words runs as a turn of its own in this process: this one is over.
+			if s.result != nil && t.awaits() && !t.stopping {
+				status, failure := StatusDone, ""
+				if !s.result.ok {
+					status, failure = StatusFailed, s.result.error
+				}
+				m.over(t, status, failure)
+				s.result = nil
+			}
 			m.mu.Unlock()
 		}
 		if err != nil {
@@ -106,7 +147,22 @@ func (d claude) turn(t *thread, msg message, dir string) (string, string) {
 		}
 	}
 	waitErr := <-exited
+	m.mu.Lock()
+	t.port = nil
+	m.mu.Unlock()
+	gives.wait()
+	m.mu.Lock()
+	// Ended well after its result without taking a message: it does not have it.
+	over := t.over && s.result == nil && waitErr == nil
+	if waitErr == nil && !t.stopping && (over || s.result != nil && s.result.ok) {
+		for _, sent := range slices.Clone(t.sending) {
+			m.refused(t, sent)
+		}
+	}
+	m.mu.Unlock()
 	switch {
+	case over:
+		return StatusDone, ""
 	case s.result != nil && s.result.ok && waitErr == nil:
 		return StatusDone, ""
 	case s.result != nil && !s.result.ok && s.result.error != "":
@@ -134,6 +190,26 @@ func claudeEnv(level string, more ...string) []string {
 	return append(env, more...)
 }
 
+// takenID is the id of a message a line says Claude Code took: the message replayed (--replay-user-messages), or its
+// command started.
+func takenID(line []byte) string {
+	var taken struct {
+		Type    string `json:"type"`
+		Replay  bool   `json:"isReplay"`
+		UUID    string `json:"uuid"`
+		Command string `json:"command_uuid"`
+		State   string `json:"state"`
+	}
+	_ = json.Unmarshal(line, &taken)
+	switch {
+	case taken.Type == "user" && taken.Replay:
+		return taken.UUID
+	case taken.Type == "command_lifecycle" && taken.State == "started":
+		return taken.Command
+	}
+	return ""
+}
+
 // sessionNamed is the session a line of the stream says it belongs to.
 func sessionNamed(line []byte) string {
 	var named struct {
@@ -144,8 +220,9 @@ func sessionNamed(line []byte) string {
 }
 
 // userLine makes the line Claude Code reads its prompt from (--input-format stream-json): a user message with its
-// images, downloaded now, then the text if any.
-func (m *Manager) userLine(t *thread, msg message) ([]byte, error) {
+// images, downloaded now, then the text if any. A message sent into the turn has an id, which Claude Code names when it
+// takes it.
+func (m *Manager) userLine(t *thread, msg message, id string) ([]byte, error) {
 	images, err := m.download(t, msg)
 	if err != nil {
 		return nil, err
@@ -173,8 +250,9 @@ func (m *Manager) userLine(t *thread, msg message) ([]byte, error) {
 	}
 	line, err := json.Marshal(struct {
 		Type    string  `json:"type"`
+		UUID    string  `json:"uuid,omitempty"`
 		Message content `json:"message"`
-	}{"user", content{"user", blocks}})
+	}{"user", id, content{"user", blocks}})
 	return append(line, '\n'), err
 }
 

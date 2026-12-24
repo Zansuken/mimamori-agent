@@ -8,6 +8,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"time"
 
@@ -170,27 +171,35 @@ func (d pi) turn(t *thread, msg message, dir string) (string, string) {
 	if msg.model != "default" {
 		args = append(args, "--model", msg.model)
 	}
-	type image struct {
-		Type     string `json:"type"`
-		Data     []byte `json:"data"`
-		MimeType string `json:"mimeType"`
-	}
-	prompt := map[string]any{"id": "prompt", "type": "prompt", "message": msg.text}
-	if len(images) > 0 {
-		var list []image
-		for i, raw := range images {
-			list = append(list, image{Type: "image", Data: raw, MimeType: msg.images[i].Type})
-		}
-		prompt["images"] = list
-	}
+	prompt := piPrompt("prompt", "prompt", msg, images)
 	cmd := exec.Command(path, args...)
 	cmd.Dir = dir
 	cmd.Env = append(os.Environ(), ThreadEnv+"="+t.id)
 	play := &piTurn{m: m, t: t, dir: dir, calls: map[string]*piCall{}}
+	// gives are the messages sent into the turn, written in order once their images are here.
+	var gives lane
+	port := func(s *steering) {
+		stdin := t.stdin
+		gives.run(func() {
+			images, err := m.download(t, s.msg)
+			m.mu.Lock()
+			defer m.mu.Unlock()
+			if err != nil {
+				m.opts.Log("thread %s: an image was not downloaded: %v", t.id, err)
+			}
+			if t.given(s.msg.command) != s {
+				return
+			}
+			if err != nil || !stdin.try(piLine(piPrompt(s.msg.command, "steer", s.msg, images))) {
+				m.refused(t, s)
+			}
+		})
+	}
 	out, exited, status, failure := m.launch(t, msg.mode, cmd, "Pi", func() {
 		t.live = msg.mode
 		t.prompting = true
 		t.stdin.send(piLine(prompt))
+		m.listens(t, port)
 	})
 	if status != "" {
 		return status, failure
@@ -207,6 +216,10 @@ func (d pi) turn(t *thread, msg message, dir string) (string, string) {
 		}
 	}
 	ended := <-exited
+	m.mu.Lock()
+	t.port = nil
+	m.mu.Unlock()
+	gives.wait()
 	m.mu.Lock()
 	t.prompting = false
 	stopping := t.stopping || m.closing
@@ -227,6 +240,24 @@ func (d pi) turn(t *thread, msg message, dir string) (string, string) {
 		return StatusFailed, exitFailure("pi", ended)
 	}
 	return StatusFailed, piNoResult
+}
+
+// piPrompt is a message as Pi's `prompt` and `steer` take it (decisions 0080 and 0114).
+func piPrompt(id, kind string, msg message, images [][]byte) map[string]any {
+	type image struct {
+		Type     string `json:"type"`
+		Data     []byte `json:"data"`
+		MimeType string `json:"mimeType"`
+	}
+	prompt := map[string]any{"id": id, "type": kind, "message": msg.text}
+	if len(images) > 0 {
+		var list []image
+		for i, raw := range images {
+			list = append(list, image{Type: "image", Data: raw, MimeType: msg.images[i].Type})
+		}
+		prompt["images"] = list
+	}
+	return prompt
 }
 
 // piTurn reads one turn's records into entries, and holds what Pi asks for the member.
@@ -332,6 +363,9 @@ func (p *piTurn) line(raw []byte) bool {
 	defer m.mu.Unlock()
 	switch r.Type {
 	case "response":
+		if r.Command == "steer" {
+			p.steered(r)
+		}
 		if r.Command != "prompt" {
 			return false
 		}
@@ -353,6 +387,8 @@ func (p *piTurn) line(raw []byte) bool {
 		m.writing(t, Progress{Doing: DoingReading})
 	case "message_update":
 		p.update(r.Update.Type, r.Update.Index, r.Update.Tool, r.Update.Delta)
+	case "message_start":
+		p.delivered(r.Message)
 	case "message_end":
 		p.message(r.Message)
 	case "tool_execution_start":
@@ -363,9 +399,52 @@ func (p *piTurn) line(raw []byte) bool {
 		p.dialog(r)
 	case "agent_settled":
 		p.settled, p.aborted = true, r.Aborted
+		// What it did not deliver by now it never will, whatever its answer to `steer` said (seen with 1.11.0).
+		t.port = nil
+		for _, s := range slices.Clone(t.sending) {
+			if s.given {
+				m.refused(t, s)
+			}
+		}
 		return true
 	}
 	return false
+}
+
+// steered takes Pi's answer to a `steer`: a refusal, or an extension that took the message as its command. A success
+// says only that it is queued. Called with the lock held.
+func (p *piTurn) steered(r piRecord) {
+	var id string
+	_ = json.Unmarshal(r.ID, &id)
+	s := p.t.given(id)
+	switch {
+	case s == nil:
+	case !r.Success:
+		p.m.refused(p.t, s)
+	case r.Data.Disposition == "handled":
+		p.m.taken(p.t, s)
+	}
+}
+
+// delivered is a user message Pi puts in its run: a message sent into the turn, known by its words. Called with the
+// lock held.
+func (p *piTurn) delivered(msg piMessage) {
+	if msg.Role != "user" {
+		return
+	}
+	var texts []string
+	for _, part := range msg.Content {
+		if part.Type == "text" {
+			texts = append(texts, part.Text)
+		}
+	}
+	said := strings.TrimSpace(strings.Join(texts, ""))
+	for _, s := range p.t.sending {
+		if s.given && strings.TrimSpace(s.msg.text) == said {
+			p.m.taken(p.t, s)
+			return
+		}
+	}
 }
 
 // update counts what Pi's reply adds, and says what it is: its words go nowhere before the reply ends. Called with the

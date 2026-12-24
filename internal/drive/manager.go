@@ -121,6 +121,9 @@ type state struct {
 	WatchOut *watchReport `json:"watchOut,omitempty"`
 	WatchRev int          `json:"watchRev,omitempty"`
 	WatchDue bool         `json:"watchDue,omitempty"`
+	// Sending are the prompts of the messages given to the agent that it said nothing of yet (decision 0114): a daemon
+	// that ends now leaves them unsure.
+	Sending []Entry `json:"sending,omitempty"`
 }
 
 // maxHandled bounds Handled: the room sends a command again within seconds only, the member a little later.
@@ -135,6 +138,10 @@ type message struct {
 	command string
 	// watch says the watch of the pull request started it (watch.go).
 	watch bool
+	// now numbers a message sent now (decision 0114), 0 for one only waiting. inherit says it was written to join the
+	// running turn: run on its own, it takes that turn's model, mode and level.
+	now     int
+	inherit bool
 }
 
 type thread struct {
@@ -143,10 +150,18 @@ type thread struct {
 	journal []Numbered
 	queue   []message
 	// busy is a turn running, or being set up.
-	busy     bool
-	stopping bool
-	cmd      *exec.Cmd
-	done     chan struct{}
+	busy bool
+	// sending are the messages going into the running turn, and port gives its agent one while it listens (steer.go);
+	// nows numbers those sent now.
+	sending []*steering
+	port    func(*steering)
+	nows    int
+	// turnModel and turnLevel are the running turn's, and over says its end was written while its process goes on.
+	turnModel, turnLevel string
+	over                 bool
+	stopping             bool
+	cmd                  *exec.Cmd
+	done                 chan struct{}
 	// mode is the running turn's permission mode, as the member last set it. live is the one Claude Code is known to be
 	// in, and refused a turn stopped because it would not take a stricter one.
 	mode, live string
@@ -306,6 +321,13 @@ func Open(opts Options) (*Manager, error) {
 		}
 		t.journal = m.readJournal(t)
 		m.threads[id] = t
+		// What was given when the last daemon ended: nothing says the agent has it, so it is not sent again.
+		sent := t.state.Sending
+		t.state.Sending = nil
+		for _, entry := range sent {
+			entry.At, entry.Sent = stamp(m.opts.Now()), SentUnsure
+			m.emit(t, entry)
+		}
 		if t.state.Running {
 			t.state.Running = false
 			if t.state.Watch != nil {
@@ -338,13 +360,18 @@ func Open(opts Options) (*Manager, error) {
 	return m, nil
 }
 
-// handled tells whether the thread took the message or stop with this id, or holds it in its queue.
+// pending says whether a turn runs, or is being set up, and how many messages come after it or into it: the one place
+// that reads both.
+func (t *thread) pending() (running bool, waiting int) { return t.busy, len(t.queue) + len(t.sending) }
+
+// handled tells whether the thread took the message or stop with this id, or holds it to take.
 func (t *thread) handled(command string) bool {
 	if command == "" {
 		return false
 	}
 	return slices.Contains(t.state.Handled, command) ||
-		slices.ContainsFunc(t.queue, func(msg message) bool { return msg.command == command })
+		slices.ContainsFunc(t.queue, func(msg message) bool { return msg.command == command }) ||
+		slices.ContainsFunc(t.sending, func(s *steering) bool { return s.msg.command == command })
 }
 
 // take remembers the id, on disk with the next save.
@@ -454,6 +481,11 @@ func (m *Manager) SendOnce(command, id, text, model, mode string, images ...Imag
 }
 
 func (at Turns) SendOnce(command, id, text, model, mode string, images ...Image) {
+	at.send(command, id, message{text: text, model: model, mode: mode, images: images})
+}
+
+// send takes a message: into the queue or the running turn, or as the start of one.
+func (at Turns) send(command, id string, msg message) {
 	m := at.m
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -469,13 +501,21 @@ func (at Turns) SendOnce(command, id, text, model, mode string, images ...Image)
 		m.opts.Log("thread %s: message already taken", id)
 		return
 	}
-	msg := message{text: text, model: model, mode: mode, level: at.level, images: images, command: command}
+	msg.command, msg.level = command, at.level
 	// The rules that came with it are the latest: what runs and waits follows them. The message itself is judged as its
 	// turn starts, and refused rather than lowered.
 	m.rule(t, at.rules)
-	if mode == "plan" {
+	// A message that joins the running turn changes nothing of it. One in a mode the team forbids does not join: it
+	// waits, and is refused as any other.
+	joins := msg.inherit && t.busy && command != "" && !t.outruled(msg.mode)
+	if msg.mode == "plan" && !joins {
 		m.unwatch(t)
 	}
+	if joins {
+		m.steer(t, msg)
+		return
+	}
+	msg.inherit = false
 	if t.busy {
 		t.queue = append(t.queue, msg)
 		return
@@ -530,6 +570,14 @@ func (m *Manager) stop(t *thread) {
 		t.take(msg.command)
 	}
 	t.queue = nil
+	// What the agent was not given goes as the queue does; what it was is for the turn's end to say.
+	for _, s := range slices.Clone(t.sending) {
+		if !s.given {
+			t.drop(s)
+			t.take(s.msg.command)
+		}
+	}
+	t.port = nil
 	if t.cancel != nil {
 		t.cancel()
 	}
@@ -558,7 +606,7 @@ func (m *Manager) Close() {
 	m.closing = true
 	m.cancel()
 	for _, t := range m.threads {
-		t.queue = nil
+		t.queue, t.port = nil, nil
 		if t.cancel != nil {
 			t.cancel()
 		}
@@ -608,7 +656,7 @@ func (m *Manager) Ack(id string, seq int) {
 // begin starts the turns of t with msg first. Called with the lock held.
 func (m *Manager) begin(t *thread, msg message) {
 	t.busy = true
-	t.mode = msg.mode
+	t.mode, t.turnModel, t.turnLevel = msg.mode, msg.model, msg.level
 	t.stopping = false
 	t.state.Running = true
 	t.state.Rest = ""
@@ -643,6 +691,10 @@ func (m *Manager) run(t *thread, msg message) {
 			t.barred = false
 			status, failure = StatusFailed, agentBarred
 		}
+		m.settleSent(t)
+		// Written already when the process went on past it and then ended well.
+		written := t.over && status == StatusDone
+		t.over = false
 		if w := t.state.Watch; w != nil {
 			// Only what a turn that ended well left is pushed, once no other one waits.
 			w.Push, t.lookDue = status == StatusDone, true
@@ -650,8 +702,10 @@ func (m *Manager) run(t *thread, msg message) {
 		if status == StatusFailed {
 			m.turnFailed(t)
 		}
-		m.emit(t, turnEntry(m.opts.Now(), status, failure))
-		m.opts.Log("thread %s: turn %s", t.id, status)
+		if !written {
+			m.emit(t, turnEntry(m.opts.Now(), status, failure))
+			m.opts.Log("thread %s: turn %s", t.id, status)
+		}
 		t.state.At = m.opts.Now().UnixMilli()
 		t.state.Due = t.state.Dir != ""
 		m.report(t)
@@ -666,7 +720,10 @@ func (m *Manager) run(t *thread, msg message) {
 			return
 		}
 		msg, t.queue = t.queue[0], t.queue[1:]
-		t.mode = msg.mode
+		if msg.inherit {
+			msg.model, msg.mode, msg.level = t.turnModel, t.state.Rules.lowered(t.state.Agent, t.mode), t.turnLevel
+		}
+		t.mode, t.turnModel, t.turnLevel = msg.mode, msg.model, msg.level
 		if w := t.state.Watch; w != nil {
 			w.Turn = msg.watch
 		}
@@ -698,7 +755,12 @@ func (m *Manager) turn(t *thread, msg message) (string, string) {
 	// Read again: the rules may have lowered it since.
 	msg.mode = t.mode
 	refusal := t.state.Rules.refusal(t.state.Agent, msg.mode)
-	m.emit(t, Entry{Kind: KindPrompt, At: stamp(m.opts.Now()), Text: cut(t.masker.Text(msg.text), MaxText), Model: msg.model, Mode: msg.mode, Images: msg.images, Watch: msg.watch})
+	prompt := Entry{Kind: KindPrompt, At: stamp(m.opts.Now()), Text: cut(t.masker.Text(msg.text), MaxText), Model: msg.model, Mode: msg.mode, Images: msg.images, Watch: msg.watch}
+	if msg.now > 0 {
+		// Sent now and run on its own: the page knows it by its id.
+		prompt.Message = msg.command
+	}
+	m.emit(t, prompt)
 	st = t.state
 	m.mu.Unlock()
 	if st.Lost {
