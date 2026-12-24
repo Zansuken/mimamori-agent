@@ -173,7 +173,19 @@ func openCodeModeRules(mode string) object {
 		rules = append(append(object{{"*", "ask"}}, reads...), member{"external_directory", "ask"}, member{"doom_loop", "ask"})
 		rules = append(rules, never...)
 		if mode == "accept-edits" {
-			rules = append(rules, member{"edit", "allow"})
+			rules = append(rules, member{"edit", openCodeEditRules()})
+		}
+	}
+	return rules
+}
+
+// openCodeEditRules let an edit go, except of what decides how an agent runs (agentOwn), at any depth. Rules see a name
+// only: what a link hides is the gate's to refuse (opencode_gate.mjs).
+func openCodeEditRules() object {
+	rules := object{{"*", "allow"}}
+	for _, name := range agentOwn {
+		for _, pattern := range []string{name, name + "/*", "*/" + name, "*/" + name + "/*"} {
+			rules = append(rules, member{pattern, "ask"})
 		}
 	}
 	return rules

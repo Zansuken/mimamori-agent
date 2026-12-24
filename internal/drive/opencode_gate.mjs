@@ -1,9 +1,45 @@
 // mimamori: loaded by the `opencode acp` that `mima serve` starts for a thread, and by no other (decision 0107).
 // OpenCode asks for a shell call only for what its parser takes for a command, and a tool of one's own asks nothing:
 // this adds a command that does nothing to every shell call, and refuses the tools nobody could be asked about.
-import { writeFileSync } from "node:fs";
+import { lstatSync, realpathSync, writeFileSync } from "node:fs";
+import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 
-export const MimamoriGate = async () => {
+// The way of a file from base, by name, or null when it is not in it.
+const within = (base, file) => {
+	const rest = relative(base, file);
+	return rest === "" || rest === ".." || rest.startsWith(`..${sep}`) || isAbsolute(rest) ? null : rest.split(sep);
+};
+
+// Where a file really is, links and junctions followed; null when one leads nowhere. What is not written yet keeps its
+// name under its folder.
+const really = (file) => {
+	const rest = [];
+	for (let path = file; ; path = dirname(path)) {
+		try {
+			lstatSync(path);
+		} catch (error) {
+			if (error.code !== "ENOENT" || dirname(path) === path) return null;
+			rest.unshift(basename(path));
+			continue;
+		}
+		try {
+			return join(realpathSync.native(path), ...rest);
+		} catch {
+			return null;
+		}
+	}
+};
+
+// The files a call changes; `moved` are those OpenCode asks no edit rule about.
+const changed = (args) => {
+	const files = [args.filePath, args.filepath, args.path].filter((file) => typeof file === "string" && file !== "");
+	const moved = [];
+	for (const [, verb, file] of String(args.patchText ?? "").matchAll(/^\*\*\* (Add File|Update File|Delete File|Move to): (.+?)\r?$/gm))
+		(verb === "Move to" ? moved : files).push(file.trim());
+	return { files, moved };
+};
+
+export const MimamoriGate = async ({ directory, worktree } = {}) => {
 	if (!process.env.MIMA_OPENCODE_GATE) return {};
 	const gate = JSON.parse(process.env.MIMA_OPENCODE_GATE);
 	writeFileSync(gate.loaded, "1");
@@ -20,9 +56,33 @@ export const MimamoriGate = async () => {
 		return !known.includes(tool) && !gate.mcp.some((prefix) => tool.startsWith(prefix));
 	};
 
+	// Where edits are accepted, rules still ask for what decides how an agent runs, but see a name only: an edit whose
+	// name is ordinary and whose way is not, through a link or a junction, is refused.
+	const editing = ["edit", "write", "apply_patch", "multiedit", "patch"];
+	const hidden = (args) => {
+		const base = worktree && worktree !== "/" && within(worktree, directory) ? worktree : directory;
+		const root = really(base);
+		const own = (parts) => parts.some((part) => gate.own.includes(part));
+		const astray = (file) => {
+			const real = really(resolve(directory, file));
+			const parts = real && root ? within(root, real) : null;
+			// Windows reads a name with a trailing dot or space as the name without it.
+			return !parts || own(parts.map((part) => part.toLowerCase().replace(/[. ]+$/, "")));
+		};
+		const { files, moved } = changed(args);
+		// What the rules see as outside the folder, or as one of those names, they ask for.
+		const quiet = files.filter((file) => {
+			const parts = within(base, resolve(directory, file));
+			return parts && !own(parts);
+		});
+		return [...quiet, ...moved].some(astray);
+	};
+
 	return {
 		"tool.execute.before": async (input, output) => {
 			if (refused(input.tool)) throw new Error("Mimamori refuses this tool: it cannot ask anyone about it.");
+			if (gate.mode === "accept-edits" && editing.includes(input.tool) && hidden(output.args))
+				throw new Error("Mimamori refuses this edit: its way leads somewhere the member must be asked about. Name the real file.");
 			if (input.tool !== "bash" || !asking) return;
 			const line = `${gate.mark}\n`;
 			// The model reads its own past calls, the line with them, and may write it again.

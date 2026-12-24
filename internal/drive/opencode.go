@@ -196,7 +196,7 @@ func (d openCode) prepare(ctx context.Context, t *thread, path, dir, mode, model
 	if err != nil {
 		return failed("OPENCODE_CONFIG_CONTENT", errors.New("not JSON"))
 	}
-	gate, _ := json.Marshal(map[string]any{"mode": mode, "mark": mark, "loaded": run.loaded, "mcp": settings.mcpPrefixes()})
+	gate := openCodeGateSettings(mode, mark, run.loaded, settings.mcpPrefixes())
 	run.env = openCodeEnv("OPENCODE_CONFIG_CONTENT="+content, "MIMA_OPENCODE_GATE="+string(gate), ThreadEnv+"="+t.id)
 
 	out, err = openCodeSays(ctx, path, dir, run.env, "debug", "agent", run.agent)
@@ -216,6 +216,12 @@ func (d openCode) prepare(ctx context.Context, t *thread, path, dir, mode, model
 	return run, ""
 }
 
+// openCodeGateSettings is MIMA_OPENCODE_GATE, what the plugin goes by.
+func openCodeGateSettings(mode, mark, loaded string, mcp []string) []byte {
+	raw, _ := json.Marshal(map[string]any{"mode": mode, "mark": mark, "loaded": loaded, "mcp": mcp, "own": agentOwn})
+	return raw
+}
+
 // holds says whether the rules OpenCode shows are no looser than the mode's, with what the member's own (theirs)
 // deny.
 func holds(rules openCodeRules, mode string, theirs openCodeRules) bool {
@@ -229,6 +235,9 @@ func holds(rules openCodeRules, mode string, theirs openCodeRules) bool {
 	probes := [][2]string{
 		{"read", "a.txt"}, {"bash", "git push"}, {"edit", "a.txt"}, {"webfetch", "https://example.com"},
 		{"external_directory", "/elsewhere/*"}, {"task", "general"}, {"question", "*"}, {"a_tool_of_nobody", "*"},
+	}
+	for _, name := range agentOwn {
+		probes = append(probes, [2]string{"edit", name}, [2]string{"edit", "a/" + name + "/x"})
 	}
 	for _, rule := range theirs {
 		if rule.Action == "deny" {

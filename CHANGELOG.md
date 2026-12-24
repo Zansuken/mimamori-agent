@@ -4,6 +4,10 @@ What each `mima` release changes in what leaves the machine, and how it behaves.
 
 ## 0.1.30 (not released)
 
+- **"Accept edits" asks before a change to what decides how an agent runs (MIM-114).** For OpenCode and Pi, as for
+  Grok, a change to `.git`, `.claude`, `.opencode`, `.pi`, `.mcp.json`, `opencode.json` and the like is asked for, and
+  one that reaches them through a link or a junction is asked for or refused. Before, a file written to `.git/hooks` ran
+  at your next commit without a word.
 - **A driven thread is never in the shared chat (MIM-114, decisions 0027 and 0065).** Until now, with agent chats
   allowed and yours shared, a thread driven from Mimamori also sent its prompts and replies to the team's live view,
   shared or not. Now nothing of it leaves that way, and a terminal that resumes its session shares only what is said

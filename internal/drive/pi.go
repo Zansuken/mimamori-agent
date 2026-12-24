@@ -552,7 +552,12 @@ func piGoesAhead(mode, tool, path, dir, home string) bool {
 	case piReadOnly[tool], mode == "accept-all":
 		return true
 	case mode == "accept-edits" && piEdits[tool]:
-		return path != "" && inside(piAbs(path, dir, home), dir)
+		// Pi reads a leading @ as no part of the name.
+		path = strings.TrimPrefix(path, "@")
+		if strings.HasPrefix(path, "~") {
+			path = piAbs(path, dir, home)
+		}
+		return path != "" && inProject([]string{path}, dir)
 	}
 	return false
 }
@@ -566,12 +571,6 @@ func piAbs(path, dir, home string) string {
 		return filepath.Clean(path)
 	}
 	return filepath.Join(dir, path)
-}
-
-// inside says whether path is dir or in it, by its name: a link inside that leads out is not followed.
-func inside(path, dir string) bool {
-	rel, err := filepath.Rel(filepath.Clean(dir), path)
-	return err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator)) && !filepath.IsAbs(rel)
 }
 
 func piArgPath(args json.RawMessage) string {

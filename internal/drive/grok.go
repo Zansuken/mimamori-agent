@@ -697,8 +697,10 @@ func grokRequest(input map[string]any, title string, masker *mask.Masker) string
 	return out.String()
 }
 
-// grokOwnFolders hold what decides how an agent runs: a change there is asked for even where edits are accepted.
-var grokOwnFolders = []string{".git", ".grok", ".claude", ".cursor", ".agents", ".codex", ".mcp.json"}
+// agentOwn are the folders and files that decide how an agent, or git, runs: a change there is asked for even where
+// edits are accepted (Grok, OpenCode and Pi).
+var agentOwn = []string{".git", ".grok", ".claude", ".cursor", ".agents", ".codex", ".mcp.json", ".opencode",
+	"opencode.json", "opencode.jsonc", ".pi"}
 
 // inProject says whether an edit of these files stays in the thread's folder and out of the folders above, both by the
 // name it was given and by where that really goes.
@@ -743,7 +745,7 @@ func inProject(files []string, dir string) bool {
 	return true
 }
 
-// ordinary is the file's place under root, and whether it is one and in none of grokOwnFolders.
+// ordinary is the file's place under root, and whether it is one and in none of agentOwn.
 func ordinary(file, root string) (string, bool) {
 	within, err := filepath.Rel(root, file)
 	if err != nil || !filepath.IsLocal(within) {
@@ -751,7 +753,7 @@ func ordinary(file, root string) (string, bool) {
 	}
 	for _, part := range strings.Split(filepath.ToSlash(strings.ToLower(within)), "/") {
 		// Windows reads a name with a trailing dot or space as the name without it.
-		if slices.Contains(grokOwnFolders, strings.TrimRight(part, ". ")) {
+		if slices.Contains(agentOwn, strings.TrimRight(part, ". ")) {
 			return "", false
 		}
 	}

@@ -352,7 +352,11 @@ func TestAPiTurnThatFailsSaysWhy(t *testing.T) {
 }
 
 func TestPiGoesAhead(t *testing.T) {
-	dir, home := filepath.FromSlash("/home/me/code/api"), filepath.FromSlash("/home/me")
+	home := t.TempDir()
+	dir := filepath.Join(home, "code", "api")
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
 	for _, c := range []struct {
 		mode, tool, path string
 		want             bool
@@ -361,12 +365,13 @@ func TestPiGoesAhead(t *testing.T) {
 		{"ask", "TodoWrite", "", true},
 		{"ask", "write", "a.ts", false},
 		{"accept-edits", "write", "src/a.ts", true},
-		{"accept-edits", "edit", filepath.FromSlash("/home/me/code/api/b.ts"), true},
+		{"accept-edits", "edit", filepath.Join(dir, "b.ts"), true},
 		{"accept-edits", "edit", "~/code/api/b.ts", true},
 		{"accept-edits", "edit", "../web/b.ts", false},
 		{"accept-edits", "edit", "~/.bashrc", false},
 		{"accept-edits", "write", "", false},
 		{"accept-edits", "bash", "", false},
+		{"accept-edits", "write", "@.git/hooks/pre-commit", false},
 		{"accept-edits", "mcp__db__query", "", false},
 		{"accept-all", "bash", "", true},
 	} {

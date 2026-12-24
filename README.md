@@ -239,6 +239,10 @@ writes nothing in your settings or the project's. What your own settings deny st
 one time, and a denial ends the turn. Subagents, questions, slash commands and usage are not offered. A teammate can read
 a shared thread but not act on it, as OpenCode's terms keep your account to you.
 
+Where edits are accepted for OpenCode, Pi or Grok, a change to what decides how an agent or git runs (`.git`,
+`.claude`, `.opencode`, `.pi`, `.mcp.json`, `opencode.json` and the like) is still asked for, and one that reaches them
+through a link is asked for or refused.
+
 A Grok thread runs your own `grok`, signed in as you, through ACP: one `grok agent stdio` process per turn (decision
 0108). `mima` never reads or relays your credentials; sign in with `grok login`. It has four modes: Ask each time,
 Accept edits, Plan and Accept everything. Your Grok may approve by itself (Auto, always-approve, saved rules), so `mima`
