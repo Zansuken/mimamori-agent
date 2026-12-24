@@ -28,7 +28,10 @@ func TestJudge(t *testing.T) {
 		{"Codex has no Plan", &Rules{Mode: "plan"}, AgentCodex, "ask", "", false},
 		{"Pi has no Plan", &Rules{Mode: "plan"}, AgentPi, "ask", "", false},
 		{"nor even in it", &Rules{Mode: "plan"}, AgentCodex, "plan", "", false},
-		{"Antigravity has no Ask", &Rules{Mode: "ask"}, AgentAntigravity, "accept-edits", "plan", true},
+		// agy carries its plan out by itself: no mode of its own holds it to less than Accept edits.
+		{"Antigravity has no Ask", &Rules{Mode: "ask"}, AgentAntigravity, "accept-edits", "", false},
+		{"nor a Plan that writes nothing", &Rules{Mode: "plan"}, AgentAntigravity, "plan", "", false},
+		{"its Plan under Accept edits", &Rules{Mode: "accept-edits"}, AgentAntigravity, "plan", "plan", true},
 		{"agent listed", &Rules{Agents: []string{AgentCodex}}, AgentCodex, "ask", "ask", true},
 		{"agent not listed", &Rules{Agents: []string{AgentCodex}}, AgentClaude, "plan", "", false},
 		{"unnamed Claude Code listed", &Rules{Agents: []string{AgentClaude}}, "", "ask", "ask", true},

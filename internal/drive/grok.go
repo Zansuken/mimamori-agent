@@ -188,7 +188,7 @@ func (d grok) turn(t *thread, msg message, dir string) (string, string) {
 	cmd := exec.Command(path, "agent", "--no-leader", "--plugin-dir", plugin, "stdio")
 	cmd.Dir, cmd.Env = dir, grokEnv(GrokGateEnv+"="+string(gate), ThreadEnv+"="+t.id)
 	play := &grokTurn{m: m, t: t, dir: dir, mode: msg.mode, model: msg.model, word: word, calls: map[string]*grokCall{}}
-	out, exited, status, failure := m.launch(t, cmd, "Grok Build", func() {
+	out, exited, status, failure := m.launch(t, msg.mode, cmd, "Grok Build", func() {
 		play.client = acp.New(t.stdin.send, play)
 		t.acp = play.client
 	})
@@ -240,6 +240,9 @@ func (d grok) turn(t *thread, msg message, dir string) (string, string) {
 	}
 	if stopping {
 		return StatusStopped, ""
+	}
+	if errors.Is(failed, errOutruled) {
+		return statusOutruled, ""
 	}
 	if failed != nil {
 		var refusal *acp.Error
@@ -393,6 +396,10 @@ func (p *grokTurn) converse(msg message, images [][]byte) (grokEnd, error) {
 		p.m.mu.Unlock()
 		end.Reason = "cancelled"
 		return end, nil
+	}
+	if p.t.outruled(msg.mode) {
+		p.m.mu.Unlock()
+		return end, errOutruled
 	}
 	p.t.prompting = true
 	p.session = session

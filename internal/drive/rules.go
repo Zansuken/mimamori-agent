@@ -1,6 +1,9 @@
 package drive
 
-import "slices"
+import (
+	"errors"
+	"slices"
+)
 
 // The team's rules for driven agents (MIM-140, decision 0112): the loosest mode allowed and the agents allowed. The
 // server refuses what they forbid and gives them with each start, message and turn of a watch; `mima` refuses it too.
@@ -28,6 +31,15 @@ var agentModes = map[string][]string{
 	AgentGrok:        modeOrder,
 }
 
+// modeRank is where a mode of an agent stands in that order. agy carries its plan out by itself, in the same turn: its
+// Plan mode holds a thread to no less than Accept edits does. -1: a mode this mima doesn't know.
+func modeRank(agent, mode string) int {
+	if agent == AgentAntigravity && mode == "plan" {
+		mode = "accept-edits"
+	}
+	return slices.Index(modeOrder, mode)
+}
+
 // Judge says what the rules make of a turn of agent ("" is Claude Code) in mode: the mode it may run in, which is mode
 // unless that one is looser than the team allows, then the loosest one the agent has under the limit. Not allowed when
 // the team doesn't allow the agent, or allows none of its modes.
@@ -48,15 +60,15 @@ func (r *Rules) Judge(agent, mode string) (runs string, allowed bool) {
 	// nothing.
 	limit := slices.Index(modeOrder, r.Mode)
 	loosest := ""
-	for i := 0; i <= limit; i++ {
-		if slices.Contains(agentModes[agent], modeOrder[i]) {
-			loosest = modeOrder[i]
+	for _, one := range modeOrder {
+		if at := modeRank(agent, one); at <= limit && slices.Contains(agentModes[agent], one) {
+			loosest = one
 		}
 	}
 	if loosest == "" {
 		return "", false
 	}
-	if at := slices.Index(modeOrder, mode); at >= 0 && at <= limit {
+	if at := modeRank(agent, mode); at >= 0 && at <= limit {
 		return mode, true
 	}
 	return loosest, true
@@ -87,6 +99,16 @@ const (
 	agentBarred    = "Your team no longer allows this agent in its projects. The turn was ended and waiting messages were dropped."
 	planOnly       = "The member's team only allows Plan mode, so this plan can't be carried out. End your turn."
 )
+
+// statusOutruled is a driver's own end for a turn the rules outran while it was made ready: nothing was asked of the
+// agent, and the manager makes it ready again (turn). errOutruled says the same from a driver's conversation.
+const statusOutruled = "outruled"
+
+var errOutruled = errors.New("the team's rules changed")
+
+// outruled says the rules no longer allow the mode a turn was made ready in. It is asked as the agent's process is
+// launched, and again as its prompt is sent where that comes later. Called with the lock held.
+func (t *thread) outruled(mode string) bool { return t.state.Rules.refusal(t.state.Agent, mode) != "" }
 
 // Under is the starts and messages that come with a team's rules, nil for none.
 func (t Turns) Under(rules *Rules) Turns {
@@ -129,11 +151,12 @@ func (m *Manager) rule(t *thread, rules *Rules) {
 	if t.busy {
 		if lowered := rules.lowered(agent, t.mode); lowered != t.mode {
 			plan = plan || lowered == "plan"
-			if t.cmd == nil {
-				// Not started yet: it starts lowered.
-				t.mode = lowered
-			} else {
+			if t.cmd != nil {
 				m.driver(t).mode(t, lowered)
+			}
+			if !t.prompting {
+				// Nothing was asked of the agent yet: it is prompted lowered.
+				t.mode = lowered
 			}
 		}
 	}

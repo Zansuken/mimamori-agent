@@ -172,7 +172,7 @@ func (d codex) turn(t *thread, msg message, dir string) (string, string) {
 	cmd.Dir = dir
 	cmd.Env = append(os.Environ(), ThreadEnv+"="+t.id)
 	play := &codexTurn{m: m, t: t, dir: dir, model: msg.model, calls: map[string]*codexCall{}, ended: make(chan codexEnd, 1)}
-	out, exited, status, failure := m.launch(t, cmd, "Codex", func() {
+	out, exited, status, failure := m.launch(t, msg.mode, cmd, "Codex", func() {
 		play.client = acp.New(t.stdin.send, play)
 		t.acp = play.client
 	})
@@ -221,6 +221,8 @@ func (d codex) turn(t *thread, msg message, dir string) (string, string) {
 		switch {
 		case stopping:
 			return StatusStopped, ""
+		case errors.Is(failed, errOutruled):
+			return statusOutruled, ""
 		case errors.Is(failed, errSignedOut):
 			return StatusFailed, codexSignedOut
 		case errors.Is(failed, acp.ErrClosed) && ended != nil:
@@ -378,6 +380,10 @@ func (p *codexTurn) converse(dir, approval, sandbox string, msg message, files [
 	if p.t.stopping || p.m.closing {
 		p.m.mu.Unlock()
 		return codexEnd{status: "interrupted"}, nil
+	}
+	if p.t.outruled(msg.mode) {
+		p.m.mu.Unlock()
+		return codexEnd{}, errOutruled
 	}
 	p.t.prompting = true
 	p.session = session

@@ -65,9 +65,10 @@ func (m *Manager) driver(t *thread) driver {
 	return claude{m}
 }
 
-// launch starts a turn's process, unless the turn was stopped meanwhile. ready runs with the lock held, as soon as the
+// launch starts a turn's process, unless the turn was stopped meanwhile, or the team's rules no longer allow the mode
+// it was made ready in. ready runs with the lock held, as soon as the
 // process can be written to. The output ends once the process has, and exited then says how.
-func (m *Manager) launch(t *thread, cmd *exec.Cmd, name string, ready func()) (out *bufio.Reader, exited <-chan error, status, failure string) {
+func (m *Manager) launch(t *thread, mode string, cmd *exec.Cmd, name string, ready func()) (out *bufio.Reader, exited <-chan error, status, failure string) {
 	stdin, err := cmd.StdinPipe()
 	if err != nil {
 		return nil, nil, StatusFailed, "could not start " + name + ": " + err.Error()
@@ -82,6 +83,10 @@ func (m *Manager) launch(t *thread, cmd *exec.Cmd, name string, ready func()) (o
 	if t.stopping || m.closing {
 		_ = stdin.Close()
 		return nil, nil, StatusStopped, ""
+	}
+	if t.outruled(mode) {
+		_ = stdin.Close()
+		return nil, nil, statusOutruled, ""
 	}
 	if err := cmd.Start(); err != nil {
 		return nil, nil, StatusFailed, "could not start " + name + ": " + err.Error()

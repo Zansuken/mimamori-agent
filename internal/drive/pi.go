@@ -187,7 +187,7 @@ func (d pi) turn(t *thread, msg message, dir string) (string, string) {
 	cmd.Dir = dir
 	cmd.Env = append(os.Environ(), ThreadEnv+"="+t.id)
 	play := &piTurn{m: m, t: t, dir: dir, calls: map[string]*piCall{}}
-	out, exited, status, failure := m.launch(t, cmd, "Pi", func() {
+	out, exited, status, failure := m.launch(t, msg.mode, cmd, "Pi", func() {
 		t.live = msg.mode
 		t.prompting = true
 		t.stdin.send(piLine(prompt))

@@ -65,7 +65,7 @@ func (d claude) turn(t *thread, msg message, dir string) (string, string) {
 	cmd := exec.Command(path, args...)
 	cmd.Dir, cmd.Env = dir, claudeEnv(msg.level, DrivenEnv+"="+t.id)
 	var listen *listener
-	out, exited, status, failure := m.launch(t, cmd, "Claude Code", func() {
+	out, exited, status, failure := m.launch(t, msg.mode, cmd, "Claude Code", func() {
 		t.live = msg.mode
 		t.stdin.send(prompt)
 		if t.mode != msg.mode {

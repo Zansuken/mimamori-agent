@@ -170,7 +170,7 @@ func (d antigravity) turn(t *thread, msg message, dir string) (string, string) {
 		m: m, t: t, dir: dir, model: msg.model, word: word, answer: answer,
 		calls: map[string]*agyCall{}, asked: map[string]bool{},
 	}
-	out, exited, status, failure := m.launch(t, cmd, "Antigravity", func() {
+	out, exited, status, failure := m.launch(t, msg.mode, cmd, "Antigravity", func() {
 		play.client = acp.New(t.stdin.send, play)
 		t.acp = play.client
 	})
@@ -220,6 +220,8 @@ func (d antigravity) turn(t *thread, msg message, dir string) (string, string) {
 	if failed != nil {
 		var refusal *acp.Error
 		switch {
+		case errors.Is(failed, errOutruled):
+			return statusOutruled, ""
 		case errors.Is(failed, errSignedOut):
 			return StatusFailed, antigravitySignedOut
 		case errors.Is(failed, acp.ErrClosed) && ended != nil:
@@ -423,6 +425,10 @@ func (p *antigravityTurn) converse(dir, mode string, msg message, images [][]byt
 	if p.t.stopping || p.m.closing {
 		p.m.mu.Unlock()
 		return "cancelled", nil
+	}
+	if p.t.outruled(msg.mode) {
+		p.m.mu.Unlock()
+		return "", errOutruled
 	}
 	p.t.prompting = true
 	if fresh {

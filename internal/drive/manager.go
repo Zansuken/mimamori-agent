@@ -718,7 +718,22 @@ func (m *Manager) turn(t *thread, msg message) (string, string) {
 	if failure != "" {
 		return StatusFailed, failure
 	}
-	return m.driver(t).turn(t, msg, dir)
+	for {
+		status, failure := m.driver(t).turn(t, msg, dir)
+		if status != statusOutruled {
+			return status, failure
+		}
+		// The team's rules got stricter while it was made ready, and nothing was asked of the agent: it is made ready
+		// again, in the mode they leave.
+		m.mu.Lock()
+		t.cmd, t.done, t.stdin, t.asks, t.acp = nil, nil, nil, nil, nil
+		msg.mode = t.mode
+		refusal = t.state.Rules.refusal(t.state.Agent, msg.mode)
+		m.mu.Unlock()
+		if refusal != "" {
+			return StatusFailed, refusal
+		}
+	}
 }
 
 // ready is the folder the thread's turns run in: made before the first one, and again when its worktree was removed.

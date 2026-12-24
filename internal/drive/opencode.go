@@ -335,7 +335,7 @@ func (d openCode) turn(t *thread, msg message, dir string) (string, string) {
 	cmd := exec.Command(path, "acp")
 	cmd.Dir, cmd.Env = dir, run.env
 	play := &openCodeTurn{m: m, t: t, dir: dir, mode: msg.mode, model: msg.model, run: run, calls: map[string]*openCodeCall{}}
-	out, exited, status, failure := m.launch(t, cmd, "OpenCode", func() {
+	out, exited, status, failure := m.launch(t, msg.mode, cmd, "OpenCode", func() {
 		play.client = acp.New(t.stdin.send, play)
 		t.acp = play.client
 	})
@@ -381,6 +381,9 @@ func (d openCode) turn(t *thread, msg message, dir string) (string, string) {
 
 	if loose {
 		return StatusFailed, openCodeLoose
+	}
+	if errors.Is(failed, errOutruled) {
+		return statusOutruled, ""
 	}
 	if failed != nil {
 		var refusal *acp.Error
@@ -523,6 +526,10 @@ func (p *openCodeTurn) converse(msg message, images [][]byte) (string, error) {
 	if p.t.stopping || p.m.closing {
 		p.m.mu.Unlock()
 		return "cancelled", nil
+	}
+	if p.t.outruled(msg.mode) {
+		p.m.mu.Unlock()
+		return "", errOutruled
 	}
 	p.t.prompting = true
 	if fresh {
