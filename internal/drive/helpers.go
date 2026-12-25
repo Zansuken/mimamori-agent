@@ -569,7 +569,7 @@ func (at Turns) SendAsked(command, id, ask, text, model, mode string) bool {
 	if t.busy {
 		t.queue = append(t.queue, msg)
 		said = fmt.Sprintf("Helper %d is working: it reads your message when its turn ends.", t.state.Number)
-	} else if waiting := t.unpark(runs); len(waiting) > 0 {
+	} else if waiting := t.unpark(runs, false); len(waiting) > 0 {
 		// What waited at its usage limit goes first (resume.go).
 		t.queue = append(waiting[1:], msg)
 		m.begin(t, waiting[0])

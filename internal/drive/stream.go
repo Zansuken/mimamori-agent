@@ -23,9 +23,11 @@ type stream struct {
 	masker *mask.Masker
 	// result is the turn's result line, once read.
 	result *result
-	// limit is the plan's usage limit the last request was refused for, nil while none is. withheld is what Claude Code
-	// wrote about a refused request, until the turn's end tells whether that was the limit.
+	// limit is the plan's usage limit Claude Code last said is reached, nil while none is, and refused that nothing went on
+	// since: only then is it what ends the turn. withheld is what Claude Code wrote about a refused request, until the
+	// turn's end tells whether that was the limit.
 	limit    *claudeLimit
+	refused  bool
 	withheld []Entry
 }
 
@@ -92,10 +94,13 @@ func (s *stream) read(raw []byte) []Entry {
 	switch line.Type {
 	case "assistant":
 		entries := s.assistant(line)
-		if string(line.Error) == `"rate_limit"` {
+		if s.refusal(line) {
+			s.refused = true
 			s.withheld = append(s.withheld, entries...)
 			return nil
 		}
+		// The agent answered, or something else failed.
+		s.refused = false
 		return append(s.release(), entries...)
 	case "user":
 		return append(s.release(), s.user(line)...)
@@ -106,7 +111,7 @@ func (s *stream) read(raw []byte) []Entry {
 		}
 		s.limit = nil
 		if line.Limit != nil && line.Limit.Status == "rejected" {
-			s.limit = line.Limit
+			s.limit, s.refused = line.Limit, true
 		}
 	case "result":
 		s.result = &result{ok: !line.IsError && line.Subtype == "success", error: resultError(line)}
@@ -115,7 +120,23 @@ func (s *stream) read(raw []byte) []Entry {
 }
 
 // limited says the turn ended on the plan's usage limit.
-func (s *stream) limited() bool { return s.result != nil && !s.result.ok && s.limit != nil }
+func (s *stream) limited() bool {
+	return s.result != nil && !s.result.ok && s.limit != nil && s.refused
+}
+
+// refusal says an assistant line is about a request refused for a limit: marked so, or, right after the plan's limit was
+// said to be reached, written by Claude Code itself without naming another failure.
+func (s *stream) refusal(line streamLine) bool {
+	var code string
+	_ = json.Unmarshal(line.Error, &code)
+	switch code {
+	case "rate_limit":
+		return true
+	case "", "unknown", "billing_error":
+		return s.limit != nil && s.refused && line.Message.Model == synthetic
+	}
+	return false
+}
 
 // release gives back what was withheld, unless it was about the plan's limit: those words name it and its reset, and
 // a shared thread's readers never see them, even when the turn went on (decision 0115).

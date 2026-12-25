@@ -55,6 +55,18 @@ func TestACallGetsItsOwnAnswer(t *testing.T) {
 	}
 }
 
+// What an agent is answered holds no field it doesn't expect.
+func TestAnUnknownRequestIsRefusedInTwoFields(t *testing.T) {
+	w, c := connect()
+	c.Read([]byte(`{"jsonrpc":"2.0","id":7,"method":"fs/read","params":{}}`))
+	var sent struct {
+		Error map[string]any `json:"error"`
+	}
+	if line := <-w.lines; json.Unmarshal([]byte(line), &sent) != nil || len(sent.Error) != 2 || sent.Error["message"] == "" {
+		t.Errorf("sent %q", line)
+	}
+}
+
 func TestARefusalKeepsItsCodeAndWords(t *testing.T) {
 	w, c := connect()
 	go func() {

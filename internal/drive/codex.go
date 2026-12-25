@@ -241,7 +241,7 @@ func (d codex) turn(t *thread, msg message, dir string) (string, string) {
 		return StatusStopped, ""
 	case end.status == "failed" && end.limited:
 		m.hitLimit(t, play.windows.resets())
-		return StatusFailed, limitStopped
+		return StatusFailed, codexNoResult
 	case end.status == "failed" && end.message != "":
 		return StatusFailed, cut(t.masker.Text(end.message), MaxTurnError)
 	case end.gone && ended != nil:

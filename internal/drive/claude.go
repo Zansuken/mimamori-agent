@@ -164,7 +164,7 @@ func (d claude) turn(t *thread, msg message, dir string) (string, string) {
 		// What Claude Code wrote of it is dropped: it names the limit and its reset (decision 0115).
 		m.mu.Unlock()
 		m.hitLimit(t, s.limit.resets())
-		return StatusFailed, limitStopped
+		return StatusFailed, noResultError
 	}
 	for _, entry := range s.release() {
 		m.emit(t, entry)

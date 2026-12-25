@@ -29,7 +29,29 @@ func playLimit(scenario string) int {
 	// What must not leave says so.
 	at := cmp.Or(os.Getenv("MIMA_FAKE_RESETS"), fmt.Sprint(resetsAt.Unix()))
 	info := `"status":"rejected","rateLimitType":"SECRET_five_hour","utilization":1.01`
+	reply := `{"type":"assistant","message":{"model":"claude-sonnet-5-5","content":[{"type":"text","text":"All good."}]}}`
 	switch scenario {
+	case "limit-unmarked":
+		event(info + `,"resetsAt":` + at)
+		say(`{"type":"assistant","message":{"model":"<synthetic>","content":[{"type":"text","text":"You've hit your SECRET limit, resets 6pm"}]}}`)
+		say(`{"type":"result","subtype":"success","is_error":true,"result":"You've hit your SECRET limit, resets 6pm"}`)
+		return 1
+	case "limit-passed":
+		// Rejected, and yet the turn went on, as with credits that take over. Then something else ends it.
+		event(info + `,"resetsAt":` + at)
+		say(reply)
+		say(`{"type":"assistant","error":"server_error","message":{"model":"<synthetic>","content":[{"type":"text","text":"API Error: 500"}]}}`)
+		say(`{"type":"result","subtype":"success","is_error":true,"result":"API Error: 500"}`)
+		return 1
+	case "limit-other":
+		event(info + `,"resetsAt":` + at)
+		say(`{"type":"assistant","error":"server_error","message":{"model":"<synthetic>","content":[{"type":"text","text":"API Error: 500"}]}}`)
+		say(`{"type":"result","subtype":"success","is_error":true,"result":"API Error: 500"}`)
+		return 1
+	case "limit-late":
+		// Went on, then refused after all.
+		event(info + `,"resetsAt":` + at)
+		say(reply)
 	case "limit":
 		event(info + `,"resetsAt":` + at)
 	case "limit-credits":
@@ -40,13 +62,13 @@ func playLimit(scenario string) int {
 		event(info + `,"resetsAt":` + at + `000`)
 	case "limit-lifted":
 		event(info + `,"resetsAt":` + at)
-		say(`{"type":"assistant","error":"rate_limit","message":{"model":"claude-sonnet-5-5","content":[{"type":"text","text":"You've hit your SECRET limit, resets 6pm"}]}}`)
+		say(`{"type":"assistant","error":"rate_limit","message":{"model":"<synthetic>","content":[{"type":"text","text":"You've hit your SECRET limit, resets 6pm"}]}}`)
 		event(`"status":"allowed"`)
 		say(`{"type":"assistant","message":{"model":"claude-sonnet-5-5","content":[{"type":"text","text":"All good."}]}}`)
 		say(`{"type":"result","subtype":"success","is_error":false,"result":"ok"}`)
 		return 0
 	}
-	say(`{"type":"assistant","error":"rate_limit","message":{"model":"claude-sonnet-5-5","content":[{"type":"text","text":"You've hit your SECRET limit, resets 6pm"}]}}`)
+	say(`{"type":"assistant","error":"rate_limit","message":{"model":"<synthetic>","content":[{"type":"text","text":"You've hit your SECRET limit, resets 6pm"}]}}`)
 	say(`{"type":"result","subtype":"success","is_error":true,"result":"You've hit your SECRET limit, resets 6pm"}`)
 	return 1
 }
@@ -76,7 +98,11 @@ func (f *fakeCodex) limited(scenario string) {
 // stoppedByLimit checks the turn that hit the limit says nothing of it, and what the room is told beside.
 func (s *setup) stoppedByLimit(entries []Entry, resets time.Time) {
 	s.t.Helper()
-	failedWith(s.t, entries, limitStopped)
+	// What its agent's other failures say too: a reader of the thread can't tell this one apart.
+	s.m.mu.Lock()
+	words := s.m.driver(s.m.threads[id]).noResult()
+	s.m.mu.Unlock()
+	failedWith(s.t, entries, words)
 	s.quiet(id)
 	// The prompt is the test's own words.
 	raw, _ := json.Marshal(entries[1:])
@@ -91,7 +117,7 @@ func (s *setup) stoppedByLimit(entries []Entry, resets time.Time) {
 
 func TestClaudeSaysItsLimit(t *testing.T) {
 	for prompt, resets := range map[string]time.Time{
-		"limit": resetsAt,
+		"limit": resetsAt, "limit-unmarked": resetsAt, "limit-late": resetsAt,
 		// Credits to buy, no time, or one that makes no sense: a limit nobody knows the reset of.
 		"limit-credits": {}, "limit-unsaid": {}, "limit-odd": {},
 	} {
@@ -119,6 +145,25 @@ func TestWhatIsNoLimitOfThePlan(t *testing.T) {
 	s.quiet(id)
 	if got := s.m.Limits(); len(got) != 0 {
 		t.Errorf("limits %+v", got)
+	}
+}
+
+// The limit is the failure that ended the turn, not one said earlier in it.
+func TestALimitThatEndedNothing(t *testing.T) {
+	for prompt, want := range map[string]string{"limit-passed": "prompt,text,text,turn", "limit-other": "prompt,text,turn"} {
+		t.Run(prompt, func(t *testing.T) {
+			s := newSetup(t)
+			s.m.Start(id, "~/code/api", false, prompt, "default", "ask")
+			entries := s.waitTurns(id, 1)
+			if kinds(entries) != want {
+				t.Errorf("entries %+v, want %s", entries, want)
+			}
+			failedWith(t, entries, "API Error: 500")
+			s.quiet(id)
+			if got := s.m.Limits(); len(got) != 0 {
+				t.Errorf("limits %+v", got)
+			}
+		})
 	}
 }
 
@@ -276,6 +321,101 @@ func TestTheWaitingMessagesAreSentAtTheReset(t *testing.T) {
 	s.prompted(id, "slow", "limit", "resumed: slow one", "slow two")
 	if first, second := s.waitEntry(KindPrompt, 3).Mode, s.waitEntry(KindPrompt, 4).Mode; first != "ask" || second != "plan" {
 		t.Errorf("modes %s, %s", first, second)
+	}
+}
+
+// What was kept leaves the disk one message at a time, as its turn starts: a daemon that ends meanwhile loses none.
+func TestAKeptMessageOutlivesTheDaemon(t *testing.T) {
+	for name, start := range map[string]func(s *setup){
+		"resumed": func(s *setup) {
+			s.plan(id, orderID)
+			s.at(resetsAt.Add(resumeAfter))
+			s.askedFor(orderID)
+			s.allow(id, orderID, continues)
+		},
+		"after a message": func(s *setup) { s.m.At("").SendOnce(cmdN, id, "slow mine", "default", "ask") },
+	} {
+		t.Run(name, func(t *testing.T) {
+			s := newSetup(t)
+			s.m.Start(id, "~/code/api", false, "slow", "default", "ask")
+			s.m.At("").SendOnce(watchID, id, "limit", "default", "ask")
+			s.m.At("").SendOnce(msgA, id, "sleep", "default", "ask")
+			s.m.At("").SendOnce(msgB, id, "slow kept", "default", "accept-edits")
+			s.waitTurns(id, 2)
+			s.quiet(id)
+			start(s)
+			s.until("the first one kept runs", func() bool { return len(s.calls()) == 3 })
+			// Its owner is stricter while it waits: so is what is kept.
+			s.m.Mode(id, "plan")
+			s.m.Close()
+			s.open()
+			s.waitTurns(id, 3)
+			s.quiet(id)
+			// Come again, it runs once, and what waited goes before a new message.
+			s.m.At("").SendOnce(msgB, id, "slow kept", "default", "accept-edits")
+			s.quiet(id)
+			s.m.At("").SendOnce(otherID, id, "slow next", "default", "ask")
+			s.waitTurns(id, 5)
+			s.quiet(id)
+			first := "sleep"
+			if name == "resumed" {
+				first = "resumed: sleep"
+			}
+			s.prompted(id, "slow", "limit", first, "slow kept", "slow next")
+			if got := s.waitEntry(KindPrompt, 4).Mode; got != "plan" {
+				t.Errorf("kept in the mode %s", got)
+			}
+			s.m.mu.Lock()
+			defer s.m.mu.Unlock()
+			if left := s.m.threads[id].state.Parked; len(left) != 0 {
+				t.Errorf("still kept: %+v", left)
+			}
+		})
+	}
+}
+
+// Dropped by a stop, the kept ones do not come back.
+func TestAStopDropsWhatIsKept(t *testing.T) {
+	s := newSetup(t)
+	s.m.Start(id, "~/code/api", false, "slow", "default", "ask")
+	s.m.Send(id, "limit", "default", "ask")
+	s.m.Send(id, "sleep", "default", "ask")
+	s.m.Send(id, "slow kept", "default", "ask")
+	s.waitTurns(id, 2)
+	s.quiet(id)
+	s.m.Send(id, "slow mine", "default", "ask")
+	s.until("the first one kept runs", func() bool { return len(s.calls()) == 3 })
+	s.m.Stop(id)
+	s.waitTurns(id, 3)
+	s.m.Close()
+	s.open()
+	s.quiet(id)
+	s.m.Send(id, "slow after", "default", "ask")
+	s.waitTurns(id, 4)
+	s.quiet(id)
+	s.prompted(id, "slow", "limit", "sleep", "slow after")
+}
+
+// The limit reached again by the first one kept: the others are kept still, once.
+func TestALimitReachedAgainKeepsTheRest(t *testing.T) {
+	s := newSetup(t)
+	s.m.Start(id, "~/code/api", false, "slow", "default", "ask")
+	for _, text := range []string{"limit", "limit two", "slow three", "slow four"} {
+		s.m.Send(id, text, "default", "ask")
+	}
+	s.waitTurns(id, 2)
+	s.quiet(id)
+	s.m.Send(id, "slow five", "default", "ask")
+	s.waitTurns(id, 3)
+	s.quiet(id)
+	var texts []string
+	s.m.mu.Lock()
+	for _, p := range s.m.threads[id].state.Parked {
+		texts = append(texts, p.Text)
+	}
+	s.m.mu.Unlock()
+	if want := []string{"slow three", "slow four", "slow five"}; !slices.Equal(texts, want) {
+		t.Errorf("kept %q, want %q", texts, want)
 	}
 }
 

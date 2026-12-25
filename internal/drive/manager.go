@@ -153,8 +153,10 @@ type message struct {
 	// level is how hard the turn thinks, "" for the agent's own (decision 0109).
 	level  string
 	images []Image
-	// command is the id it came with, if any.
+	// command is the id it came with, if any, and kept says it waited at a usage limit: it is on disk until its turn
+	// starts (resume.go).
 	command string
+	kept    bool
 	// watch says the watch of the pull request started it (watch.go), and resume that it was sent at the plan's reset
 	// (resume.go).
 	watch, resume bool
@@ -176,6 +178,8 @@ type thread struct {
 	state   state
 	journal []Numbered
 	queue   []message
+	// unparked says messages kept at a usage limit are in the queue: the file follows them (resume.go).
+	unparked bool
 	// busy is a turn running, or being set up.
 	busy bool
 	// sending are the messages going into the running turn, and port gives its agent one while it listens (steer.go);
@@ -591,7 +595,7 @@ func (at Turns) send(command, id string, msg message) {
 		return
 	}
 	// What waited when the plan's limit was reached goes first (resume.go).
-	if waiting := t.unpark(msg.mode); len(waiting) > 0 {
+	if waiting := t.unpark(msg.mode, msg.helpers); len(waiting) > 0 {
 		t.queue = append(waiting[1:], msg)
 		m.begin(t, waiting[0])
 		return
@@ -661,6 +665,9 @@ func (m *Manager) stop(t *thread) {
 			t.drop(s)
 			t.take(s.msg.command)
 		}
+	}
+	if t.unparked {
+		m.save(t)
 	}
 	t.port = nil
 	m.resolveAll(t, leadHalted)
@@ -776,7 +783,9 @@ func (m *Manager) run(t *thread, msg message) {
 			hit = nil
 		}
 		if hit != nil {
-			failure = limitStopped
+			// Read by whoever the thread is shared with, and by its lead: what other failures say too, never the agent's own
+			// words, which may name its plan or the reset (decision 0115).
+			failure = m.driver(t).noResult()
 		}
 		if t.refused {
 			t.refused = false
@@ -825,6 +834,7 @@ func (m *Manager) run(t *thread, msg message) {
 			t.busy, t.queue, t.resuming = false, nil, false
 			t.state.Running = false
 			m.save(t)
+			t.unparked = false
 			m.ended(t, status, failure, loose)
 			m.wake(t)
 			m.clean(t)
@@ -1088,6 +1098,9 @@ func (m *Manager) statePath(id string) string   { return filepath.Join(m.dir(), 
 func (m *Manager) journalPath(id string) string { return filepath.Join(m.dir(), id+".journal") }
 
 func (m *Manager) save(t *thread) {
+	if t.unparked && !m.closing {
+		t.keep()
+	}
 	raw, _ := json.Marshal(t.state)
 	if err := writeAtomic(m.dir(), m.statePath(t.id), raw); err != nil {
 		m.opts.Log("thread %s: could not save its state: %v", t.id, err)

@@ -192,7 +192,7 @@ func playClaude(dir, prompt string, stdin *bufio.Reader) int {
 	case "fail":
 		say(`{"type":"result","subtype":"success","is_error":true,"result":"API Error: 500 ` + ghToken + `\nmore"}`)
 		return 1
-	case "limit", "limit-credits", "limit-unsaid", "limit-odd", "limit-lifted", "limit-server":
+	case "limit", "limit-credits", "limit-unsaid", "limit-odd", "limit-lifted", "limit-server", "limit-unmarked", "limit-passed", "limit-other", "limit-late":
 		return playLimit(strings.Fields(prompt)[0])
 	case "limit-paused":
 		say(`{"type":"assistant","message":{"model":"claude-sonnet-5-5","content":[{"type":"tool_use","id":"toolu_p","name":"Bash","input":{"command":"sleep 6"}}]}}`)

@@ -33,7 +33,7 @@ func TestLimitedHelper(t *testing.T) {
 	l.waitTurns(otherID, 1)
 	l.quiet(otherID)
 	r := l.state(id).Results
-	if len(r) != 1 || r[0].Status != StatusFailed || r[0].Error != limitStopped || r[0].Reply != "" {
+	if len(r) != 1 || r[0].Status != StatusFailed || r[0].Error != noResultError || r[0].Reply != "" {
 		t.Fatalf("results %+v", r)
 	}
 	l.plan(otherID, orderID)
@@ -162,6 +162,37 @@ func TestLimitedLead(t *testing.T) {
 			calls := l.calls()
 			if ourServer.FindString(strings.Join(calls[len(calls)-1].Args, " ")) == "" {
 				t.Error("the resumed lead was not given its tools")
+			}
+		})
+	}
+}
+
+// Whether a kept message's agent may ask for helpers is its owner's choice when it runs, not when it was written.
+func TestKeptHelpers(t *testing.T) {
+	for name, on := range map[string]bool{"off since": false, "on since": true} {
+		t.Run(name, func(t *testing.T) {
+			l := newLed(t)
+			l.works("accept-all")
+			l.done()
+			l.m.At("").Helping(!on).SendOnce("", id, "limit-paused", "default", "accept-all")
+			l.waitFor(id, KindTool)
+			l.m.At("").Helping(!on).SendOnce(msgA, id, "slow kept", "default", "accept-all")
+			if err := os.WriteFile(os.Getenv("MIMA_FAKE_CLAUDE")+".end", nil, 0o600); err != nil {
+				t.Fatal(err)
+			}
+			l.until("the limit", func() bool { return l.state(id).Limit != nil })
+			l.quiet(id)
+			l.plan(id, orderID)
+			l.at(resetsAt.Add(resumeAfter))
+			l.askedFor(orderID)
+			l.m.AllowResume(id, ResumeGo{Order: orderID, OK: true, Text: continues, Model: "default", Mode: "accept-all", Helpers: on})
+			l.quiet(id)
+			calls := l.calls()
+			if got := ourServer.FindString(strings.Join(calls[len(calls)-1].Args, " ")) != ""; got != on {
+				t.Errorf("the kept message was given the tools: %v", got)
+			}
+			if p := l.promptsOf(id); p[len(p)-1].Text != "slow kept" {
+				t.Errorf("prompts %+v", p)
 			}
 		})
 	}

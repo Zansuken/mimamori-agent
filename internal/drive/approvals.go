@@ -238,6 +238,9 @@ func (m *Manager) Mode(id, mode string) {
 	if t.mode != mode {
 		t.picked = mode
 	}
+	if t.unparked {
+		m.save(t)
+	}
 	m.tighten(t)
 }
 

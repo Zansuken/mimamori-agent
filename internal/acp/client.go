@@ -28,7 +28,7 @@ type Error struct {
 	Code    int    `json:"code"`
 	Message string `json:"message"`
 	// Data is the agent's own, read by its driver only: never shown, kept or logged.
-	Data json.RawMessage `json:"data"`
+	Data json.RawMessage `json:"data,omitempty"`
 }
 
 func (e *Error) Error() string {

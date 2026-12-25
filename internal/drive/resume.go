@@ -28,10 +28,6 @@ const (
 	resumeLost    = "lost"
 )
 
-// limitStopped is all the entry of such a turn says: it is read by whoever the thread is shared with. The agent's own
-// words may hold its plan's name or the reset.
-const limitStopped = "The agent stopped before the end of its turn."
-
 // limitState is the usage limit the thread's last turn ended on, in the thread's file until its next turn.
 type limitState struct {
 	// Turn is the number of the entry that ended the turn, and At when it did, in milliseconds.
@@ -52,7 +48,7 @@ type limitReport struct {
 	Why    string `json:"why,omitempty"`
 }
 
-// parked is a message that waited when the limit was reached, kept until the thread's next turn.
+// parked is a message that waited when the limit was reached, kept until its own turn starts.
 type parked struct {
 	Text   string  `json:"text,omitempty"`
 	Model  string  `json:"model"`
@@ -118,13 +114,13 @@ func (m *Manager) limited(t *thread, turn int, resets time.Time, from string) {
 	t.state.Limit = &limitState{Turn: turn, At: now.UnixMilli(), From: from}
 	if !resets.IsZero() {
 		t.state.Limit.Resets = resets.UnixMilli()
-		for _, msg := range t.queue {
+		for i := range t.queue {
 			// On disk from here on: one that comes again is taken already (decision 0086).
-			t.take(msg.command)
-			t.state.Parked = append(t.state.Parked, parked{Text: msg.text, Model: msg.model, Mode: msg.mode, Level: msg.level,
-				Images: msg.images, Command: msg.command, Now: msg.now > 0, From: msg.from, Helpers: msg.helpers})
+			t.take(t.queue[i].command)
+			t.queue[i].kept = true
 		}
-		t.queue = nil
+		t.keep()
+		t.queue, t.unparked = nil, false
 	}
 	m.sayLimit(t, limitReport{Turn: turn, Resets: t.state.Limit.Resets})
 	// It is back: the orders of the same agent that were due would only reach it again.
@@ -199,9 +195,31 @@ func (m *Manager) unplan(t *thread) {
 	}
 }
 
+// keep makes the file hold the kept messages whose turn has not started, and no other: a daemon that ends now loses
+// none. Called with the lock held.
+func (t *thread) keep() {
+	t.state.Parked = nil
+	add := func(msg message) {
+		if msg.kept {
+			t.state.Parked = append(t.state.Parked, parked{Text: msg.text, Model: msg.model, Mode: msg.mode, Level: msg.level,
+				Images: msg.images, Command: msg.command, Now: msg.now > 0, From: msg.from, Helpers: msg.helpers})
+		}
+	}
+	// One given to the agent is in Sending.
+	for _, s := range t.sending {
+		if !s.given {
+			add(s.msg)
+		}
+	}
+	for _, msg := range t.queue {
+		add(msg)
+	}
+}
+
 // unpark takes the kept messages, each in its own mode, or in mode or under the team's rules when those are stricter.
-// Called with the lock held.
-func (t *thread) unpark(mode string) []message {
+// helpers says their turns' agent may ask for some now, whatever its owner had set when they wrote. The caller queues
+// them, and the file follows as each one's turn starts. Called with the lock held.
+func (t *thread) unpark(mode string, helpers bool) []message {
 	agent := t.state.Agent
 	var waiting []message
 	for _, p := range t.state.Parked {
@@ -209,14 +227,14 @@ func (t *thread) unpark(mode string) []message {
 			p.Mode = mode
 		}
 		msg := message{command: p.Command, text: p.Text, model: p.Model, mode: t.state.Rules.lowered(agent, p.Mode), level: p.Level,
-			images: p.Images, from: p.From, helpers: p.Helpers}
+			images: p.Images, from: p.From, helpers: helpers, kept: true}
 		if p.Now {
 			t.nows++
 			msg.now = t.nows
 		}
 		waiting = append(waiting, msg)
 	}
-	t.state.Parked = nil
+	t.unparked = len(waiting) > 0
 	return waiting
 }
 
@@ -224,7 +242,7 @@ func (t *thread) unpark(mode string) []message {
 func (m *Manager) forgetResume(t *thread) {
 	m.unplan(t)
 	if t.state.Parked != nil {
-		t.state.Parked = nil
+		t.state.Parked, t.unparked = nil, false
 		m.save(t)
 	}
 }
@@ -369,7 +387,7 @@ func (m *Manager) AllowResume(id string, answer ResumeGo) {
 	}
 	// A helper's hold its lead's mode too. What they forbid is refused as the turn starts, and says why.
 	t.state.Rules = m.ruled(t, answer.Rules)
-	waiting := t.unpark(answer.Mode)
+	waiting := t.unpark(answer.Mode, answer.Helpers)
 	if len(waiting) == 0 {
 		waiting = []message{{text: answer.Text, model: answer.Model, mode: answer.Mode, helpers: answer.Helpers, goesOn: l.From}}
 	}
