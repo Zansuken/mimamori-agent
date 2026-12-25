@@ -86,7 +86,7 @@ func (m *Manager) mayGo(t *thread, msg message) bool {
 func (m *Manager) steer(t *thread, msg message) {
 	t.nows++
 	msg.now = t.nows
-	if isCommand(msg.text) || !m.mayGo(t, msg) {
+	if isCommand(msg.text) || msg.back != nil || !m.mayGo(t, msg) {
 		t.first(msg)
 		return
 	}
@@ -203,6 +203,8 @@ func (m *Manager) taken(t *thread, s *steering) {
 	entry := s.entry
 	entry.At = stamp(m.opts.Now())
 	m.emit(t, entry)
+	// The agent has not answered it: where the conversation is has no name yet.
+	t.said("")
 }
 
 // refused is a message the agent is known not to have: it goes first, or with a stop it goes with the queue. Called

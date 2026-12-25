@@ -54,6 +54,9 @@ type Options struct {
 	// Thread is MIMAMORI_THREAD, which `mima serve` sets on the Antigravity and Codex turns it drives (decisions 0078 and
 	// 0083): the session is known by its thread's id, so the live view shows it once.
 	Thread string
+	// Own is MIMAMORI_SESSION, set with Thread on a Claude Code turn of a thread that went back (decision 0116): the session
+	// Thread stands for. Another one, of an agent the turn started, keeps its name.
+	Own string
 	// Driven is MIMAMORI_DRIVEN, set on a driven Claude Code turn, whose session is the thread's id already.
 	Driven string
 	// Check is the line `mima serve` sends a driven Antigravity turn to check its gate (MIM-189), or empty.
@@ -99,7 +102,11 @@ func queue(opts Options) {
 	}
 	// Grok writes a session's usage under its own id (decision 0046): usage is noted under it, driven or not.
 	own := ev.Session
-	if (ev.Tool == "antigravity" || ev.Tool == "codex" || ev.Tool == "opencode" || ev.Tool == "grok") && driveThread.MatchString(opts.Thread) {
+	named := ev.Tool == "antigravity" || ev.Tool == "codex" || ev.Tool == "opencode" || ev.Tool == "grok"
+	if opts.Own != "" {
+		named = ev.Tool == "claude-code" && own == opts.Own
+	}
+	if named && driveThread.MatchString(opts.Thread) {
 		ev.Session = opts.Thread
 	}
 	counted := ev.Session
@@ -126,7 +133,7 @@ func queue(opts Options) {
 		if declared := folders.Load(opts.Home); len(declared) > 0 {
 			if !folders.Covers(declared, event.Folder(raw)) {
 				chat.Untrack(opts.Home, ev.Tool, ev.Session)
-				usage.Untrack(opts.Home, ev.Tool, counted)
+				usage.UntrackOwn(opts.Home, ev.Tool, counted, own)
 				return
 			}
 		} else if st.DeclaredOnly() {
@@ -164,7 +171,7 @@ func queue(opts Options) {
 	}
 	// The team's Usage is on (decision 0042): note the transcript and its size, for flush. Nothing is read or sent here.
 	if st.UsageAllowed() && ev.Tool != "opencode" {
-		usage.Track(opts.Home, raw, ev.Tool, counted, ev.Project)
+		usage.TrackOwn(opts.Home, raw, ev.Tool, counted, own, ev.Project)
 		// The editor's stop carries the turn's counts (MIM-49), Codex's PostModelRequest a request's (MIM-32): only those
 		// numbers are kept, for flush.
 		if ev.Kind == "stop" || usageOnly {

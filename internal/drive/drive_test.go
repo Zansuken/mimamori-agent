@@ -83,8 +83,10 @@ type invocation struct {
 	// Prompt is the first line on stdin; Text, the text of its message.
 	Prompt string `json:"prompt"`
 	Text   string `json:"text"`
-	// Driven is DrivenEnv as the run got it: its hook notes no chat then.
-	Driven string `json:"driven"`
+	// Driven is DrivenEnv as the run got it: its hook notes no chat then. Thread and Session are ThreadEnv and SessionEnv.
+	Driven  string `json:"driven"`
+	Thread  string `json:"thread"`
+	Session string `json:"session"`
 	// Effort is the machine's own CLAUDE_CODE_EFFORT_LEVEL as the run got it.
 	Effort string `json:"effort"`
 }
@@ -104,6 +106,7 @@ func fakeClaude(record string) int {
 	}
 	dir, _ := os.Getwd()
 	raw, _ := json.Marshal(invocation{Args: os.Args[1:], Dir: dir, Prompt: line, Text: prompt, Driven: os.Getenv(DrivenEnv),
+		Thread: os.Getenv(ThreadEnv), Session: os.Getenv(SessionEnv),
 		Effort: os.Getenv("CLAUDE_CODE_EFFORT_LEVEL")})
 	if f, err := os.OpenFile(record, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o600); err == nil {
 		_, _ = f.Write(append(raw, '\n'))
@@ -115,7 +118,12 @@ func fakeClaude(record string) int {
 	if slices.Contains(os.Args, "--no-session-persistence") {
 		return claudeModelsAnswer()
 	}
-	code := playClaude(dir, prompt, stdin)
+	var code int
+	if os.Getenv(remembersEnv) != "" && strings.HasPrefix(prompt, "do ") {
+		code = claudeRemembers(dir, prompt)
+	} else {
+		code = playClaude(dir, prompt, stdin)
+	}
 	if code == 0 {
 		// As the real one: it ends once its stdin is closed.
 		_, _ = io.Copy(io.Discard, stdin)

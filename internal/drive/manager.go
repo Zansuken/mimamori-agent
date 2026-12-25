@@ -82,6 +82,8 @@ type state struct {
 	// Agent is the thread's, empty for Claude Code; Session is the id Antigravity gave its session (decision 0078).
 	Agent   string `json:"agent,omitempty"`
 	Session string `json:"session,omitempty"`
+	// Fork is where the thread's session is still to be copied from, for a Claude Code thread that went back (rewind.go).
+	Fork *place `json:"fork,omitempty"`
 	// Continued says its worktree starts from a teammate's branch, fetched before the thread was (decision 0098).
 	Continued bool `json:"continued,omitempty"`
 	// Resume is the terminal's Claude Code session the thread continues, in a copy (decision 0099).
@@ -171,6 +173,8 @@ type message struct {
 	// running turn: as it is taken, it is given that turn's model, mode and level.
 	now     int
 	inherit bool
+	// back is where the thread goes back to before it runs, nil for nowhere (rewind.go).
+	back *backOrder
 }
 
 type thread struct {
@@ -258,6 +262,11 @@ type thread struct {
 	resumeAsked time.Time
 	resumeSent  bool
 	resumeNext  time.Time
+
+	// points are where it can go back to (rewind.go). moved says the running turn's prompt was given to the agent, and went
+	// that the order it came with, to go back, was followed. While rewinding, its files may be put back: nothing ships.
+	points                 points
+	moved, went, rewinding bool
 }
 
 // Manager runs the machine's driven threads. It lives as long as the daemon, across connections: its entries wait in
@@ -361,6 +370,8 @@ func Open(opts Options) (*Manager, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	var broken []*thread
+	// cut are those that were going back.
+	cut := map[*thread]bool{}
 	for _, file := range files {
 		id, ok := strings.CutSuffix(file.Name(), ".json")
 		if !ok || !ValidID(id) {
@@ -380,6 +391,7 @@ func Open(opts Options) (*Manager, error) {
 			}
 		}
 		t.journal = m.readJournal(t)
+		m.loadPoints(t)
 		m.threads[id] = t
 		// What was given when the last daemon ended: nothing says the agent has it, so it is not sent again.
 		sent := t.state.Sending
@@ -388,6 +400,7 @@ func Open(opts Options) (*Manager, error) {
 			entry.At, entry.Sent = stamp(m.opts.Now()), SentUnsure
 			m.emit(t, entry)
 		}
+		cut[t] = m.cutGoing(t)
 		if t.state.Running {
 			t.state.Running = false
 			if t.state.Watch != nil {
@@ -420,7 +433,7 @@ func Open(opts Options) (*Manager, error) {
 	}
 	// Once every thread is known: a helper cut with the daemon is told to its lead.
 	for _, t := range broken {
-		m.ended(t, StatusFailed, serveStopped, true)
+		m.ended(t, StatusFailed, serveStopped, true, cut[t] || t.points.Left != nil)
 	}
 	return m, nil
 }
@@ -586,19 +599,34 @@ func (at Turns) send(command, id string, msg message) {
 		// Once and for all: run on its own after all, it is as this turn was, whatever runs before it.
 		msg.model, msg.level, msg.inherit = t.turnModel, t.turnLevel, false
 		msg.mode = t.state.Rules.lowered(t.state.Agent, cmp.Or(t.picked, t.mode))
+		m.noUndo(t)
 		m.steer(t, msg)
 		return
 	}
 	msg.inherit = false
+	switch {
+	case msg.back == nil:
+		m.noUndo(t)
+	case t.busy:
+		// Refused as its turn comes, once what runs has ended.
+		msg.back.late = backBusy
+	case t.shipping:
+		msg.back.late = backShipping
+	case m.helped(t):
+		msg.back.late = backHelped
+	}
 	if t.busy {
 		t.queue = append(t.queue, msg)
 		return
 	}
-	// What waited when the plan's limit was reached goes first (resume.go).
-	if waiting := t.unpark(msg.mode, msg.helpers); len(waiting) > 0 {
-		t.queue = append(waiting[1:], msg)
-		m.begin(t, waiting[0])
-		return
+	// What waited when the plan's limit was reached goes first (resume.go), unless the thread goes back: it is taken back
+	// then, unsent (rewind.go).
+	if msg.back == nil {
+		if waiting := t.unpark(msg.mode, msg.helpers); len(waiting) > 0 {
+			t.queue = append(waiting[1:], msg)
+			m.begin(t, waiting[0])
+			return
+		}
 	}
 	// Kept on disk with the turn's start: a crash loses both or neither.
 	t.take(command)
@@ -754,6 +782,7 @@ func (m *Manager) Ack(id string, seq int) {
 func (m *Manager) begin(t *thread, msg message) {
 	t.busy = true
 	t.mode, t.picked, t.turnModel, t.turnLevel = msg.mode, "", msg.model, msg.level
+	t.rewinding = t.willRewind(msg)
 	t.stopping = false
 	t.state.Running = true
 	t.state.Rest = ""
@@ -776,6 +805,7 @@ func (m *Manager) run(t *thread, msg message) {
 		status, failure := m.turn(t, msg)
 		loose := m.ending(t, status)
 		m.mu.Lock()
+		t.rewinding = false
 		t.cmd, t.done, t.stdin, t.asks, t.acp, t.prompting, t.denied = nil, nil, nil, nil, nil, false, false
 		hit := t.hit
 		t.hit = nil
@@ -835,15 +865,20 @@ func (m *Manager) run(t *thread, msg message) {
 			t.state.Running = false
 			m.save(t)
 			t.unparked = false
-			m.ended(t, status, failure, loose)
+			m.ended(t, status, failure, loose, msg.back != nil)
 			m.wake(t)
 			m.clean(t)
 			m.mu.Unlock()
 			return
 		}
+		if next := t.queue[0]; next.back == nil && !t.unparked {
+			// Written while the thread was to go back, and it did not.
+			t.queue = append(t.unpark(next.mode, next.helpers), t.queue...)
+		}
 		msg, t.queue = t.queue[0], t.queue[1:]
 		// What was stopped without a word to the lead is over: how this one ends counts.
 		t.mode, t.picked, t.turnModel, t.turnLevel, t.quiet = msg.mode, "", msg.model, msg.level, false
+		t.rewinding = t.willRewind(msg)
 		if w := t.state.Watch; w != nil {
 			w.Turn = msg.watch
 		}
@@ -858,10 +893,30 @@ func (m *Manager) run(t *thread, msg message) {
 // says how the turn ended, and why if it failed.
 func (m *Manager) turn(t *thread, msg message) (string, string) {
 	m.mu.Lock()
-	// The member may have changed it since the message was taken.
+	refusal := m.fits(t)
+	// The member, or its rules, may have changed it since the message was taken.
 	msg.mode = t.mode
 	st := t.state
+	if msg.back == nil {
+		m.noUndo(t)
+	}
 	m.mu.Unlock()
+	if msg.back != nil {
+		if why := m.goBack(t, msg, refusal); why != "" {
+			m.mu.Lock()
+			defer m.mu.Unlock()
+			if !m.closing {
+				m.emit(t, m.promptEntry(t, msg))
+			}
+			if why == refusal {
+				return StatusFailed, refusal
+			}
+			return StatusFailed, notBack
+		}
+		m.mu.Lock()
+		st = t.state
+		m.mu.Unlock()
+	}
 	// Until its copy is made, a continued thread's agent remembers only the terminal session, and the masker, in memory
 	// alone, may be new: it learns from that session before anything is sent (decision 0099).
 	if st.Resume != "" && !st.Started {
@@ -874,14 +929,10 @@ func (m *Manager) turn(t *thread, msg message) (string, string) {
 	}
 	m.mu.Lock()
 	// Read again: the rules may have lowered it since.
-	refusal := m.fits(t)
+	refusal = m.fits(t)
 	msg.mode = t.mode
-	prompt := Entry{Kind: KindPrompt, At: stamp(m.opts.Now()), Text: cut(t.masker.Text(msg.text), MaxText), Model: msg.model, Mode: msg.mode, Images: msg.images, Watch: msg.watch, From: msg.from, Resume: msg.resume}
-	if msg.now > 0 {
-		// Sent now and run on its own: the page knows it by its id.
-		prompt.Message = msg.command
-	}
-	m.emit(t, prompt)
+	seq := t.state.Next
+	m.emit(t, m.promptEntry(t, msg))
 	st = t.state
 	m.mu.Unlock()
 	if st.Lost {
@@ -901,11 +952,16 @@ func (m *Manager) turn(t *thread, msg message) (string, string) {
 	if failure != "" {
 		return StatusFailed, failure
 	}
+	m.notes(t, msg, seq, dir)
+	defer m.noted(t)
 	msg.tools = m.giveTools(t, msg)
 	defer m.takeTools(t, msg.tools)
 	for {
 		status, failure := m.driver(t).turn(t, msg, dir)
 		if status != statusOutruled {
+			if failure == noCopy {
+				m.returned(t)
+			}
 			return status, failure
 		}
 		// The team's rules got stricter while it was made ready, and nothing was asked of the agent: it is made ready
@@ -919,6 +975,16 @@ func (m *Manager) turn(t *thread, msg message) (string, string) {
 			return StatusFailed, refusal
 		}
 	}
+}
+
+// promptEntry is a message's prompt. Called with the lock held.
+func (m *Manager) promptEntry(t *thread, msg message) Entry {
+	prompt := Entry{Kind: KindPrompt, At: stamp(m.opts.Now()), Text: cut(t.masker.Text(msg.text), MaxText), Model: msg.model, Mode: msg.mode, Images: msg.images, Watch: msg.watch, From: msg.from, Resume: msg.resume}
+	if msg.now > 0 {
+		// Sent now and run on its own: the page knows it by its id.
+		prompt.Message = msg.command
+	}
+	return prompt
 }
 
 // ready is the folder the thread's turns run in: made before the first one, and again when its worktree was removed.
@@ -1031,11 +1097,17 @@ func (m *Manager) prepare(id string, st state) (string, string) {
 func (m *Manager) emit(t *thread, entry Entry) {
 	switch entry.Kind {
 	case KindTurn:
+		entry.Back = m.closePoint(t)
 		if entry.Error != nil {
 			line := cut(t.masker.Text(firstLine(*entry.Error)), MaxTurnError)
 			if line == "" {
 				line = m.driver(t).noResult()
 			}
+			entry.Error = &line
+		}
+	case KindRewind:
+		if entry.Error != nil {
+			line := cmp.Or(cut(t.masker.Text(firstLine(*entry.Error)), MaxTurnError), backFiles)
 			entry.Error = &line
 		}
 	case KindPrompt:

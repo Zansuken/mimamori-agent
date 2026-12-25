@@ -1,6 +1,8 @@
 package usage
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"strconv"
 
@@ -69,5 +71,15 @@ func readAntigravity(note Note) ([]Reply, Note) {
 		return nil, note
 	}
 	note.Offset = next
-	return AntigravityReplies(note.Session, raws), note
+	return AntigravityReplies(conversationOf(note), raws), note
+}
+
+// conversationOf names a note's conversation in its replies' ids. A thread that went back goes on in a copy whose steps
+// take the same numbers again: each has a name, which says nothing of agy's own.
+func conversationOf(note Note) string {
+	if note.Own == "" {
+		return note.Session
+	}
+	sum := sha256.Sum256([]byte(note.Own))
+	return note.Session + "/" + hex.EncodeToString(sum[:6])
 }

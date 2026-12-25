@@ -6,6 +6,7 @@ package usage
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -133,6 +134,8 @@ type Note struct {
 	Path      string           `json:"path"`
 	Offset    int64            `json:"offset"`
 	Subagents map[string]int64 `json:"subagents,omitempty"`
+	// Own is the agent's own id of the conversation, when it isn't Session: a driven thread's (decision 0116). It stays here.
+	Own string `json:"own,omitempty"`
 	// Turns is the last grok turn sent (MIM-46): Path is then the session's usage.json, not a transcript.
 	Turns int `json:"turns,omitempty"`
 }
@@ -164,12 +167,29 @@ func sizeOf(path string) int64 {
 // (MIM-46), once, for flush to read. Called by the hook while the team's Usage is
 // on. It records each transcript's size (no read): usage counts from the moment the machine knew Usage was on.
 func Track(home string, raw []byte, tool, session string, project *string) {
+	TrackOwn(home, raw, tool, session, session, project)
+}
+
+// ownKey keys the note of a conversation a driven thread went on in, beside the one it started in.
+func ownKey(session, own string) string { return session + "\x00" + own }
+
+// TrackOwn is Track for a session counted under another name than own, its agent's: a driven thread's. A thread that goes
+// back goes on in another conversation (decision 0116), which gets a note of its own.
+func TrackOwn(home string, raw []byte, tool, session, own string, project *string) {
 	if session == "" || (tool != "claude-code" && tool != "grok" && tool != "gemini" && tool != "antigravity") {
 		return
 	}
 	path := notePath(home, tool, session)
-	if _, err := os.Stat(path); err == nil {
+	first, err := load(path)
+	if err == nil && (first.Own == own || first.Own == "" && own == session) {
 		return
+	}
+	noted := err == nil
+	if noted {
+		path = notePath(home, tool, ownKey(session, own))
+		if _, err := os.Stat(path); err == nil {
+			return
+		}
 	}
 	if tool == "grok" {
 		trackGrok(home, path, session, project)
@@ -188,7 +208,13 @@ func Track(home string, raw []byte, tool, session string, project *string) {
 	if transcript == "" || !filepath.IsAbs(transcript) || filepath.Ext(transcript) != ".jsonl" {
 		return
 	}
+	if noted && first.Path == transcript {
+		return
+	}
 	note := Note{Tool: tool, Session: session, Project: project, Path: transcript, Offset: sizeOf(transcript)}
+	if own != session {
+		note.Own = own
+	}
 	if tool == "gemini" || tool == "antigravity" {
 		// Gemini's and Antigravity's subagents write elsewhere: not read yet (decisions 0062, 0063).
 		_ = save(path, note)
@@ -206,6 +232,12 @@ func Track(home string, raw []byte, tool, session string, project *string) {
 // Untrack deletes one session's note: its agent works outside the machine's folders (MIM-38), so nothing more of it
 // is read.
 func Untrack(home, tool, session string) { _ = os.Remove(notePath(home, tool, session)) }
+
+// UntrackOwn is Untrack for a session TrackOwn noted.
+func UntrackOwn(home, tool, session, own string) {
+	Untrack(home, tool, session)
+	Untrack(home, tool, ownKey(session, own))
+}
 
 // Forget deletes every note: Usage is off.
 func Forget(home string) { _ = os.RemoveAll(Dir(home)) }
@@ -257,7 +289,7 @@ func Send(ctx context.Context, client *http.Client, home string, creds credentia
 			replies, next = read(note)
 		}
 		// What a copy holds from before was counted, or not, under the session it was said in (decision 0099).
-		keep := floor.Keeps(home, note.Session)
+		keep := floor.Keeps(home, cmp.Or(note.Own, note.Session))
 		replies = slices.DeleteFunc(replies, func(r Reply) bool { return !keep(r.At) })
 		for i := range replies {
 			if _, err := time.Parse(time.RFC3339Nano, replies[i].At); err != nil {

@@ -227,6 +227,30 @@ If you press "Resume at reset", it keeps the order and the waiting messages in t
 reset it asks Mimamori, and starts one turn on a yes only, one thread at a time, under your team's rules. It gives up 12
 hours after the reset, or when the limit comes back. It never moves to another account, another agent or paid credits.
 
+You can take a thread back to a message you sent (decision 0116), with Claude Code, Codex, Antigravity and OpenCode.
+Nothing happens before you send the new message. `mima serve` then has the agent copy its own conversation up to that
+point, and the thread goes on in the copy: `mima` never edits an agent's session files, and the original stays whole.
+For OpenCode it starts `opencode serve` for that copy only, on 127.0.0.1 with a password used once. For Claude Code it
+reads its transcript, for the ids of its messages. If the agent doesn't have that point any more, or refuses it, nothing
+changes and the thread says so.
+
+For a thread in its own worktree, `mima serve` keeps a snapshot of the files before each turn, as a Git tree under
+`refs/mimamori/turn/<first 8 of the thread id>/`: what is committed, edited and new, without what Git ignores. When you
+choose to put the files back, it changes files only. Your branch, its commits, the index and the remote stay as they
+are, and so do the files Git ignores, unless one is in the way of a file that comes back. Right before, it keeps the
+present under `refs/mimamori/back/`, with any ignored file it replaces. Undo returns to it until the thread's next
+message, yours or a helper's result. None of your repository's Git hooks run for this, and the thread can't be shipped
+meanwhile. After that you can still get a file back by hand, from the worktree:
+
+```sh
+git for-each-ref refs/mimamori/back                    # one line for each time you went back
+git restore --source=<one of these refs> -- <a file>   # or . for all of them
+```
+
+These refs are never pushed, and go when you delete the thread. What leaves the machine: for each turn, whether the
+thread can go back to before it, with its files or not; and when it went back, to which message, whether the files were
+kept or put back, and why it failed if it did.
+
 A teammate can continue one of your threads on their own machine (decision 0098). Before the new thread exists, their
 `mima serve` fetches your branch, and the branch it started from, from the remote of their linked folder into
 `refs/mimamori/from/`, with their own Git sign-in and without touching their branches or checkout. It makes the new

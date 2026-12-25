@@ -108,19 +108,25 @@ func (m *Manager) hitLimit(t *thread, resets time.Time) {
 
 // limited keeps the limit the turn ended on, whose last entry is number turn and which from started. The messages that
 // waited are kept for the resume, or for the owner's next message, unless nobody knows when: then they are tried as
-// before. Called with the lock held.
+// before. Nor is an order to go back that came too late: its message is refused now, as any time (rewind.go). Called with
+// the lock held.
 func (m *Manager) limited(t *thread, turn int, resets time.Time, from string) {
 	now := m.opts.Now()
 	t.state.Limit = &limitState{Turn: turn, At: now.UnixMilli(), From: from}
 	if !resets.IsZero() {
 		t.state.Limit.Resets = resets.UnixMilli()
+		var late []message
 		for i := range t.queue {
+			if t.queue[i].back != nil {
+				late = append(late, t.queue[i])
+				continue
+			}
 			// On disk from here on: one that comes again is taken already (decision 0086).
 			t.take(t.queue[i].command)
 			t.queue[i].kept = true
 		}
 		t.keep()
-		t.queue, t.unparked = nil, false
+		t.queue, t.unparked = late, false
 	}
 	m.sayLimit(t, limitReport{Turn: turn, Resets: t.state.Limit.Resets})
 	// It is back: the orders of the same agent that were due would only reach it again.
@@ -236,6 +242,16 @@ func (t *thread) unpark(mode string, helpers bool) []message {
 	}
 	t.unparked = len(waiting) > 0
 	return waiting
+}
+
+// takenBack writes the kept messages as prompts no turn ran for: their thread goes back to before them, and they are
+// taken back with the rest. Called with the lock held.
+func (m *Manager) takenBack(t *thread) {
+	kept := t.unpark("", false)
+	t.state.Parked, t.unparked = nil, false
+	for _, msg := range kept {
+		m.emit(t, m.promptEntry(t, msg))
+	}
 }
 
 // forgetResume ends an order and drops the kept messages, as a stop does the queue. Called with the lock held.

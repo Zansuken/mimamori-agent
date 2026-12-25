@@ -46,20 +46,23 @@ func (d claude) turn(t *thread, msg message, dir string) (string, string) {
 		// Beside the member's own servers, for this process only. Its tools ask nobody (decision 0113).
 		args = append(args, "--mcp-config", msg.tools.file, "--allowedTools", strings.Join(msg.tools.mcpTools(), ","))
 	}
-	// A copy made by a daemon that ended before Claude Code's first line is on disk: it is resumed (decision 0099).
-	copies := !st.Started && st.Resume != "" && m.transcript(t.id) == ""
+	session, from := claudeSession(t, st), m.claudeSource(t, st)
+	copies := from != nil
 	switch {
 	case copies:
 		// Noted before the copy holds a line: nothing from before may be shared or counted.
-		if err := floor.Set(m.opts.Home, t.id, m.opts.Now()); err != nil {
+		if err := floor.Set(m.opts.Home, session, m.opts.Now()); err != nil {
 			m.opts.Log("thread %s: could not note the copy: %v", t.id, err)
 			return StatusFailed, noCopy
 		}
-		args = append(args, "--resume", st.Resume, "--fork-session", "--session-id", t.id)
-	case st.Started || st.Resume != "":
-		args = append(args, "--resume", t.id)
+		args = append(args, "--resume", from.Session, "--fork-session", "--session-id", session)
+		if from.At != "" {
+			args = append(args, "--resume-session-at", from.At)
+		}
+	case st.Started || m.transcript(session) != "":
+		args = append(args, "--resume", session)
 	default:
-		args = append(args, "--session-id", t.id)
+		args = append(args, "--session-id", session)
 	}
 	prompt, err := m.userLine(t, msg, "")
 	if err != nil {
@@ -67,7 +70,12 @@ func (d claude) turn(t *thread, msg message, dir string) (string, string) {
 		return StatusFailed, noImage
 	}
 	cmd := exec.Command(path, args...)
-	cmd.Dir, cmd.Env = dir, claudeEnv(msg.level, DrivenEnv+"="+t.id)
+	env := []string{DrivenEnv + "=" + t.id}
+	if session != t.id {
+		// The thread went back: its hooks name another session than the thread's.
+		env = append(env, ThreadEnv+"="+t.id, SessionEnv+"="+session)
+	}
+	cmd.Dir, cmd.Env = dir, claudeEnv(msg.level, env...)
 	var listen *listener
 	// gives are the messages sent into the turn, written in order once their images are here.
 	var gives lane
@@ -123,9 +131,9 @@ func (d claude) turn(t *thread, msg message, dir string) (string, string) {
 				}
 			}
 			// A copy exists once a line names it: what Claude Code says of one it could not make names another.
-			if !seen && (!copies || sessionNamed(line) == t.id) {
+			if !seen && (!copies || sessionNamed(line) == session) {
 				seen = true
-				t.state.Started = true
+				t.state.Started, t.state.Fork, t.rewinding = true, nil, false
 				m.save(t)
 			}
 			for _, entry := range entries {
@@ -175,10 +183,11 @@ func (d claude) turn(t *thread, msg message, dir string) (string, string) {
 		return StatusDone, ""
 	case s.result != nil && s.result.ok && waitErr == nil:
 		return StatusDone, ""
+	case copies && !seen:
+		// Before its own words, which do not say it: "error_during_execution".
+		return StatusFailed, noCopy
 	case s.result != nil && !s.result.ok && s.result.error != "":
 		return StatusFailed, s.result.error
-	case copies && !seen:
-		return StatusFailed, noCopy
 	case waitErr != nil:
 		return StatusFailed, exitFailure("claude", waitErr)
 	}

@@ -370,7 +370,7 @@ func (m *Manager) clean(t *thread) {
 			return
 		}
 		delete(m.threads, t.id)
-		for _, path := range []string{m.statePath(t.id), m.journalPath(t.id)} {
+		for _, path := range []string{m.statePath(t.id), m.journalPath(t.id), m.pointsPath(t.id)} {
 			if err := os.Remove(path); err != nil && !errors.Is(err, os.ErrNotExist) {
 				m.opts.Log("thread %s: could not delete its files: %v", t.id, err)
 			}
@@ -392,8 +392,14 @@ func (m *Manager) tidy(id string, st state) bool {
 		}
 		return true
 	}
-	if _, err := os.Stat(st.Dir); errors.Is(err, os.ErrNotExist) {
+	gone := func() bool {
+		if st.Rest == restGone {
+			m.forgetPoints(ctx, id)
+		}
 		return true
+	}
+	if _, err := os.Stat(st.Dir); errors.Is(err, os.ErrNotExist) {
+		return gone()
 	}
 	if !changes.Settled(ctx, st.Dir, st.Base) && !m.merged(ctx, st) {
 		m.opts.Log("thread %s: its worktree stays: it holds work that is nowhere else", id)
@@ -405,13 +411,13 @@ func (m *Manager) tidy(id string, st state) bool {
 		return false
 	}
 	m.mu.Lock()
-	defer m.mu.Unlock()
 	if t, ok := m.threads[id]; ok && branch != "" {
 		t.state.Branch = branch
 		m.save(t)
 	}
+	m.mu.Unlock()
 	m.opts.Log("thread %s: its worktree was removed", id)
-	return true
+	return gone()
 }
 
 // linked is the folder linked at that home-relative path, if it is one and still there.

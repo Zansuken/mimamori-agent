@@ -4,6 +4,18 @@ What each `mima` release changes in what leaves the machine, and how it behaves.
 
 ## 0.1.31
 
+- **Go back to an earlier message (MIM-138, decision 0116).** On a thread of yours, **Go back to here** takes the
+  conversation back to before a message you sent: Claude Code, Codex, Antigravity and OpenCode can. The agent copies its
+  own conversation up to there and the thread goes on in the copy; `mima` edits none of the agent's files. Before each
+  turn of a thread in its own worktree, `mima` keeps a snapshot of the files under `refs/mimamori/turn/`, without those
+  Git ignores: you can put them back too, new and deleted ones included. The branch, its commits and what is pushed never
+  move. Right before, the present is kept under `refs/mimamori/back/`: Undo returns to it until the thread's next
+  message, and Git can after. These refs are never pushed and go when you delete the thread. No Git hook of the
+  repository runs for them. Going back ends a watch on the pull request. For Claude Code, `mima` reads the ids of the
+  messages in its transcript, and its hooks now get the thread's id in `MIMAMORI_THREAD`, as Codex's do. New on the
+  wire: for each turn, whether the thread can go back to before it, with its files or not; and when it went back, to
+  which message, whether the files were kept or put back, and why it failed if it did. Never a snapshot, a ref or an
+  agent's id.
 - **An agent can start helper threads (MIM-135, decision 0113).** From a thread's panel you can let its agent start
   others: Claude Code, Codex, Antigravity, OpenCode and Pi can, in a thread with its own worktree, and any agent this
   machine drives can be the helper. Off until you turn it on, thread by thread; 3 at once and 10 in all. The agent asks

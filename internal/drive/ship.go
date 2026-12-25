@@ -36,6 +36,7 @@ const (
 const (
 	shipStopped  = "mima serve stopped before it ended."
 	shipFolder   = "This thread works in the project's folder: only a thread in its own worktree can be shipped."
+	shipBack     = "The thread was going back, or undoing it. Ship again now."
 	shipNoBranch = "The worktree is on no branch, or in the middle of a rebase."
 )
 
@@ -155,6 +156,8 @@ func (m *Manager) ShipOnce(command, id string, order ShipOrder) {
 		why = notHere
 	case !t.state.Worktree:
 		why = shipFolder
+	case t.rewinding:
+		why = shipBack
 	}
 	if why != "" {
 		next.Failure = &ShipFailure{ship.Failed, why}

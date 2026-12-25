@@ -35,7 +35,8 @@ type Link struct {
 
 // Command is a message from the room: `scan`, `agents-ask` (decision 0079), `links` with the machine's whole list,
 // `logo` (decision 0077), or a driven thread's `thread-start`, `thread-send`, `thread-stop`, `thread-answer`,
-// `thread-reply`, `thread-mode` or `thread-ack` (MIM-79, MIM-93, MIM-75), `thread-now` (MIM-151), `thread-changes-ack`, `thread-look`,
+// `thread-reply`, `thread-mode` or `thread-ack` (MIM-79, MIM-93, MIM-75), `thread-now` (MIM-151), `thread-rewind` or
+// `thread-rewind-undo` (MIM-138), `thread-changes-ack`, `thread-look`,
 // `thread-rest`, `thread-ship` or `thread-ship-ack` (MIM-76), `thread-fetch` or `thread-push` (MIM-109), or
 // `session-find` (MIM-110), `issues-list` or `issue-read` (MIM-111), or `skills-list` (MIM-139).
 type Command struct {
@@ -70,6 +71,10 @@ type Command struct {
 	// id of the message of the queue that goes in now.
 	Now     bool
 	Waiting string
+	// To is a thread-rewind's prompt to go back to, or a thread-rewind-undo's rewind (decision 0116); Restore puts the
+	// files back too.
+	To      int
+	Restore bool
 	// Images are the prompt's or the text's, by reference; nil for none.
 	Images []drive.Image
 	// Approval, Approve and Always are a thread-answer's: which request, whether it may go ahead, and whether the commands
@@ -103,7 +108,7 @@ type Command struct {
 	Watch drive.WatchOrder
 	Go    drive.WatchGo
 	// Helper is a thread-start's that helps another thread, Ask the lead's ask that start or a thread-send answers, and
-	// Helpers that a thread-send's agent may ask for some; Answer and Wake are a thread-helper-answer's and a
+	// Helpers that a thread-send's or a thread-rewind's agent may ask for some; Answer and Wake are a thread-helper-answer's and a
 	// thread-helper-go's (decision 0113).
 	Helper  *drive.HelperOf
 	Ask     string
@@ -168,7 +173,7 @@ func ParseCommand(text string) (Command, error) {
 		return parseIssueAsk(head.Type, text)
 	case "thread-start", "thread-send", "thread-stop", "thread-answer", "thread-reply", "thread-mode", "thread-ack",
 		"thread-changes-ack", "thread-look", "thread-rest", "thread-rules", "thread-ship", "thread-ship-ack", "thread-merge", "thread-fetch", "thread-push",
-		"thread-watch", "thread-watch-go", "thread-watch-ack", "thread-now",
+		"thread-watch", "thread-watch-go", "thread-watch-ack", "thread-now", "thread-rewind", "thread-rewind-undo",
 		"thread-resume", "thread-resume-go", "thread-limit-ack":
 		return parseThreadCommand(head.Type, text)
 	case "thread-helper-answer":
@@ -434,6 +439,8 @@ func parseThreadCommand(kind, text string) (Command, error) {
 		Mode     *string `json:"mode"`
 		Level    *string `json:"level"`
 		Now      *bool   `json:"now"`
+		To       *int    `json:"to"`
+		Files    *string `json:"files"`
 		Seq      *int    `json:"seq"`
 		Rev      *int    `json:"rev"`
 		Gone     *bool   `json:"gone"`
@@ -493,6 +500,7 @@ func parseThreadCommand(kind, text string) (Command, error) {
 		"message": v.Message != nil, "title": v.Title != nil, "into": v.Into != nil,
 		"approval": v.Approval != nil, "approve": v.Approve != nil,
 		"question": v.Question != nil, "answers": v.Answers != nil, "branch": v.Branch != nil,
+		"to": v.To != nil, "files": v.Files != nil,
 		"at": v.At != nil, "number": v.Number != nil, "head": v.Head != nil, "method": v.Method != nil,
 		"watch": v.Watch != nil, "on": v.On != nil, "until": v.Until != nil, "step": v.Step != nil, "ok": v.OK != nil,
 		"order": v.Order != nil}
@@ -505,6 +513,9 @@ func parseThreadCommand(kind, text string) (Command, error) {
 		"thread-reply":  {"question", "answers"},
 		"thread-mode":   {"mode"},
 		"thread-ack":    {"seq"},
+
+		"thread-rewind":      {"to", "files", "text", "model", "mode"},
+		"thread-rewind-undo": {"to"},
 
 		"thread-changes-ack": {"rev"},
 		"thread-look":        {},
@@ -532,11 +543,13 @@ func parseThreadCommand(kind, text string) (Command, error) {
 	if kind == "thread-resume-go" && v.OK != nil && *v.OK {
 		want = append(want, "text", "model", "mode")
 	}
-	if v.Images != nil && kind != "thread-start" && kind != "thread-send" {
+	// These bring a message of the member's, which runs a turn.
+	brings := kind == "thread-start" || kind == "thread-send" || kind == "thread-rewind"
+	if v.Images != nil && !brings {
 		return Command{}, errors.New("a field of another command")
 	}
 	if v.Level != nil {
-		if kind != "thread-start" && kind != "thread-send" {
+		if !brings {
 			return Command{}, errors.New("a field of another command")
 		}
 		if !drive.ValidLevel(*v.Level) {
@@ -556,7 +569,7 @@ func parseThreadCommand(kind, text string) (Command, error) {
 	}
 	var rules *drive.Rules
 	if v.Rules != nil {
-		if kind != "thread-start" && kind != "thread-send" && kind != "thread-rules" && kind != "thread-now" && !turn {
+		if !brings && kind != "thread-rules" && kind != "thread-now" && !turn {
 			return Command{}, errors.New("a field of another command")
 		}
 		var err error
@@ -568,7 +581,7 @@ func parseThreadCommand(kind, text string) (Command, error) {
 		}
 	}
 	if v.Helpers != nil {
-		if (kind != "thread-send" && !turn) || !*v.Helpers || v.Ask != nil {
+		if (kind != "thread-send" && kind != "thread-rewind" && !turn) || !*v.Helpers || v.Ask != nil {
 			return Command{}, errors.New("helpers go with a turn that may have them, only")
 		}
 		cmd.Helpers = !turn
@@ -608,7 +621,23 @@ func parseThreadCommand(kind, text string) (Command, error) {
 	if count != 0 {
 		return Command{}, errors.New("a field of another command")
 	}
+	if v.To != nil {
+		if cmd.ID == "" {
+			return Command{}, errors.New("going back is done once: it needs its command id")
+		}
+		if *v.To < 0 || *v.To > drive.MaxEntries {
+			return Command{}, errors.New("an entry out of bounds")
+		}
+		cmd.To = *v.To
+	}
 	switch kind {
+	case "thread-rewind":
+		if *v.Files != "keep" && *v.Files != "restore" {
+			return Command{}, errors.New("the files are kept or put back")
+		}
+		cmd.Text, cmd.Restore = *v.Text, *v.Files == "restore"
+	case "thread-rewind-undo":
+		return cmd, nil
 	case "thread-start":
 		if !gitfolders.ValidPath(*v.Path) {
 			return Command{}, errors.New("the path is not a home-relative folder")
