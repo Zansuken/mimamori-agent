@@ -44,7 +44,7 @@ func (d claude) turn(t *thread, msg message, dir string) (string, string) {
 	args = append(args, m.lastingArgs(st.Path)...)
 	if msg.tools != nil {
 		// Beside the member's own servers, for this process only. Its tools ask nobody (decision 0113).
-		args = append(args, "--mcp-config", msg.tools.file, "--allowedTools", "mcp__"+msg.tools.name)
+		args = append(args, "--mcp-config", msg.tools.file, "--allowedTools", strings.Join(msg.tools.mcpTools(), ","))
 	}
 	// A copy made by a daemon that ended before Claude Code's first line is on disk: it is resumed (decision 0099).
 	copies := !st.Started && st.Resume != "" && m.transcript(t.id) == ""
@@ -71,6 +71,7 @@ func (d claude) turn(t *thread, msg message, dir string) (string, string) {
 	var listen *listener
 	out, exited, status, failure := m.launch(t, msg.mode, cmd, "Claude Code", func() {
 		t.live = msg.mode
+		m.prompted(t)
 		t.stdin.send(prompt)
 		if t.mode != msg.mode {
 			// Changed while the turn was being set up.

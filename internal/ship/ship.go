@@ -116,6 +116,19 @@ func failed(ctx context.Context, said string, err error) *Failure {
 // Commit commits everything in dir that Git does not ignore, and says the commit it is on, shortened. With nothing to
 // commit, that is the one already there.
 func Commit(ctx context.Context, dir, message string) (string, *Failure) {
+	return commit(ctx, dir, message)
+}
+
+// CommitWithoutHooks is Commit with every hook of the repository off, those that --no-verify leaves on too: empty is a
+// folder of mima's own that holds nothing, where Git looks for them instead.
+func CommitWithoutHooks(ctx context.Context, dir, message, empty string) (string, *Failure) {
+	return commit(ctx, dir, message, changes.HooksIn(empty)...)
+}
+
+func commit(ctx context.Context, dir, message string, options ...string) (string, *Failure) {
+	git := func(ctx context.Context, dir, stdin string, args ...string) (string, string, error) {
+		return git(ctx, dir, stdin, append(slices.Clone(options), args...)...)
+	}
 	if files, said, err := git(ctx, dir, "", "diff", "--name-only", "--diff-filter=U"); err != nil {
 		return "", failed(ctx, said, err)
 	} else if files = strings.TrimSpace(files); files != "" {

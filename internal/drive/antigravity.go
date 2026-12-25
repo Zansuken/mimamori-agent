@@ -11,6 +11,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"time"
 
@@ -433,6 +434,7 @@ func (p *antigravityTurn) converse(dir, mode string, msg message, images [][]byt
 		return "", errOutruled
 	}
 	p.t.prompting = true
+	p.m.prompted(p.t)
 	if fresh {
 		p.t.state.Session = session
 		p.m.save(p.t)
@@ -664,13 +666,15 @@ func (p *antigravityTurn) Request(id json.RawMessage, method string, params json
 	return true
 }
 
-// ours says whether a request is for a tool of the server the turn was given. agy names the server it runs: one of the
-// same name in the project would have made it rename ours, which then asks.
+// ours says whether a request is for one of the five tools of the server the turn was given. agy names the server it
+// runs: ours under any other name, as it would be renamed beside another of the same one, asks as any tool.
 func (p *antigravityTurn) ours(a ask) bool {
 	var call struct {
 		Server string `json:"ServerName"`
+		Tool   string `json:"ToolName"`
 	}
-	return p.tools != nil && a.tool == "call_mcp_tool" && json.Unmarshal(a.input, &call) == nil && call.Server == p.tools.name
+	return p.tools != nil && a.tool == "call_mcp_tool" && json.Unmarshal(a.input, &call) == nil && call.Server == p.tools.name &&
+		slices.Contains(p.tools.tools(""), call.Tool)
 }
 
 // newAskID names a request in the thread: agy numbers its own from the start in each process.

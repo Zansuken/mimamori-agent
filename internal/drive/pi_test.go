@@ -130,6 +130,17 @@ func playPi(record string) int {
 		inside := f.call("c1", "write", `{"path":"src/a.ts","content":"x"}`, "written")
 		outside := f.call("c2", "edit", `{"path":"../other/b.ts","edits":[]}`, "edited")
 		f.reply(inside+" "+outside, "stop", "")
+	case "tools":
+		// The tools of the server its turn was given, then their like.
+		var server struct {
+			Name string `json:"name"`
+		}
+		_ = json.Unmarshal([]byte(os.Getenv(piToolsEnv)), &server)
+		for i, tool := range []string{server.Name + "__start_helper", server.Name + "__stop_helper", server.Name + "__delete_all",
+			server.Name + "_x__start_helper", "irko__start_helper"} {
+			f.call(fmt.Sprint("c", i), "mcp__"+tool, `{}`, "ok")
+		}
+		f.reply("Done.", "stop", "")
 	case "stop":
 		f.call("c1", "bash", `{"command":"rm -rf build"}`, "")
 		line, _ := f.next()

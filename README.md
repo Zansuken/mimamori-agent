@@ -199,21 +199,26 @@ minutes while checks run and every 10 otherwise, and only while it reaches Mimam
 commit have ended and one failed, or the pull request conflicts with its base, it asks Mimamori for a turn: once per
 commit and event, never while a turn runs or a message waits. The agent reads the failures itself. After a turn that
 ended well, `mima` commits what is left and pushes the thread's branch by the path above: never forced, never a merge,
-never another branch. It stops after 3 turns that don't get the checks passing, after 14 days, when the pull request is
-merged or closed, when a push is refused, when `gh` is missing or signed out, or when you stop it. It also counts the
-review comments others left (`gh api`) and sends their number only, never their text or author. The hook takes no part
-in any of this.
+never another branch. A turn on a helper's result (below) pushes nothing by itself: what it left goes with the next
+push, after your next turn that ends well, after a turn of the watch, or when you push. It stops after 3 turns that
+don't get the checks passing, after 14 days, when the pull request is merged or closed, when a push is refused, when
+`gh` is missing or signed out, or when you stop it. It also counts the review comments others left (`gh api`) and sends
+their number only, never their text or author. The hook takes no part in any of this.
 
 When you let a thread's agent start helpers (decision 0113), `mima serve` gives that agent, for each turn, a small MCP
-server of five tools: start a helper, write to one, list them, read one's result, stop one. The server is `mima helpers`,
-a child of the agent, which speaks to `mima serve` through a Unix socket in `~/.mimamori` (`helpers.sock`): no port is
-opened, and nothing is written in the agent's settings or in your project. Each turn has a key of its own, which dies
-with it. `mima serve` asks Mimamori about every request, and does nothing without its yes. A helper is a driven thread
-like any other, yours, on this machine and in this project, in its own worktree, made from the last commit of the first
-thread's branch, and never in a looser permission mode. There are 3 at once at most, and 10 in all for a thread. When a
-helper's turn ends well, `mima` commits what is left on that helper's branch, on this machine only: never a push, a merge
-or a pull request. The first thread's agent then gets one turn with the helper's last reply, masked, 10,000 characters at
-most. What newly leaves the machine is that reply, sent again as that message, and what the agent asked its helpers.
+server of five tools: start a helper, write to one, list them, read one's result, stop one. The server is `mima
+helpers`, a child of the agent, which speaks to `mima serve` through a Unix socket in `~/.mimamori` (`helpers.sock`): no
+port is opened, and nothing is written in the agent's settings or in your project. Each turn has a key of its own, and a
+name of its own for the server, which end with it; only the five tools go ahead without asking you. `mima serve` asks
+Mimamori about every request, and does nothing without its yes. A helper is a driven thread like any other, yours, on
+this machine and in this project, in its own worktree, made from the last commit of the first thread's branch, and never
+in a looser permission mode. There are 3 at once at most, and 10 in all for a thread. When a helper's turn ends well,
+`mima` commits what is left on that helper's branch, on this machine only: never a push, a merge or a pull request. Your
+repository's Git hooks do not run on that commit, nor when the helper's worktree is made: nobody clicked for them, and
+the agent may have written them. The first thread's agent then gets one turn with the helper's last reply, masked,
+10,000 characters at most. What newly leaves the machine is that reply, sent again as that message, and what the agent
+asked its helpers. Both are in the first thread: when it is shared, its readers read them, even if the helper is not
+shared.
 
 A teammate can continue one of your threads on their own machine (decision 0098). Before the new thread exists, their
 `mima serve` fetches your branch, and the branch it started from, from the remote of their linked folder into

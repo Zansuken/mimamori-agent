@@ -267,10 +267,15 @@ func RemoveWorktree(ctx context.Context, dir string) error {
 	return err
 }
 
-// AddWorktree makes a worktree at tree on a branch the repository at folder has.
-func AddWorktree(ctx context.Context, folder, tree, branch string) error {
+// HooksIn are the options that make Git look for the repository's hooks in dir.
+func HooksIn(dir string) []string {
+	return []string{"-c", "core.hooksPath=" + filepath.ToSlash(dir)}
+}
+
+// AddWorktree makes a worktree at tree on a branch the repository at folder has. options go before Git's command.
+func AddWorktree(ctx context.Context, folder, tree, branch string, options ...string) error {
 	_, _ = output(ctx, folder, nil, "worktree", "prune")
-	_, err := output(ctx, folder, nil, "worktree", "add", tree, branch)
+	_, err := output(ctx, folder, nil, append(slices.Clone(options), "worktree", "add", tree, branch)...)
 	return err
 }
 

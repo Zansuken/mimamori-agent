@@ -353,7 +353,11 @@ func (p *codexTurn) converse(dir, approval, sandbox string, msg message, files [
 		// For this thread as this process holds it: nothing is written in Codex's settings. Its tools ask nobody (decision
 		// 0113), and wait for the room's answer.
 		server := msg.tools.config()
-		server["default_tools_approval_mode"] = "approve"
+		names, approved := msg.tools.tools(""), map[string]any{}
+		for _, name := range names {
+			approved[name] = map[string]string{"approval_mode": "approve"}
+		}
+		server["enabled_tools"], server["tools"] = names, approved
 		server["tool_timeout_sec"] = 120
 		params["config"] = map[string]any{"mcp_servers." + msg.tools.name: server}
 	}
@@ -394,6 +398,7 @@ func (p *codexTurn) converse(dir, approval, sandbox string, msg message, files [
 		return codexEnd{}, errOutruled
 	}
 	p.t.prompting = true
+	p.m.prompted(p.t)
 	p.session = session
 	p.m.mu.Unlock()
 	// Codex's app server reads no command in a message: it has a call of its own to compact (decision 0111).

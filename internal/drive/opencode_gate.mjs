@@ -50,6 +50,8 @@ export const MimamoriGate = async ({ directory, worktree } = {}) => {
 	// A subagent's requests, and a question, never come back to `mima`: the turn would wait for ever.
 	const unreachable = ["task", "question", "plan_enter", "plan_exit"];
 	const refused = (tool) => {
+		// The tools of the turn's own server, by their whole names, in Plan too (decision 0113).
+		if (gate.helpers.includes(tool)) return false;
 		if (unreachable.includes(tool)) return true;
 		if (!asking) return false;
 		if (gate.mode === "plan") return !reading.includes(tool);

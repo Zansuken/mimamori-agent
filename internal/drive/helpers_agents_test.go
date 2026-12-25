@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"os"
 	"regexp"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -16,6 +17,8 @@ func (l *led) turnWithTools(agent, model, prompt, mode string) {
 	l.waitTurns(id, 1)
 	l.m.At("").Helping(true).SendOnce("", id, prompt, model, mode)
 }
+
+var fiveTools = []string{"start_helper", "message_helper", "list_helpers", "read_helper", "stop_helper"}
 
 var ourServer = regexp.MustCompile("mimamori_[0-9a-f]{8}")
 
@@ -36,6 +39,10 @@ func TestCodexGetsTheTools(t *testing.T) {
 				Args    []string          `json:"args"`
 				Env     map[string]string `json:"env"`
 				Mode    string            `json:"default_tools_approval_mode"`
+				Enabled []string          `json:"enabled_tools"`
+				Tools   map[string]struct {
+					Mode string `json:"approval_mode"`
+				} `json:"tools"`
 			} `json:"config"`
 		}
 		if err := json.Unmarshal(line.Params, &v); err != nil {
@@ -51,8 +58,17 @@ func TestCodexGetsTheTools(t *testing.T) {
 			t.Fatalf("config %s", line.Params)
 		}
 		for name, server := range v.Config {
-			if name != "mcp_servers."+ourServer.FindString(name) || server.Mode != "approve" || server.Args[0] != "helpers" || server.Env[HelpersKeyEnv] == "" {
+			if name != "mcp_servers."+ourServer.FindString(name) || server.Args[0] != "helpers" || server.Env[HelpersKeyEnv] == "" {
 				t.Errorf("%s %+v", name, server)
+			}
+			// By their names, and no default for the rest.
+			if server.Mode != "" || !slices.Equal(server.Enabled, fiveTools) || len(server.Tools) != len(fiveTools) {
+				t.Errorf("tools %+v", server)
+			}
+			for _, tool := range fiveTools {
+				if server.Tools[tool].Mode != "approve" {
+					t.Errorf("%s asks", tool)
+				}
 			}
 		}
 	}
@@ -61,15 +77,17 @@ func TestCodexGetsTheTools(t *testing.T) {
 	}
 }
 
-// agy asks for each call: mima answers for its own server, and for no other.
+// agy asks for each call: mima answers for the tools of its own server, and for nothing that looks like them.
 func TestAgyToolsAskNobody(t *testing.T) {
 	l := &led{newAgySetup(t)}
 	l.turnWithTools(AgentAntigravity, "default", "ask-mcp", "accept-edits")
-	asked := l.waitEntry(KindApproval, 1)
-	if !strings.Contains(asked.Request, "irko") || ourServer.MatchString(asked.Request) {
-		t.Errorf("asked %+v", asked)
+	for i, want := range []string{"delete_all", "_x", "irko", "list_helpers"} {
+		asked := l.waitEntry(KindApproval, i+1)
+		if !strings.Contains(asked.Request, want) {
+			t.Errorf("asked %+v, want %s", asked, want)
+		}
+		l.m.Answer(id, asked.ID, true, false)
 	}
-	l.m.Answer(id, asked.ID, true, false)
 	entries := l.waitTurns(id, 2)
 	n := 0
 	for _, e := range entries {
@@ -77,11 +95,11 @@ func TestAgyToolsAskNobody(t *testing.T) {
 			n++
 		}
 	}
-	if n != 1 {
+	if n != 4 {
 		t.Errorf("%d approvals", n)
 	}
 	told, _ := os.ReadFile(l.record)
-	if !strings.Contains(string(told), `"optionId":"allow"`) || len(ourServer.FindAllString(string(told), -1)) != 1 {
+	if strings.Count(string(told), `"optionId":"allow"`) != 5 {
 		t.Errorf("told %s", told)
 	}
 }
@@ -101,11 +119,36 @@ func TestOpenCodeGetsTheTools(t *testing.T) {
 		t.Fatalf("servers %q", servers)
 	}
 	raw, _ := json.Marshal(content)
-	if !strings.Contains(string(raw), servers[1]+"_*") {
-		t.Errorf("rules %s", raw)
+	held, _ := json.Marshal(gate)
+	for _, tool := range fiveTools {
+		if name := `"` + servers[1] + "_" + tool + `"`; !strings.Contains(string(raw), name+`:"allow"`) || !strings.Contains(string(held), name) {
+			t.Errorf("%s: rules %s gate %s", tool, raw, held)
+		}
 	}
-	if held, _ := json.Marshal(gate); !strings.Contains(string(held), servers[1]) {
-		t.Errorf("gate %s", held)
+	if n := strings.Count(string(raw), servers[1]); n != len(fiveTools) {
+		t.Errorf("%d rules name the server: %s", n, raw)
+	}
+}
+
+// Pi asks for every call: mima answers for the five tools by their whole names.
+func TestPiToolsAskNobody(t *testing.T) {
+	l := &led{newPiSetup(t)}
+	l.turnWithTools(AgentPi, "default", "tools", "ask")
+	for i, want := range []string{"__delete_all", "_x__start_helper", "mcp__irko__start_helper"} {
+		asked := l.waitEntry(KindApproval, i+1)
+		if !strings.HasSuffix(asked.Name, want) {
+			t.Errorf("asked %+v, want %s", asked, want)
+		}
+		l.m.Answer(id, asked.ID, false, false)
+	}
+	n := 0
+	for _, e := range l.waitTurns(id, 2) {
+		if e.Kind == KindApproval {
+			n++
+		}
+	}
+	if n != 3 {
+		t.Errorf("%d approvals", n)
 	}
 }
 

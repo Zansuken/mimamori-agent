@@ -42,14 +42,28 @@ type socketReply struct {
 	Failed bool   `json:"failed,omitempty"`
 }
 
-// toolServer is the MCP server a turn's agent is given.
+// toolServer is the MCP server a turn's agent is given. Its name is random and lasts the turn, as its key does: no file
+// can name another server the same beforehand.
 type toolServer struct {
 	name, command string
 	args          []string
 	env           map[string]string
-	// file is Claude Code's --mcp-config, removed with the turn.
+	// file is Claude Code's --mcp-config, removed with the turn; or what names the folder Antigravity keeps for the
+	// server, so that it goes even when this daemon dies first (dropAgy).
 	file string
 }
+
+// tools are the names an agent gives the server's tools, each after prefix. A gate lets these through, and nothing else.
+func (s *toolServer) tools(prefix string) []string {
+	names := make([]string, len(helperTools))
+	for i, tool := range helperTools {
+		names[i] = prefix + tool.name
+	}
+	return names
+}
+
+// mcpTools are they as Claude Code and Pi name them.
+func (s *toolServer) mcpTools() []string { return s.tools("mcp__" + s.name + "__") }
 
 // acp is the server as ACP's session/new and session/resume take it; none for nil.
 func (s *toolServer) acp() []any {
@@ -101,6 +115,10 @@ func (m *Manager) openTools() (*toolSocket, error) {
 	}
 	// What a daemon that died left there names keys of turns that are over.
 	dir := m.helpersDir()
+	left, _ := os.ReadDir(dir)
+	for _, one := range left {
+		m.dropAgy(one.Name())
+	}
 	if err := os.RemoveAll(dir); err != nil {
 		return nil, err
 	}
@@ -188,16 +206,10 @@ func askSocket(path, key string, call HelperCall) (helperReply, error) {
 
 var toolName = regexp.MustCompile(`^mimamori_[0-9a-f]{8}$`)
 
-// serverName is what this machine calls its MCP server: random, made once, so that no file of a repository can put
-// another server in its place.
-func (m *Manager) serverName() (string, error) {
-	dir := credentials.Dir(m.opts.Home)
-	path := filepath.Join(dir, "helpers-name")
-	if raw, err := os.ReadFile(path); err == nil && toolName.Match(raw) {
-		return string(raw), nil
-	}
-	name := "mimamori_" + random(4)
-	return name, writeAtomic(dir, path, []byte(name))
+// dropAgy removes the folder where Antigravity keeps the descriptions of a server's tools, which it leaves behind for
+// each name it sees. Only a name of a turn's server is taken.
+func (m *Manager) dropAgy(server string) bool {
+	return toolName.MatchString(server) && os.RemoveAll(filepath.Join(m.opts.Home, ".gemini", "antigravity-cli", "mcp", server)) == nil
 }
 
 // giveTools makes the MCP server of a turn whose agent may ask for helpers; nil for any other turn, or when it can't be
@@ -210,27 +222,29 @@ func (m *Manager) giveTools(t *thread, msg message) *toolServer {
 	}
 	socket, err := m.openTools()
 	if err != nil {
-		m.opts.Log("thread %s: no helpers: the socket could not be opened: %v", t.id, err)
-		return nil
-	}
-	name, err := m.serverName()
-	if err != nil {
-		m.opts.Log("thread %s: no helpers: %v", t.id, err)
+		// An error of the system names paths: none is logged.
+		m.opts.Log("thread %s: no helpers: the socket could not be opened", t.id)
 		return nil
 	}
 	program, err := os.Executable()
 	if err != nil {
-		m.opts.Log("thread %s: no helpers: %v", t.id, err)
+		m.opts.Log("thread %s: no helpers: this program could not be found", t.id)
 		return nil
 	}
-	key := random(32)
+	name, key := "mimamori_"+random(4), random(32)
 	tools := &toolServer{name: name, command: program, args: []string{"helpers"},
 		env: map[string]string{HelpersSocketEnv: socket.path, HelpersKeyEnv: key}}
-	if agentOf(t) == AgentClaude {
-		raw, _ := json.Marshal(map[string]any{"mcpServers": map[string]any{name: tools.config()}})
+	var raw []byte
+	switch agentOf(t) {
+	case AgentClaude:
+		raw, _ = json.Marshal(map[string]any{"mcpServers": map[string]any{name: tools.config()}})
 		tools.file = filepath.Join(m.helpersDir(), random(8)+".json")
+	case AgentAntigravity:
+		tools.file = filepath.Join(m.helpersDir(), name)
+	}
+	if tools.file != "" {
 		if err := writeAtomic(m.helpersDir(), tools.file, raw); err != nil {
-			m.opts.Log("thread %s: no helpers: %v", t.id, err)
+			m.opts.Log("thread %s: no helpers: the turn's file could not be written", t.id)
 			return nil
 		}
 	}
@@ -249,7 +263,7 @@ func (m *Manager) takeTools(t *thread, tools *toolServer) {
 	delete(m.keys, t.key)
 	t.key = ""
 	m.resolveAll(t, turnOver)
-	if tools.file != "" {
+	if tools.file != "" && (agentOf(t) != AgentAntigravity || m.dropAgy(tools.name)) {
 		_ = os.Remove(tools.file)
 	}
 }

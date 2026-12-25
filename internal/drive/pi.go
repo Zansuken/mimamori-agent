@@ -8,6 +8,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"time"
 
@@ -104,8 +105,8 @@ func (d pi) reply(t *thread, a ask, replies []Reply, answers []string) bool {
 	return true
 }
 
-// piToolsEnv gives mima's extension the MCP server of a turn (helpers.go), which it takes out of the environment before
-// any command can read it.
+// piToolsEnv gives mima's extension the MCP server of a turn (helpers.go). It takes it out of the environment, so that no
+// command of the turn inherits it; on Linux another process of the member's can still read it in /proc (decision 0113).
 const piToolsEnv = "MIMA_PI_HELPERS"
 
 func piLine(v any) []byte {
@@ -196,11 +197,12 @@ func (d pi) turn(t *thread, msg message, dir string) (string, string) {
 		server["name"] = msg.tools.name
 		raw, _ := json.Marshal(server)
 		cmd.Env = append(cmd.Env, piToolsEnv+"="+string(raw))
-		play.tools = "mcp__" + msg.tools.name + "__"
+		play.tools = msg.tools.mcpTools()
 	}
 	out, exited, status, failure := m.launch(t, msg.mode, cmd, "Pi", func() {
 		t.live = msg.mode
 		t.prompting = true
+		m.prompted(t)
 		t.stdin.send(piLine(prompt))
 	})
 	if status != "" {
@@ -252,8 +254,8 @@ type piTurn struct {
 	failure, refused string
 	// parts are those of the reply being written, by their place in it: Pi may write them in turn.
 	parts map[int]*piPart
-	// tools is what the names of the helper tools start with, "" when the turn has none (helpers.go).
-	tools string
+	// tools are the helper tools by their names, none when the turn has none (helpers.go).
+	tools []string
 }
 
 // piPart is a text, a thought or a call being written.
@@ -509,7 +511,7 @@ func (p *piTurn) dialog(r piRecord) {
 			t.stdin.send(piCancel(a.rpc))
 			return
 		}
-		ours := p.tools != "" && strings.HasPrefix(call.Tool, p.tools)
+		ours := slices.Contains(p.tools, call.Tool)
 		if ours || piGoesAhead(t.mode, call.Tool, piArgPath(call.Input), p.dir, p.m.opts.Home) {
 			t.stdin.send(piLine(map[string]any{"type": "extension_ui_response", "id": json.RawMessage(a.rpc), "value": piAllow}))
 			return

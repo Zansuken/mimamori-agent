@@ -204,9 +204,12 @@ type openCodeMember struct {
 	MCP map[string]json.RawMessage `json:"mcp"`
 }
 
-// openCodePrefix is what OpenCode starts the names of the server's tools with.
-func (s *toolServer) openCodePrefix() string {
-	return openCodeToolPrefix.ReplaceAllString(s.name, "_") + "_"
+// openCodeTools are the server's tools as OpenCode names them, none without a server.
+func (s *toolServer) openCodeTools() []string {
+	if s == nil {
+		return []string{}
+	}
+	return s.tools(openCodeToolPrefix.ReplaceAllString(s.name, "_") + "_")
 }
 
 var openCodeToolPrefix = regexp.MustCompile(`[^a-zA-Z0-9_-]`)
@@ -325,9 +328,9 @@ func openCodeContentOf(own string, agent, model, mode, shell, plugin string, ins
 		agents = map[string]any{}
 	}
 	permission := openCodePermissions(mode, theirs)
-	if tools != nil {
-		// Last, so that it wins: these tools ask nobody, in any mode (decision 0113).
-		permission = append(permission, member{tools.openCodePrefix() + "*", "allow"})
+	for _, name := range tools.openCodeTools() {
+		// Last, so that they win: these tools ask nobody, in any mode (decision 0113).
+		permission = append(permission, member{name, "allow"})
 	}
 	agents[agent] = object{{"mode", "primary"}, {"permission", permission}}
 	content["agent"] = agents

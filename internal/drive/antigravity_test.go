@@ -284,10 +284,13 @@ func (f *fakeAgy) play(scenario string) string {
 		f.ask(4, "c1", "run_command", gitPush, allowOnce)
 		f.text("step-2", f.heard())
 	case "ask-mcp":
-		// The server its turn was given, then one of the member's own.
+		// The server its turn was given, then its like: another tool of that name, a longer name, one of the member's own,
+		// and none.
 		raw, _ := os.ReadFile(f.record)
-		for i, server := range []string{ourServer.FindString(string(raw)), "irko"} {
-			f.ask(4+i, fmt.Sprint("c", i), "call_mcp_tool", `{"ServerName":"`+server+`","ToolName":"list_helpers","Arguments":{}}`, allowOnce)
+		ours := ourServer.FindString(string(raw))
+		for i, call := range []string{`"ServerName":"` + ours + `","ToolName":"list_helpers"`, `"ServerName":"` + ours + `","ToolName":"delete_all"`,
+			`"ServerName":"` + ours + `_x","ToolName":"list_helpers"`, `"ServerName":"irko","ToolName":"list_helpers"`, `"ToolName":"list_helpers"`} {
+			f.ask(4+i, fmt.Sprint("c", i), "call_mcp_tool", `{`+call+`,"Arguments":{}}`, allowOnce)
 			f.text(fmt.Sprint("step-", i), f.heard())
 		}
 	case "ask-bare":

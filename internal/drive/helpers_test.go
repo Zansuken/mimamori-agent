@@ -693,7 +693,12 @@ func TestHelperToolsOneTurn(t *testing.T) {
 		if !toolName.MatchString(name) || server.Env[HelpersKeyEnv] != key || !slices.Equal(server.Args, []string{"helpers"}) {
 			t.Errorf("server %s %+v", name, server)
 		}
-		if j := slices.Index(args, "--allowedTools"); j < 0 || args[j+1] != "mcp__"+name {
+		// Each tool by its name: the server's own would let any tool of it through.
+		var want []string
+		for _, tool := range fiveTools {
+			want = append(want, "mcp__"+name+"__"+tool)
+		}
+		if j := slices.Index(args, "--allowedTools"); j < 0 || args[j+1] != strings.Join(want, ",") {
 			t.Errorf("args %q", args)
 		}
 	}
@@ -739,7 +744,9 @@ func TestToolServerShapes(t *testing.T) {
 		t.Fatal(err)
 	}
 	rules := flattenPermission(v.Agent["mima-x"].Permission)
-	for tool, want := range map[string]string{"mimamori_0a1b2c3d_start_helper": "allow", "mimamori_start_helper": "deny", "bash": "deny"} {
+	for tool, want := range map[string]string{"mimamori_0a1b2c3d_start_helper": "allow", "mimamori_0a1b2c3d_stop_helper": "allow",
+		"mimamori_0a1b2c3d_delete_all": "deny", "mimamori_0a1b2c3d_x_start_helper": "deny", "irko_start_helper": "deny",
+		"mimamori_start_helper": "deny", "bash": "deny"} {
 		if got := rules.decide(tool, "*"); got != want {
 			t.Errorf("%s: %s, want %s", tool, got, want)
 		}

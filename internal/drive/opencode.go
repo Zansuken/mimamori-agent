@@ -219,11 +219,7 @@ func (d openCode) prepare(ctx context.Context, t *thread, path, dir string, msg 
 	if err != nil {
 		return failed("OPENCODE_CONFIG_CONTENT", errors.New("not JSON"))
 	}
-	prefixes := settings.mcpPrefixes()
-	if msg.tools != nil {
-		prefixes = append(prefixes, msg.tools.openCodePrefix())
-	}
-	gate := openCodeGateSettings(mode, mark, run.loaded, prefixes)
+	gate := openCodeGateSettings(mode, mark, run.loaded, settings.mcpPrefixes(), msg.tools.openCodeTools())
 	run.env = openCodeEnv("OPENCODE_CONFIG_CONTENT="+content, "MIMA_OPENCODE_GATE="+string(gate), ThreadEnv+"="+t.id)
 
 	out, err = openCodeSays(ctx, path, dir, run.env, "debug", "agent", run.agent)
@@ -244,8 +240,8 @@ func (d openCode) prepare(ctx context.Context, t *thread, path, dir string, msg 
 }
 
 // openCodeGateSettings is MIMA_OPENCODE_GATE, what the plugin goes by.
-func openCodeGateSettings(mode, mark, loaded string, mcp []string) []byte {
-	raw, _ := json.Marshal(map[string]any{"mode": mode, "mark": mark, "loaded": loaded, "mcp": mcp, "own": agentOwn})
+func openCodeGateSettings(mode, mark, loaded string, mcp, helpers []string) []byte {
+	raw, _ := json.Marshal(map[string]any{"mode": mode, "mark": mark, "loaded": loaded, "mcp": mcp, "helpers": helpers, "own": agentOwn})
 	return raw
 }
 
@@ -536,6 +532,7 @@ func (p *openCodeTurn) converse(msg message, images [][]byte) (string, error) {
 		return "", errOutruled
 	}
 	p.t.prompting = true
+	p.m.prompted(p.t)
 	if fresh {
 		p.t.state.Session = session
 		p.m.save(p.t)

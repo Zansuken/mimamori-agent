@@ -203,6 +203,11 @@ func playClaude(dir, prompt string, stdin *bufio.Reader) int {
 		_ = os.WriteFile(path, append(before, line...), 0o600)
 		say(`{"type":"result","subtype":"success","is_error":false,"result":"ok"}`)
 		return 0
+	case "Mimamori":
+		// A lead's turn on its helpers' results.
+		_ = os.WriteFile(filepath.Join(dir, "merged.txt"), []byte("merged\n"), 0o600)
+		say(`{"type":"result","subtype":"success","is_error":false,"result":"ok"}`)
+		return 0
 	case "slow":
 		time.Sleep(300 * time.Millisecond)
 		say(`{"type":"result","subtype":"success","is_error":false,"result":"ok"}`)

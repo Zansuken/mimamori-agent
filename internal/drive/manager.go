@@ -216,6 +216,8 @@ type thread struct {
 	wakeClaim *claimedWake
 	wakeAt    time.Time
 	wakeWait  time.Duration
+	// telling are the results the turn being set up tells, until its agent has them.
+	telling []helperResult
 }
 
 // Manager runs the machine's driven threads. It lives as long as the daemon, across connections: its entries wait in
@@ -701,9 +703,11 @@ func (m *Manager) run(t *thread, msg message) {
 			status, failure = StatusFailed, m.barredWords(t)
 		}
 		if w := t.state.Watch; w != nil {
-			// Only what a turn that ended well left is pushed, once no other one waits.
-			w.Push, t.lookDue = status == StatusDone, true
+			// Only what a turn that ended well left is pushed, once no other one waits. One its owner did not start, on its
+			// helpers' results or for its lead, pushes nothing by itself: it goes with the next push (decision 0113).
+			w.Push, t.lookDue = status == StatusDone && msg.from == "", true
 		}
+		m.untold(t)
 		if status == StatusFailed {
 			m.turnFailed(t)
 		}
@@ -725,7 +729,8 @@ func (m *Manager) run(t *thread, msg message) {
 			return
 		}
 		msg, t.queue = t.queue[0], t.queue[1:]
-		t.mode = msg.mode
+		// What was stopped without a word to the lead is over: how this one ends counts.
+		t.mode, t.quiet = msg.mode, false
 		if w := t.state.Watch; w != nil {
 			w.Turn = msg.watch
 		}
@@ -843,9 +848,18 @@ func (m *Manager) restore(id string, st state) string {
 	if branch == "" {
 		branch = treeBranch(id)
 	}
+	var options []string
+	if st.Lead != "" {
+		empty, done, err := m.noHooks()
+		if err != nil {
+			return "could not make the worktree again"
+		}
+		defer done()
+		options = changes.HooksIn(empty)
+	}
 	ctx, cancel := context.WithTimeout(m.ctx, gitTime)
 	defer cancel()
-	if err := changes.AddWorktree(ctx, folder, st.Dir, branch); err != nil {
+	if err := changes.AddWorktree(ctx, folder, st.Dir, branch, options...); err != nil {
 		return "could not make the worktree again: " + err.Error()
 	}
 	return ""
@@ -868,7 +882,17 @@ func (m *Manager) prepare(id string, st state) (string, string) {
 	if err := os.MkdirAll(filepath.Dir(tree), 0o700); err != nil {
 		return "", "could not make the worktree: " + err.Error()
 	}
-	args := []string{"-C", folder, "worktree", "add", "-b", treeBranch(id), tree}
+	args := []string{"-C", folder}
+	if st.Lead != "" {
+		// Nobody clicked for a helper's: no hook of the repository runs (decision 0113).
+		empty, done, err := m.noHooks()
+		if err != nil {
+			return "", "could not make the worktree"
+		}
+		defer done()
+		args = append(args, changes.HooksIn(empty)...)
+	}
+	args = append(args, "worktree", "add", "-b", treeBranch(id), tree)
 	if st.Continued {
 		args = append(args, fetchedRef(id))
 	}

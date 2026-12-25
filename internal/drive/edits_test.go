@@ -50,6 +50,11 @@ func TestOpenCodeAcceptEditsStillAsksForWhatDecidesHowAnAgentRuns(t *testing.T) 
 // gateRefuses runs OpenCode's gate as OpenCode does, before a tool, in node.
 func gateRefuses(t *testing.T, mode, dir, tool string, args map[string]any) bool {
 	t.Helper()
+	return gateRefusesWith(t, []string{}, mode, dir, tool, args)
+}
+
+func gateRefusesWith(t *testing.T, helpers []string, mode, dir, tool string, args map[string]any) bool {
+	t.Helper()
 	node, err := exec.LookPath("node")
 	if err != nil {
 		t.Skip("node is not installed")
@@ -59,7 +64,7 @@ func gateRefuses(t *testing.T, mode, dir, tool string, args map[string]any) bool
 	if err := os.WriteFile(plugin, openCodeGate, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	gate := openCodeGateSettings(mode, ":", filepath.Join(own, "loaded"), []string{})
+	gate := openCodeGateSettings(mode, ":", filepath.Join(own, "loaded"), []string{}, helpers)
 	call, _ := json.Marshal(map[string]any{"plugin": fileURL(plugin), "dir": dir, "tool": tool, "args": args})
 	script := `const call = JSON.parse(process.argv[1]);
 const { MimamoriGate } = await import(call.plugin);

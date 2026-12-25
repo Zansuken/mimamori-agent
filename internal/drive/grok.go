@@ -402,6 +402,7 @@ func (p *grokTurn) converse(msg message, images [][]byte) (grokEnd, error) {
 		return end, errOutruled
 	}
 	p.t.prompting = true
+	p.m.prompted(p.t)
 	p.session = session
 	if fresh {
 		p.t.state.Session = session

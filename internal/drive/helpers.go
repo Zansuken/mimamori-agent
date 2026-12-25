@@ -3,6 +3,7 @@ package drive
 import (
 	"context"
 	"fmt"
+	"os"
 	"slices"
 	"strings"
 	"time"
@@ -569,6 +570,29 @@ func (at Turns) SendAsked(command, id, ask, text, model, mode string) bool {
 	return true
 }
 
+// noHooks makes an empty folder of mima's own, where Git looks for hooks while nobody clicked for what it does: the
+// repository's may be a file an agent wrote, which its mode would have asked about. done removes it.
+func (m *Manager) noHooks() (empty string, done func(), err error) {
+	if err := os.MkdirAll(m.helpersDir(), 0o700); err != nil {
+		return "", nil, err
+	}
+	if empty, err = os.MkdirTemp(m.helpersDir(), "no-hooks-"); err != nil {
+		return "", nil, err
+	}
+	return empty, func() { _ = os.Remove(empty) }, nil
+}
+
+// commitWork commits a helper's work with every hook off (decision 0113).
+func (m *Manager) commitWork(ctx context.Context, dir, message string) bool {
+	empty, done, err := m.noHooks()
+	if err != nil {
+		return false
+	}
+	defer done()
+	_, failure := ship.CommitWithoutHooks(ctx, dir, message, empty)
+	return failure == nil
+}
+
 // ending is what a helper's turn came to, seen before its end is said: its work committed on its own branch when it
 // ended well. It never pushes, merges or opens a pull request.
 func (m *Manager) ending(t *thread, status string) (loose bool) {
@@ -587,10 +611,8 @@ func (m *Manager) ending(t *thread, status string) (loose bool) {
 	t.cancel = cancel
 	m.mu.Unlock()
 	now := changes.Branch(ctx, dir)
-	if well && now == branch {
-		if _, failure := ship.Commit(ctx, dir, message); failure != nil {
-			m.opts.Log("thread %s: a helper's work was not committed", t.id)
-		}
+	if well && now == branch && !m.commitWork(ctx, dir, message) {
+		m.opts.Log("thread %s: a helper's work was not committed", t.id)
 	}
 	loose = !changes.Clean(ctx, dir)
 	m.mu.Lock()
@@ -659,12 +681,16 @@ func (m *Manager) halt(lead *thread) bool {
 // wake asks the room for a turn on what a lead's helpers did, when the lead is idle. Called with the lock held.
 func (m *Manager) wake(t *thread) {
 	if len(t.state.Results) == 0 || t.state.Held || t.state.Rest != "" || t.wakeClaim != nil || t.busy || len(t.queue) > 0 ||
-		t.shipping || m.closing || m.opts.Now().Before(t.wakeAt) {
+		t.shipping || t.owesPush() || m.closing || m.opts.Now().Before(t.wakeAt) {
 		return
 	}
 	t.wakeClaim = &claimedWake{id: newUUID(), at: m.opts.Now()}
 	m.signal()
 }
+
+// owesPush says the watch has yet to push what the owner's turn, or its own, left: a turn on helpers' results waits for
+// it, as what that one leaves is not pushed with it. Called with the lock held.
+func (t *thread) owesPush() bool { return t.state.Watch != nil && t.state.Watch.Push }
 
 // LookHelpers asks again for the leads whose results wait, and forgets the claims the room never answered.
 func (m *Manager) LookHelpers() {
@@ -724,16 +750,33 @@ func (m *Manager) Wake(id string, answer HelperGo) {
 		return
 	}
 	// What came meanwhile goes first: the results wait for the end of it.
-	if t.busy || len(t.queue) > 0 || t.shipping || t.state.Held || len(t.state.Results) == 0 {
+	if t.busy || len(t.queue) > 0 || t.shipping || t.owesPush() || t.state.Held || len(t.state.Results) == 0 {
 		return
 	}
 	t.wakeWait, t.wakeAt = 0, time.Time{}
-	n := min(len(t.state.Results), maxResults)
-	text := resultsText(t.state.Results[:n])
-	t.state.Results = slices.Clone(t.state.Results[n:])
-	m.opts.Log("thread %s: %d helper results", id, n)
+	// They stay with the lead until its agent has them (prompted): a turn refused, or a daemon that dies, before that loses none.
+	t.telling = slices.Clone(t.state.Results[:min(len(t.state.Results), maxResults)])
+	m.opts.Log("thread %s: %d helper results", id, len(t.telling))
 	m.rule(t, answer.Rules)
-	m.begin(t, message{text: text, model: answer.Model, mode: answer.Mode, from: FromHelper, helpers: true})
+	m.begin(t, message{text: resultsText(t.telling), model: answer.Model, mode: answer.Mode, from: FromHelper, helpers: true})
+}
+
+// prompted says the turn's prompt goes to its agent now: the results it tells wait no more. Called with the lock held.
+func (m *Manager) prompted(t *thread) {
+	if t.telling == nil {
+		return
+	}
+	t.state.Results = slices.DeleteFunc(slices.Clone(t.state.Results), func(r helperResult) bool { return slices.Contains(t.telling, r) })
+	t.telling = nil
+	m.save(t)
+}
+
+// untold keeps the results of a turn that ended before its agent had them until the lead's owner writes, unless they just
+// did: another turn would most likely end the same way. Called with the lock held.
+func (m *Manager) untold(t *thread) {
+	if t.telling != nil {
+		t.telling, t.state.Held = nil, t.state.Held || len(t.queue) == 0
+	}
 }
 
 var endedWords = map[string]string{StatusDone: "finished", StatusFailed: "failed", StatusStopped: "was stopped"}
