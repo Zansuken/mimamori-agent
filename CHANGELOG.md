@@ -2,7 +2,7 @@
 
 What each `mima` release changes in what leaves the machine, and how it behaves.
 
-## 0.1.31
+## 0.1.31 (2026-12-25)
 
 - **Go back to an earlier message (MIM-138, decision 0116).** On a thread of yours, **Go back to here** takes the
   conversation back to before a message you sent: Claude Code, Codex, Antigravity and OpenCode can. The agent copies its
