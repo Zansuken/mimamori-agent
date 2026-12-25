@@ -656,6 +656,9 @@ func (s *setup) runs() {
 // A ship commits what is in the folder: none starts while files are being put back, and none that runs is overtaken.
 func TestNothingShipsWhileAThreadGoesBack(t *testing.T) {
 	s := newRepo(t).remembers(AgentClaude)
+	// The ship commits: it needs an author, which a machine without a Git identity doesn't give.
+	s.git(s.folder, "config", "user.name", "t")
+	s.git(s.folder, "config", "user.email", "t@t")
 	s.starts(AgentClaude, true, "do write a.txt one")
 	s.turned(1)
 	s.says("do write a.txt two")
