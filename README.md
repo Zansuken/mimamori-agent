@@ -224,14 +224,16 @@ You can take a thread back to a message you sent (decision 0116), with Claude Co
 Nothing happens before you send the new message. `mima serve` then has the agent copy its own conversation up to that
 point, and the thread goes on in the copy: `mima` never edits an agent's session files, and the original stays whole.
 For OpenCode it starts `opencode serve` for that copy only, on 127.0.0.1 with a password used once. For Claude Code it
-reads its transcript, for the ids of its messages. If it can't tell that the agent kept to that point, nothing changes
-and the thread says so.
+reads its transcript, for the ids of its messages. If the agent doesn't have that point any more, or refuses it, nothing
+changes and the thread says so.
 
 For a thread in its own worktree, `mima serve` keeps a snapshot of the files before each turn, as a Git tree under
 `refs/mimamori/turn/<first 8 of the thread id>/`: what is committed, edited and new, without what Git ignores. When you
 choose to put the files back, it changes files only. Your branch, its commits, the index and the remote stay as they
-are, and so do the files Git ignores. Right before, it keeps the present under `refs/mimamori/back/`, which Undo
-returns to until your next message. After that you can still get a file back by hand, from the worktree:
+are, and so do the files Git ignores, unless one is in the way of a file that comes back. Right before, it keeps the
+present under `refs/mimamori/back/`, with any ignored file it replaces. Undo returns to it until the thread's next
+message, yours or a helper's result. None of your repository's Git hooks run for this, and the thread can't be shipped
+meanwhile. After that you can still get a file back by hand, from the worktree:
 
 ```sh
 git for-each-ref refs/mimamori/back                    # one line for each time you went back
