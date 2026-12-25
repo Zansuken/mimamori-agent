@@ -220,6 +220,28 @@ the agent may have written them. The first thread's agent then gets one turn wit
 asked its helpers. Both are in the first thread: when it is shared, its readers read them, even if the helper is not
 shared.
 
+You can take a thread back to a message you sent (decision 0116), with Claude Code, Codex, Antigravity and OpenCode.
+Nothing happens before you send the new message. `mima serve` then has the agent copy its own conversation up to that
+point, and the thread goes on in the copy: `mima` never edits an agent's session files, and the original stays whole.
+For OpenCode it starts `opencode serve` for that copy only, on 127.0.0.1 with a password used once. For Claude Code it
+reads its transcript, for the ids of its messages. If it can't tell that the agent kept to that point, nothing changes
+and the thread says so.
+
+For a thread in its own worktree, `mima serve` keeps a snapshot of the files before each turn, as a Git tree under
+`refs/mimamori/turn/<first 8 of the thread id>/`: what is committed, edited and new, without what Git ignores. When you
+choose to put the files back, it changes files only. Your branch, its commits, the index and the remote stay as they
+are, and so do the files Git ignores. Right before, it keeps the present under `refs/mimamori/back/`, which Undo
+returns to until your next message. After that you can still get a file back by hand, from the worktree:
+
+```sh
+git for-each-ref refs/mimamori/back                    # one line for each time you went back
+git restore --source=<one of these refs> -- <a file>   # or . for all of them
+```
+
+These refs are never pushed, and go when you delete the thread. What leaves the machine: for each turn, whether the
+thread can go back to before it, with its files or not; and when it went back, to which message, whether the files were
+kept or put back, and why it failed if it did.
+
 A teammate can continue one of your threads on their own machine (decision 0098). Before the new thread exists, their
 `mima serve` fetches your branch, and the branch it started from, from the remote of their linked folder into
 `refs/mimamori/from/`, with their own Git sign-in and without touching their branches or checkout. It makes the new
