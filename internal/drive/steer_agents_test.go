@@ -158,7 +158,14 @@ func (f *fakePi) steered(scenario string) bool {
 	default:
 		answer(`"success":true,"data":{"disposition":"queued"}`)
 		done()
-		f.say(`{"type":"message_start","message":{"role":"user","content":[{"type":"text","text":` + quote(text) + `}]}}`)
+		said := text
+		switch scenario {
+		case "resized":
+			said += "\n\n[Image: original 4000x3000, displayed at 2000x1500. Multiply coordinates by 2.00 to map to original image.]"
+		case "rewritten":
+			said = "pas celui-la"
+		}
+		f.say(`{"type":"message_start","message":{"role":"user","content":[{"type":"text","text":` + quote(said) + `}]}}`)
 		f.reply("Got "+text, "stop", "")
 	}
 	f.settled(false)

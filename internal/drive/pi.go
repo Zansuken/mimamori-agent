@@ -264,6 +264,10 @@ type piTurn struct {
 	failure, refused string
 	// parts are those of the reply being written, by their place in it: Pi may write them in turn.
 	parts map[int]*piPart
+	// prompted says the turn's own prompt showed in Pi's run, and unknown counts the user messages that showed after it,
+	// while one was sent into the turn, that were none mima could tell.
+	prompted bool
+	unknown  int
 }
 
 // piPart is a text, a thought or a call being written.
@@ -394,7 +398,12 @@ func (p *piTurn) line(raw []byte) bool {
 		// What it did not deliver by now it never will, whatever its answer to `steer` said (seen with 1.11.0).
 		t.port = nil
 		for _, s := range slices.Clone(t.sending) {
-			if s.given {
+			switch {
+			case !s.given:
+			case s.sent && p.unknown > 0:
+				// It may be one mima could not tell: it is left unsure, never sent again.
+				p.unknown--
+			default:
 				m.refused(t, s)
 			}
 		}
@@ -418,10 +427,15 @@ func (p *piTurn) steered(r piRecord) {
 	}
 }
 
-// delivered is a user message Pi puts in its run: a message sent into the turn, known by its words. Called with the
-// lock held.
+// delivered is a user message Pi puts in its run: the turn's own prompt, then each message sent into the turn, known by
+// its words, for Pi gives it no id. Called with the lock held.
 func (p *piTurn) delivered(msg piMessage) {
 	if msg.Role != "user" {
+		return
+	}
+	// The first is the prompt's: Pi puts it in its run before it reads what was sent into it.
+	if !p.prompted {
+		p.prompted = true
 		return
 	}
 	var texts []string
@@ -432,11 +446,31 @@ func (p *piTurn) delivered(msg piMessage) {
 	}
 	said := strings.TrimSpace(strings.Join(texts, ""))
 	for _, s := range p.t.sending {
-		if s.sent && strings.TrimSpace(s.msg.text) == said {
+		if s.sent && piSaid(said, s.msg) {
 			p.m.taken(p.t, s)
 			return
 		}
 	}
+	if slices.ContainsFunc(p.t.sending, func(s *steering) bool { return s.sent }) {
+		p.unknown++
+	}
+}
+
+// piSaid tells whether said is msg's words as Pi puts them in its run. To a message whose image it resizes or converts,
+// Pi 1.11.0 adds a note in brackets after a blank line.
+func piSaid(said string, msg message) bool {
+	want := strings.TrimSpace(msg.text)
+	if said == want {
+		return true
+	}
+	if want != "" {
+		note, ok := strings.CutPrefix(said, want+"\n\n")
+		if !ok {
+			return false
+		}
+		said = note
+	}
+	return len(msg.images) > 0 && strings.HasPrefix(said, "[Image")
 }
 
 // update counts what Pi's reply adds, and says what it is: its words go nowhere before the reply ends. Called with the

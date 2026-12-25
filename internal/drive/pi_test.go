@@ -116,9 +116,16 @@ func playPi(record string) int {
 	}
 	f.say(`{"id":"prompt","type":"response","command":"prompt","success":true,"data":{"disposition":"started"}}`)
 	f.say(`{"type":"agent_start"}`)
+	// Read before its prompt shows, then never delivered.
+	if os.Remove(f.record+".slow") == nil {
+		if line, ok := f.next(); ok && line["type"] == "steer" {
+			scenario = "slow"
+		}
+	}
+	f.say(`{"type":"message_start","message":{"role":"user","content":[{"type":"text","text":` + quote(text) + `}]}}`)
 	f.say(`{"type":"message_end","message":{"role":"user","content":[{"type":"text","text":` + quote(text) + `}]}}`)
 	switch scenario {
-	case "steered", "refusing", "mute", "late":
+	case "steered", "refusing", "mute", "late", "resized", "rewritten":
 		if !f.steered(scenario) {
 			return 7
 		}
