@@ -155,6 +155,8 @@ func playClaude(dir, prompt string, stdin *bufio.Reader) int {
 		return 0
 	case "ask", "ask-two", "ask-question", "ask-withdrawn", "ask-late", "ask-plan", "ask-odd", "ask-lasting", "ask-mode", "ask-mode-refused":
 		return playAsks(prompt, stdin)
+	case "lingers", "two-late":
+		return playLate(prompt, stdin)
 	case "steered", "lastwords", "deaf", "drop", "waits":
 		return playSteer(prompt, stdin)
 	case "reply":

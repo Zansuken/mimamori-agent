@@ -543,7 +543,15 @@ func (l *listener) later() {
 		l.mu.Lock()
 		defer l.mu.Unlock()
 	}
-	l.shut()
+	// Fired: what holds stdin open now closes it once it is known not to go in.
+	l.timer = nil
+	l.shutIfDone()
+}
+
+// again is the agent taking its turn again: its next result closes stdin.
+func (l *listener) again() {
+	l.ended = false
+	l.stop()
 }
 
 func (l *listener) line(raw []byte) {
@@ -568,9 +576,8 @@ func (l *listener) line(raw []byte) {
 			l.timer = time.AfterFunc(l.linger, l.later)
 		}
 	case line.Type == "assistant" || line.Type == "control_request" || line.Subtype == "thinking_tokens":
-		// The agent took its turn again, perhaps with a long thought first: its next result closes stdin.
-		l.ended = false
-		l.stop()
+		// Perhaps with a long thought first.
+		l.again()
 	}
 }
 

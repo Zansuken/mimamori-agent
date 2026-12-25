@@ -1,9 +1,13 @@
 package drive
 
 import (
+	"bufio"
 	"context"
 	"errors"
+	"fmt"
+	"io"
 	"os"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -167,4 +171,67 @@ func TestAMessageWhoseDownloadFailsIsNotShownAsSent(t *testing.T) {
 	s.off()
 	_ = os.WriteFile(s.record+".end", nil, 0o600)
 	ranNext(t, s.waitTurns(id, 2))
+}
+
+// playLate is the fake Claude Code whose result comes while a message's image downloads.
+func playLate(prompt string, stdin *bufio.Reader) int {
+	record := os.Getenv("MIMA_FAKE_CLAUDE")
+	say := func(v string) { fmt.Println(v) }
+	done := `{"type":"result","subtype":"success","is_error":false,"result":"ok"}`
+	say(`{"type":"system","subtype":"init"}`)
+	say(`{"type":"assistant","message":{"model":"claude-sonnet-5-5","content":[{"type":"tool_use","id":"toolu_l","name":"Bash","input":{"command":"sleep 6"}}]}}`)
+	switch prompt {
+	case "lingers":
+		say(`{"type":"system","subtype":"background_tasks_changed","tasks":[{"task_id":"b1"}]}`)
+		until(record + ".downloading")
+		say(done)
+		say(`{"type":"system","subtype":"background_tasks_changed","tasks":[]}`)
+	case "two-late":
+		_, _ = stdin.ReadString('\n')
+		until(record + ".downloading")
+		say(done)
+		say(`{"type":"user","isReplay":true,"uuid":"` + msgB + `","message":{"role":"user","content":[]}}`)
+		until(record + ".end")
+		say(askLine("req-1", "Bash", `{"command":"git push"}`, "", false))
+		say(`{"type":"assistant","message":{"model":"claude-sonnet-5-5","content":[{"type":"text","text":` + quote(heard(stdin)) + `}]}}`)
+		say(done)
+	}
+	_, _ = io.Copy(io.Discard, stdin)
+	return 0
+}
+
+func (s *setup) startClaude(prompt, mode string) {
+	s.m.Start(id, "~/code/api", false, prompt, "sonnet", mode)
+}
+
+// The wait after the last background task ends while the message holds stdin open: once it is known not to go in, stdin
+// closes.
+func TestADownloadThatFailsAfterTheLingerEndsTheTurn(t *testing.T) {
+	s := newSetup(t)
+	s.m.linger = 20 * time.Millisecond
+	release := s.slowImage()
+	s.lateSend(s.startClaude, "lingers")
+	s.waitTurns(id, 1)
+	time.Sleep(300 * time.Millisecond)
+	release(errors.New("gone"))
+	ranNext(t, s.waitTurns(id, 2))
+}
+
+// A message taken after the result begins a turn: another one that does not go in leaves it its stdin.
+func TestADownloadThatFailsLeavesTheNextTurnItsAnswers(t *testing.T) {
+	s := newSetup(t)
+	release := s.slowImage()
+	s.startClaude("two-late", "ask")
+	s.waitFor(id, KindTool)
+	s.m.SteerOnce(msgB, id, "one more thing", "sonnet", "ask")
+	s.m.SteerOnce(msgA, id, "reply later", "sonnet", "ask", png)
+	s.waitEntry(KindPrompt, 2)
+	release(errors.New("gone"))
+	s.off()
+	_ = os.WriteFile(s.record+".end", nil, 0o600)
+	s.waitEntry(KindApproval, 1)
+	s.m.Answer(id, "req-1", true, false)
+	if got := texts(s.waitTurns(id, 3)); !strings.Contains(got, "req-1 allow") {
+		t.Errorf("claude heard %q", got)
+	}
 }

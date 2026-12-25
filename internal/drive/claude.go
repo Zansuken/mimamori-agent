@@ -85,7 +85,7 @@ func (d claude) turn(t *thread, msg message, dir string) (string, string) {
 			// Changed while the turn was being set up.
 			t.stdin.send(modeLine(t.mode))
 		}
-		listen = &listener{stdin: t.stdin, linger: lingerAfterTasks, mu: &m.mu, held: t.awaits}
+		listen = &listener{stdin: t.stdin, linger: m.linger, mu: &m.mu, held: t.awaits}
 		m.listens(t, port)
 	})
 	if status != "" {
@@ -109,6 +109,8 @@ func (d claude) turn(t *thread, msg message, dir string) (string, string) {
 			m.mu.Lock()
 			listen.line(line)
 			if sent := t.sent(takenID(line)); sent != nil {
+				// Before its first word: another message that does not go in must not close stdin on it.
+				listen.again()
 				if t.over {
 					m.began(t, sent)
 				} else {

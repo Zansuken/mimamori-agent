@@ -230,6 +230,8 @@ type Manager struct {
 	found   []Found
 	turns   sync.WaitGroup
 	closing bool
+	// linger is lingerAfterTasks, shorter in tests.
+	linger time.Duration
 	// ctx ends when the daemon stops.
 	ctx    context.Context
 	cancel context.CancelFunc
@@ -293,7 +295,7 @@ func Open(opts Options) (*Manager, error) {
 		opts.Log = func(string, ...any) {}
 	}
 	m := &Manager{opts: opts, threads: map[string]*thread{}, changed: make(chan struct{}, 1), progressed: make(chan struct{}, 1),
-		fetching: map[string]bool{}, brought: map[string]string{}}
+		fetching: map[string]bool{}, brought: map[string]string{}, linger: lingerAfterTasks}
 	m.ctx, m.cancel = context.WithCancel(context.Background())
 	dir := m.dir()
 	if err := os.MkdirAll(dir, 0o700); err != nil {
