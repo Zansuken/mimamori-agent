@@ -31,12 +31,14 @@ What each `mima` release changes in what leaves the machine, and how it behaves.
   the thread now says so and when it resets. For Claude Code and Codex, which tell the time, you can press **Resume at
   reset**, each time: one minute after it, `mima serve` asks Mimamori, then sends what was waiting, or "Continue where
   you stopped." Nothing starts without a yes. Several threads go one after the other, and stop if the limit comes back.
-  A machine that was off resumes within 12 hours of the reset, or not at all. A message of yours, a stop or archiving
-  cancels it. Messages that waited are now kept in the thread's file under `~/.mimamori` until they go, instead of
-  failing one by one. Grok doesn't say when its limit resets, and Antigravity, OpenCode and Pi don't say in a way `mima`
+  A machine that was off resumes within 12 hours of the reset, or not at all. A message of yours, a stop, archiving or
+  going back to an earlier message cancels it. Messages that waited are now kept in the thread's file under
+  `~/.mimamori`, each until its turn starts, instead of failing one by one. Grok doesn't say when its limit resets, and Antigravity, OpenCode and Pi don't say in a way `mima`
   can rely on that one was reached: no resume there. New on the wire, for you only: that the limit was reached, when it
-  resets, that `mima` asks to resume or dropped the order, and why. Never your plan's name, how much is left or the
-  agent's own words about it, and nothing of it is logged.
+  resets, that `mima` asks to resume or dropped the order, and why; and, kept with the thread, that a message was sent at
+  the reset. None of these holds your plan's name, how much is left or the agent's own words, and nothing of it is
+  logged. Who reads the thread is never told, but sees a turn that failed and a later one, and may guess. A limit `mima`
+  doesn't recognize is, as before, the turn's error in the agent's words.
 - **Send a message into the running turn (MIM-151, decision 0114).** Claude Code, Codex, Antigravity, OpenCode and Pi
   take a message while they work: **Send now** on a thread puts yours into the turn, without stopping it. It keeps the
   turn's model, mode and level, and waits while the agent asks for an approval or an answer, or when it starts with
