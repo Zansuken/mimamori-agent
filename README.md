@@ -220,6 +220,13 @@ the agent may have written them. The first thread's agent then gets one turn wit
 asked its helpers. Both are in the first thread: when it is shared, its readers read them, even if the helper is not
 shared.
 
+When a driven turn ends on your agent's usage limit (decision 0115), `mima serve` tells Mimamori so, for you only, with
+the time it resets when the agent said it: Claude Code's `rate_limit_event`, Codex's `account/rateLimits/updated`. It
+never reads that time from a sentence, and never sends the plan's name, how much is left or the agent's words about it.
+If you press "Resume at reset", it keeps the order and the waiting messages in the thread's file. One minute after the
+reset it asks Mimamori, and starts one turn on a yes only, one thread at a time, under your team's rules. It gives up 12
+hours after the reset, or when the limit comes back. It never moves to another account, another agent or paid credits.
+
 A teammate can continue one of your threads on their own machine (decision 0098). Before the new thread exists, their
 `mima serve` fetches your branch, and the branch it started from, from the remote of their linked folder into
 `refs/mimamori/from/`, with their own Git sign-in and without touching their branches or checkout. It makes the new
