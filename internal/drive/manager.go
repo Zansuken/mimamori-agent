@@ -137,6 +137,12 @@ type state struct {
 	// Sending are the prompts of the messages given to the agent that it said nothing of yet (decision 0114): a daemon
 	// that ends now leaves them unsure.
 	Sending []Entry `json:"sending,omitempty"`
+	// Limit is the usage limit its last turn ended on (resume.go), Parked the messages that waited then, LimitOut what the
+	// room has not stored of it and LimitRev its number.
+	Limit    *limitState  `json:"limit,omitempty"`
+	Parked   []parked     `json:"parked,omitempty"`
+	LimitOut *limitReport `json:"limitOut,omitempty"`
+	LimitRev int          `json:"limitRev,omitempty"`
 }
 
 // maxHandled bounds Handled: the room sends a command again within seconds only, the member a little later.
@@ -149,13 +155,16 @@ type message struct {
 	images []Image
 	// command is the id it came with, if any.
 	command string
-	// watch says the watch of the pull request started it (watch.go).
-	watch bool
+	// watch says the watch of the pull request started it (watch.go), and resume that it was sent at the plan's reset
+	// (resume.go).
+	watch, resume bool
 	// from is who wrote it when its owner did not, helpers that its agent may ask for some, and tools what its agent is
 	// given for that, nil for nothing (helpers.go).
 	from    string
 	helpers bool
 	tools   *toolServer
+	// goesOn is the from of the turn a resume goes on with: what it leaves is then no more its owner's (resume.go).
+	goesOn string
 	// now numbers a message sent now (decision 0114), 0 for one only waiting. inherit says it was written to join the
 	// running turn: as it is taken, it is given that turn's model, mode and level.
 	now     int
@@ -237,6 +246,14 @@ type thread struct {
 	wakeWait  time.Duration
 	// telling are the results the turn being set up tells, until its agent has them.
 	telling []helperResult
+	// hit is the usage limit the running turn ended on, a zero time when its reset is unknown; resuming says its turns
+	// began with a resume. resumeAsked is when the room was asked for one, resumeSent that the question left, and
+	// resumeNext when to ask again after a no (resume.go).
+	hit         *time.Time
+	resuming    bool
+	resumeAsked time.Time
+	resumeSent  bool
+	resumeNext  time.Time
 }
 
 // Manager runs the machine's driven threads. It lives as long as the daemon, across connections: its entries wait in
@@ -573,6 +590,12 @@ func (at Turns) send(command, id string, msg message) {
 		t.queue = append(t.queue, msg)
 		return
 	}
+	// What waited when the plan's limit was reached goes first (resume.go).
+	if waiting := t.unpark(msg.mode); len(waiting) > 0 {
+		t.queue = append(waiting[1:], msg)
+		m.begin(t, waiting[0])
+		return
+	}
 	// Kept on disk with the turn's start: a crash loses both or neither.
 	t.take(command)
 	m.begin(t, msg)
@@ -596,8 +619,9 @@ func (m *Manager) StopOnce(command, id string) {
 		return
 	}
 	if ok {
-		// The owner's stop ends the watch too (MIM-137).
+		// The owner's stop ends the watch too (MIM-137), and a planned resume.
 		m.unwatch(t)
+		m.forgetResume(t)
 	}
 	// So it does its helpers (MIM-135). The stop of a thread being deleted, which its own id names, leaves them be.
 	helped := ok && command != id && m.halt(t)
@@ -654,6 +678,7 @@ func (m *Manager) StopAll() {
 	for _, t := range m.threads {
 		m.unwatch(t)
 		m.halt(t)
+		m.forgetResume(t)
 		m.stop(t)
 		if t.stopShip != nil {
 			t.stopShip()
@@ -725,6 +750,8 @@ func (m *Manager) begin(t *thread, msg message) {
 	t.stopping = false
 	t.state.Running = true
 	t.state.Rest = ""
+	// The limit is the last turn's: a new one ends its order too (resume.go).
+	t.state.Limit, t.state.LimitOut, t.resumeAsked, t.resuming = nil, nil, time.Time{}, msg.resume
 	if w := t.state.Watch; w != nil {
 		w.Turn = msg.watch
 	}
@@ -743,6 +770,14 @@ func (m *Manager) run(t *thread, msg message) {
 		loose := m.ending(t, status)
 		m.mu.Lock()
 		t.cmd, t.done, t.stdin, t.asks, t.acp, t.prompting, t.denied = nil, nil, nil, nil, nil, false, false
+		hit := t.hit
+		t.hit = nil
+		if status != StatusFailed || t.refused || t.stopping || t.barred {
+			hit = nil
+		}
+		if hit != nil {
+			failure = limitStopped
+		}
 		if t.refused {
 			t.refused = false
 			status, failure = StatusFailed, modeRefused
@@ -765,16 +800,21 @@ func (m *Manager) run(t *thread, msg message) {
 		t.over = false
 		if w := t.state.Watch; w != nil {
 			// Only what a turn that ended well left is pushed, once no other one waits. One its owner did not start, on its
-			// helpers' results or for its lead, pushes nothing by itself: it goes with the next push (decision 0113).
-			w.Push, t.lookDue = status == StatusDone && msg.from == "", true
+			// helpers' results or for its lead, pushes nothing by itself: it goes with the next push (decision 0113). Nor
+			// does the resume of such a turn.
+			w.Push, t.lookDue = status == StatusDone && msg.startedBy() == "", true
 		}
 		m.untold(t)
 		if status == StatusFailed {
 			m.turnFailed(t)
 		}
+		number := t.state.Next
 		if !written {
 			m.emit(t, turnEntry(m.opts.Now(), status, failure))
 			m.opts.Log("thread %s: turn %s", t.id, status)
+		}
+		if hit != nil && t.state.Next > number {
+			m.limited(t, number, *hit, msg.startedBy())
 		}
 		t.state.At = m.opts.Now().UnixMilli()
 		t.state.Due = t.state.Dir != ""
@@ -782,7 +822,7 @@ func (m *Manager) run(t *thread, msg message) {
 		// Stop emptied the queue: what is there came after it, and runs.
 		t.stopping = false
 		if len(t.queue) == 0 {
-			t.busy, t.queue = false, nil
+			t.busy, t.queue, t.resuming = false, nil, false
 			t.state.Running = false
 			m.save(t)
 			m.ended(t, status, failure, loose)
@@ -826,7 +866,7 @@ func (m *Manager) turn(t *thread, msg message) (string, string) {
 	// Read again: the rules may have lowered it since.
 	refusal := m.fits(t)
 	msg.mode = t.mode
-	prompt := Entry{Kind: KindPrompt, At: stamp(m.opts.Now()), Text: cut(t.masker.Text(msg.text), MaxText), Model: msg.model, Mode: msg.mode, Images: msg.images, Watch: msg.watch, From: msg.from}
+	prompt := Entry{Kind: KindPrompt, At: stamp(m.opts.Now()), Text: cut(t.masker.Text(msg.text), MaxText), Model: msg.model, Mode: msg.mode, Images: msg.images, Watch: msg.watch, From: msg.from, Resume: msg.resume}
 	if msg.now > 0 {
 		// Sent now and run on its own: the page knows it by its id.
 		prompt.Message = msg.command

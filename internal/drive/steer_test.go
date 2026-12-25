@@ -60,6 +60,12 @@ func playSteer(prompt string, stdin *bufio.Reader) int {
 		say(replay)
 		reply("And " + text)
 		say(done)
+	case "limited-steered":
+		// The limit ends the turn, then the message, taken as a turn of its own, meets it again.
+		playLimit("limit")
+		time.Sleep(200 * time.Millisecond)
+		say(replay)
+		return playLimit("limit")
 	case "deaf":
 		say(done)
 		os.Exit(0)

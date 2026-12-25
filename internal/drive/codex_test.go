@@ -207,6 +207,8 @@ func (f *fakeCodex) play(scenario string) bool {
 		f.completed("completed", "")
 	case "fail":
 		f.completed("failed", "You've hit your usage limit.")
+	case "limit", "limit-both", "limit-open", "limit-unsaid":
+		f.limited(scenario)
 	case "crash":
 		return false
 	case "sleep":

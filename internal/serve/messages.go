@@ -110,6 +110,9 @@ type Command struct {
 	Helpers bool
 	Answer  drive.HelperAnswer
 	Wake    drive.HelperGo
+	// Resume is a thread-resume's order, and ResumeGo the answer a thread-resume-go brings (decision 0115).
+	Resume   drive.ResumeOrder
+	ResumeGo drive.ResumeGo
 }
 
 // maxProjectID bounds a project's id, as the server does.
@@ -165,7 +168,8 @@ func ParseCommand(text string) (Command, error) {
 		return parseIssueAsk(head.Type, text)
 	case "thread-start", "thread-send", "thread-stop", "thread-answer", "thread-reply", "thread-mode", "thread-ack",
 		"thread-changes-ack", "thread-look", "thread-rest", "thread-rules", "thread-ship", "thread-ship-ack", "thread-merge", "thread-fetch", "thread-push",
-		"thread-watch", "thread-watch-go", "thread-watch-ack", "thread-now":
+		"thread-watch", "thread-watch-go", "thread-watch-ack", "thread-now",
+		"thread-resume", "thread-resume-go", "thread-limit-ack":
 		return parseThreadCommand(head.Type, text)
 	case "thread-helper-answer":
 		return parseHelperAnswer(text)
@@ -344,6 +348,48 @@ func NewWatchState(r drive.WatchReport) WatchState {
 	return s
 }
 
+// ThreadLimit says a turn ended on its agent's usage limit, and when that resets, null when the agent didn't say
+// (decision 0115): never the plan, which limit it was, how much is left or the agent's words. The room acks its rev.
+type ThreadLimit struct {
+	Type    string         `json:"type"`
+	Thread  string         `json:"thread"`
+	Rev     int            `json:"rev"`
+	Turn    int            `json:"turn"`
+	Resets  *string        `json:"resets"`
+	Dropped *DroppedResume `json:"dropped,omitempty"`
+}
+
+// DroppedResume is an order mima dropped by itself.
+type DroppedResume struct {
+	Order string `json:"order"`
+	Why   string `json:"why"`
+}
+
+// NewThreadLimit wraps a thread's limit for the channel.
+func NewThreadLimit(r drive.LimitReport) ThreadLimit {
+	l := ThreadLimit{Type: "thread-limit", Thread: r.Thread, Rev: r.Rev, Turn: r.Turn}
+	if !r.Resets.IsZero() {
+		at := r.Resets.UTC().Format("2006-01-02T15:04:05.000Z")
+		l.Resets = &at
+	}
+	if r.Order != "" {
+		l.Dropped = &DroppedResume{Order: r.Order, Why: r.Why}
+	}
+	return l
+}
+
+// ResumeClaim asks the room to start a resume that is due (decision 0115).
+type ResumeClaim struct {
+	Type   string `json:"type"`
+	Thread string `json:"thread"`
+	Order  string `json:"order"`
+}
+
+// NewResumeClaim wraps a claim for the channel.
+func NewResumeClaim(c drive.ResumeClaim) ResumeClaim {
+	return ResumeClaim{Type: "thread-resume-claim", Thread: c.Thread, Order: c.Order}
+}
+
 // validOrder checks a ship's order as packages/protocol ShipOrder does.
 func validOrder(o drive.ShipOrder) error {
 	switch {
@@ -417,6 +463,7 @@ func parseThreadCommand(kind, text string) (Command, error) {
 		Until  *string        `json:"until"`
 		Step   *string        `json:"step"`
 		OK     *bool          `json:"ok"`
+		Order  *string        `json:"order"`
 		Rules  *sentRules     `json:"rules"`
 		Helper *struct {
 			Lead   string `json:"lead"`
@@ -447,7 +494,8 @@ func parseThreadCommand(kind, text string) (Command, error) {
 		"approval": v.Approval != nil, "approve": v.Approve != nil,
 		"question": v.Question != nil, "answers": v.Answers != nil, "branch": v.Branch != nil,
 		"at": v.At != nil, "number": v.Number != nil, "head": v.Head != nil, "method": v.Method != nil,
-		"watch": v.Watch != nil, "on": v.On != nil, "until": v.Until != nil, "step": v.Step != nil, "ok": v.OK != nil}
+		"watch": v.Watch != nil, "on": v.On != nil, "until": v.Until != nil, "step": v.Step != nil, "ok": v.OK != nil,
+		"order": v.Order != nil}
 	want := map[string][]string{
 		"thread-start":  {"path", "worktree", "prompt", "model", "mode"},
 		"thread-send":   {"text", "model", "mode"},
@@ -469,6 +517,9 @@ func parseThreadCommand(kind, text string) (Command, error) {
 		"thread-watch":       {"watch", "on"},
 		"thread-watch-go":    {"watch", "step", "ok"},
 		"thread-watch-ack":   {"rev"},
+		"thread-resume":      {"order", "on"},
+		"thread-resume-go":   {"order", "ok"},
+		"thread-limit-ack":   {"rev"},
 		"thread-rules":       {},
 	}[kind]
 	// A watch turned on carries more than one turned off, and a turn allowed more than any other answer.
@@ -476,6 +527,9 @@ func parseThreadCommand(kind, text string) (Command, error) {
 		want = append(want, "branch", "message", "until")
 	}
 	if kind == "thread-watch-go" && v.OK != nil && *v.OK && v.Step != nil && *v.Step == "turn" {
+		want = append(want, "text", "model", "mode")
+	}
+	if kind == "thread-resume-go" && v.OK != nil && *v.OK {
 		want = append(want, "text", "model", "mode")
 	}
 	if v.Images != nil && kind != "thread-start" && kind != "thread-send" {
@@ -496,7 +550,7 @@ func parseThreadCommand(kind, text string) (Command, error) {
 		}
 		cmd.Now = true
 	}
-	turn := kind == "thread-watch-go" && v.Text != nil
+	turn := (kind == "thread-watch-go" || kind == "thread-resume-go") && v.Text != nil
 	if kind == "thread-rules" && v.Rules == nil {
 		return Command{}, errors.New("no rules")
 	}
@@ -672,7 +726,27 @@ func parseThreadCommand(kind, text string) (Command, error) {
 		cmd.Go.Text, cmd.Go.Model, cmd.Go.Mode, cmd.Go.Rules = *v.Text, *v.Model, *v.Mode, rules
 		cmd.Go.Helpers = v.Helpers != nil
 		return cmd, nil
-	case "thread-changes-ack", "thread-ship-ack", "thread-watch-ack":
+	case "thread-resume":
+		if !drive.ValidID(*v.Order) {
+			return Command{}, errors.New("not an order's id")
+		}
+		cmd.Resume = drive.ResumeOrder{Order: *v.Order, On: *v.On}
+		return cmd, nil
+	case "thread-resume-go":
+		if !drive.ValidID(*v.Order) {
+			return Command{}, errors.New("not an order's id")
+		}
+		cmd.ResumeGo = drive.ResumeGo{Order: *v.Order, OK: *v.OK}
+		if v.Text == nil {
+			return cmd, nil
+		}
+		if n := drive.Length(*v.Text); n == 0 || n > drive.MaxText || !drive.ValidModel(*v.Model) || !drive.ValidMode(*v.Mode) {
+			return Command{}, errors.New("a turn's text, model or mode out of bounds")
+		}
+		cmd.ResumeGo.Text, cmd.ResumeGo.Model, cmd.ResumeGo.Mode, cmd.ResumeGo.Rules = *v.Text, *v.Model, *v.Mode, rules
+		cmd.ResumeGo.Helpers = v.Helpers != nil
+		return cmd, nil
+	case "thread-changes-ack", "thread-ship-ack", "thread-watch-ack", "thread-limit-ack":
 		if *v.Rev < 1 {
 			return Command{}, errors.New("rev out of bounds")
 		}

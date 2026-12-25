@@ -259,6 +259,9 @@ func (d grok) turn(t *thread, msg message, dir string) (string, string) {
 		case errors.Is(failed, context.DeadlineExceeded):
 			return StatusFailed, grokSilent
 		case errors.As(failed, &refusal):
+			if grokLimited(refusal) {
+				m.hitLimit(t, time.Time{})
+			}
 			return StatusFailed, cut(t.masker.Text(refusal.Error()), MaxTurnError)
 		}
 		return StatusFailed, failed.Error()
@@ -273,6 +276,15 @@ func (d grok) turn(t *thread, msg message, dir string) (string, string) {
 		return StatusFailed, grokCancelled
 	}
 	return StatusFailed, "Grok Build stopped: " + end.Reason
+}
+
+// grokLimited says Grok refused a prompt because its plan's usage limit is reached. Seen in what grok 2.0.25 recorded:
+// nothing there says when it resets, and the rest of the data names an account, so only the field's presence is read.
+func grokLimited(refusal *acp.Error) bool {
+	var data struct {
+		Limit json.RawMessage `json:"limitHit"`
+	}
+	return json.Unmarshal(refusal.Data, &data) == nil && len(data.Limit) > 0 && string(data.Limit) != "null"
 }
 
 const grokHookDenied = "HookDenied"

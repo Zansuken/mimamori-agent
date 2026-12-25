@@ -145,6 +145,8 @@ const (
 	leadHalted = "Your owner stopped you: nothing was done."
 	noHelper   = "You have no helper with this number. Use list_helpers to see yours."
 	noModeLeft = "This agent has no permission mode as strict as yours, so it can't help you now."
+	// notNow says nothing of why: the lead's entries may be read by its team (decision 0115).
+	notNow     = "This helper can't take a message now. Go on without it, or end your turn."
 	tooLoose   = "The thread that started this one runs in a stricter mode than this agent has, so this message didn't run."
 	barredHere = "The thread that started this one now runs in a stricter mode, and this agent has none as strict. The turn was ended and waiting messages were dropped."
 )
@@ -550,6 +552,11 @@ func (at Turns) SendAsked(command, id, ask, text, model, mode string) bool {
 	if a == nil || a.Helper != t.state.Number {
 		return false
 	}
+	if m.limitAhead(t) {
+		// It would meet its limit again, or end the resume its owner planned.
+		m.resolve(lead, a, refused(notNow))
+		return false
+	}
 	m.rule(t, at.rules)
 	runs, allowed := t.state.Rules.Judge(t.state.Agent, mode)
 	if !allowed {
@@ -562,6 +569,10 @@ func (at Turns) SendAsked(command, id, ask, text, model, mode string) bool {
 	if t.busy {
 		t.queue = append(t.queue, msg)
 		said = fmt.Sprintf("Helper %d is working: it reads your message when its turn ends.", t.state.Number)
+	} else if waiting := t.unpark(runs); len(waiting) > 0 {
+		// What waited at its usage limit goes first (resume.go).
+		t.queue = append(waiting[1:], msg)
+		m.begin(t, waiting[0])
 	} else {
 		t.take(command)
 		m.begin(t, msg)
@@ -682,7 +693,7 @@ func (m *Manager) halt(lead *thread) bool {
 func (m *Manager) wake(t *thread) {
 	running, waiting := t.pending()
 	if len(t.state.Results) == 0 || t.state.Held || t.state.Rest != "" || t.wakeClaim != nil || running || waiting > 0 ||
-		t.shipping || t.owesPush() || m.closing || m.opts.Now().Before(t.wakeAt) {
+		t.shipping || t.owesPush() || m.held(t) || m.closing || m.opts.Now().Before(t.wakeAt) {
 		return
 	}
 	t.wakeClaim = &claimedWake{id: newUUID(), at: m.opts.Now()}
@@ -751,7 +762,8 @@ func (m *Manager) Wake(id string, answer HelperGo) {
 		return
 	}
 	// What came meanwhile goes first: the results wait for the end of it.
-	if running, waiting := t.pending(); running || waiting > 0 || t.shipping || t.owesPush() || t.state.Held || len(t.state.Results) == 0 {
+	if running, waiting := t.pending(); running || waiting > 0 || t.shipping || t.owesPush() || m.held(t) || t.state.Held ||
+		len(t.state.Results) == 0 {
 		return
 	}
 	t.wakeWait, t.wakeAt = 0, time.Time{}

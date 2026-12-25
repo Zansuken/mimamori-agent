@@ -384,7 +384,7 @@ func session(ctx context.Context, opts Options, api, token string, threads *driv
 		return nil
 	}
 	// Then each thread's latest changes, and where its ship stands, that the room has not stored (decision 0088).
-	reported, shipped, watched := map[string]int{}, map[string]int{}, map[string]int{}
+	reported, shipped, watched, limited := map[string]int{}, map[string]int{}, map[string]int{}, map[string]int{}
 	sendReports := func() error {
 		for _, r := range threads.Reports() {
 			if reported[r.Thread] == r.Rev {
@@ -417,12 +417,29 @@ func session(ctx context.Context, opts Options, api, token string, threads *driv
 			}
 			watched[r.Thread] = r.Rev
 		}
+		// Each usage limit a turn ended on, and why an order to resume was dropped (decision 0115).
+		for _, r := range threads.Limits() {
+			if limited[r.Thread] == r.Rev {
+				continue
+			}
+			message, _ := json.Marshal(NewThreadLimit(r))
+			if err := conn.Write(ctx, string(message)); err != nil {
+				return err
+			}
+			limited[r.Thread] = r.Rev
+		}
 		return nil
 	}
-	// What a watched thread asks to do, asked once: a connection lost asks again at a later look.
+	// What a watched thread, or one to resume, asks to do, asked once: a connection lost asks again at a later look.
 	sendClaims := func() error {
 		for _, c := range threads.Claims() {
 			message, _ := json.Marshal(NewWatchClaim(c))
+			if err := conn.Write(ctx, string(message)); err != nil {
+				return err
+			}
+		}
+		for _, c := range threads.ResumeClaims() {
+			message, _ := json.Marshal(NewResumeClaim(c))
 			if err := conn.Write(ctx, string(message)); err != nil {
 				return err
 			}
@@ -637,6 +654,8 @@ func session(ctx context.Context, opts Options, api, token string, threads *driv
 				return err
 			}
 		case <-watch.C:
+			// The resumes that are due first: a watch waits for them.
+			threads.LookResumes()
 			threads.LookWatches()
 			threads.LookHelpers()
 			if err := sendClaims(); err != nil {
@@ -841,6 +860,12 @@ func runThreadCommand(opts Options, threads *drive.Manager, command Command) boo
 		threads.Wake(command.Thread, command.Wake)
 	case "thread-watch-ack":
 		threads.AckWatch(command.Thread, command.Rev)
+	case "thread-resume":
+		threads.ResumeOnce(command.ID, command.Thread, command.Resume)
+	case "thread-resume-go":
+		threads.AllowResume(command.Thread, command.ResumeGo)
+	case "thread-limit-ack":
+		threads.AckLimit(command.Thread, command.Rev)
 	case "thread-look":
 		threads.Look(command.Thread)
 	case "thread-rest":

@@ -303,8 +303,9 @@ func (m *Manager) Rest(id string, gone bool) {
 		}
 		return
 	}
-	// An archived or deleted thread is not watched (MIM-137).
+	// An archived or deleted thread is not watched (MIM-137), nor resumed.
 	m.unwatch(t)
+	m.forgetResume(t)
 	if gone {
 		t.state.Rest = restGone
 		// Its helpers go on as ordinary threads; a helper's own lead no longer has it (MIM-135).

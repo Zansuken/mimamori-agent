@@ -239,6 +239,9 @@ func (d codex) turn(t *thread, msg message, dir string) (string, string) {
 		return StatusDone, ""
 	case end.status == "interrupted" || stopping:
 		return StatusStopped, ""
+	case end.status == "failed" && end.limited:
+		m.hitLimit(t, play.windows.resets())
+		return StatusFailed, limitStopped
 	case end.status == "failed" && end.message != "":
 		return StatusFailed, cut(t.masker.Text(end.message), MaxTurnError)
 	case end.gone && ended != nil:
@@ -334,7 +337,44 @@ func imageExtension(kind string) string {
 type codexEnd struct {
 	status, message string
 	gone            bool
+	// limited: the plan's usage limit ended it.
+	limited bool
 }
+
+// codexWindows are the usage windows of the member's plan, as Codex last said them: only what tells when a limit that
+// was reached resets is read, and none of it is kept or logged (decision 0115).
+type codexWindows struct {
+	Primary   *codexWindow `json:"primary"`
+	Secondary *codexWindow `json:"secondary"`
+}
+
+type codexWindow struct {
+	Used   float64 `json:"usedPercent"`
+	Resets int64   `json:"resetsAt"`
+}
+
+// resets is when the thread can go on: once every window that is used up has reset. Zero when none is, as for a limit on
+// credits or on spending, or when Codex didn't say.
+func (w codexWindows) resets() time.Time {
+	var last int64
+	for _, one := range []*codexWindow{w.Primary, w.Secondary} {
+		if one == nil || one.Used < 100 {
+			continue
+		}
+		if one.Resets == 0 {
+			return time.Time{}
+		}
+		last = max(last, one.Resets)
+	}
+	if last == 0 {
+		return time.Time{}
+	}
+	return time.Unix(last, 0)
+}
+
+// codexLimit is Codex's code for a turn its plan's usage limit ended (app-server schema, 0.180.0): a string, where the
+// codes with details are objects.
+const codexLimit = `"usageLimitExceeded"`
 
 // codexTurn reads one turn's notifications into entries, and holds what Codex asks for the member.
 type codexTurn struct {
@@ -350,6 +390,8 @@ type codexTurn struct {
 	// gives are the messages sent into the turn, and folders where their images are.
 	gives   lane
 	folders []string
+	// windows are read by the turn once ended has told: Codex sends them before.
+	windows codexWindows
 }
 
 type codexCall struct {
@@ -550,11 +592,22 @@ func (p *codexTurn) Notification(method string, params json.RawMessage) {
 			ID     string `json:"id"`
 			Status string `json:"status"`
 			Error  *struct {
-				Message string `json:"message"`
+				Message string          `json:"message"`
+				Info    json.RawMessage `json:"codexErrorInfo"`
 			} `json:"error"`
 		} `json:"turn"`
+		Limits *struct {
+			codexWindows
+		} `json:"rateLimits"`
 	}
 	if json.Unmarshal(params, &v) != nil {
+		return
+	}
+	if method == "account/rateLimits/updated" {
+		// The account's, of no thread. The latest one before the turn's end is the one that ended it.
+		if v.Limits != nil {
+			p.windows = v.Limits.codexWindows
+		}
 		return
 	}
 	p.m.mu.Lock()
@@ -567,6 +620,7 @@ func (p *codexTurn) Notification(method string, params json.RawMessage) {
 		end := codexEnd{status: v.Turn.Status}
 		if v.Turn.Error != nil {
 			end.message = strings.TrimSpace(v.Turn.Error.Message)
+			end.limited = string(v.Turn.Error.Info) == codexLimit
 		}
 		p.end(end)
 		return

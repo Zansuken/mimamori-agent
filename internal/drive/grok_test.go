@@ -204,6 +204,11 @@ func playGrok(record string) int {
 			if reason == "" {
 				return 7
 			}
+			if reason == "limit" {
+				// As grok 2.0.25 recorded one, its account left out.
+				f.say(`{"jsonrpc":"2.0","id":` + string(line.ID) + `,"error":{"code":-32603,"message":"SECRET words of the plan","data":{"limitHit":{"plan":"SECRET"}}}}`)
+				continue
+			}
 			answer(`{"stopReason":"` + reason + `"}`)
 		}
 	}
@@ -284,6 +289,8 @@ func (f *fakeGrok) play(scenario string) string {
 		f.call("c1", "use_tool", `{"variant":"MCPTool","tool_name":"probe__stamp","tool_input":{}}`)
 		f.done("c1", "completed", `"rawOutput":{"type":"MCP"}`)
 		time.Sleep(500 * time.Millisecond)
+	case "limit":
+		return "limit"
 	case "fetch":
 		f.call("c1", "web_fetch", `{"url":"https://example.com"}`)
 		f.done("c1", "completed", `"rawOutput":{}`)

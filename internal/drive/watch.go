@@ -229,6 +229,7 @@ func (m *Manager) Reconnected() {
 		t := m.threads[id]
 		m.reconnected(t)
 		t.claim = nil
+		t.resumeAsked, t.resumeNext = time.Time{}, time.Time{}
 		if w := t.state.Watch; w != nil && !t.state.WatchDue {
 			m.sayWatch(t, watchReport{Watch: w.ID})
 		}
@@ -273,7 +274,8 @@ func (m *Manager) LookWatches() {
 			t.claim = nil
 		}
 		// A look waits for the thread to be idle: there is nothing to start or push before. After a turn it is due at once.
-		if t.claim != nil || !m.idle(t) || (now.Before(t.lookAt) && !t.lookDue) {
+		// Nor does it start one in a thread whose usage limit has not reset, or that is to resume (resume.go).
+		if t.claim != nil || !m.idle(t) || m.held(t) || (now.Before(t.lookAt) && !t.lookDue) {
 			continue
 		}
 		t.looking, t.lookDue = true, false
@@ -460,7 +462,7 @@ func (m *Manager) Allow(id string, answer WatchGo) {
 	}
 	t.claim = nil
 	// A message or a ship that came meanwhile goes first: the next look claims again.
-	if running, waiting := t.pending(); !answer.OK || running || waiting > 0 || t.shipping {
+	if running, waiting := t.pending(); !answer.OK || running || waiting > 0 || t.shipping || m.held(t) {
 		return
 	}
 	if c.step == stepTurnClaim {

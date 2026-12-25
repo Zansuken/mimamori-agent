@@ -23,6 +23,27 @@ type stream struct {
 	masker *mask.Masker
 	// result is the turn's result line, once read.
 	result *result
+	// limit is the plan's usage limit the last request was refused for, nil while none is. withheld is what Claude Code
+	// wrote about a refused request, until the turn's end tells whether that was the limit.
+	limit    *claudeLimit
+	withheld []Entry
+}
+
+// claudeLimit is what a `rate_limit_event` line says of a limit that is reached (SDKRateLimitEvent). Which limit it is
+// and what is left are not read.
+type claudeLimit struct {
+	Status string `json:"status"`
+	// Resets is in Unix seconds, seen with Claude Code 2.1.358 (decision 0115).
+	Resets int64  `json:"resetsAt"`
+	Code   string `json:"errorCode"`
+}
+
+// resets is when the limit does, zero when nobody knows: with credits to buy, no time brings the turn back.
+func (l claudeLimit) resets() time.Time {
+	if l.Resets <= 0 || l.Code != "" {
+		return time.Time{}
+	}
+	return time.Unix(l.Resets, 0)
 }
 
 type call struct{ name, path string }
@@ -42,6 +63,9 @@ type streamLine struct {
 		Model   string          `json:"model"`
 		Content json.RawMessage `json:"content"`
 	} `json:"message"`
+	// Error is an assistant line's: why the request it stands for failed.
+	Error json.RawMessage `json:"error"`
+	Limit *claudeLimit    `json:"rate_limit_info"`
 }
 
 type block struct {
@@ -67,13 +91,41 @@ func (s *stream) read(raw []byte) []Entry {
 	}
 	switch line.Type {
 	case "assistant":
-		return s.assistant(line)
+		entries := s.assistant(line)
+		if string(line.Error) == `"rate_limit"` {
+			s.withheld = append(s.withheld, entries...)
+			return nil
+		}
+		return append(s.release(), entries...)
 	case "user":
-		return s.user(line)
+		return append(s.release(), s.user(line)...)
+	case "rate_limit_event":
+		// Said again when it changes: allowed once more, or paid by credits, it no longer stops anything.
+		if s.limit != nil {
+			s.withheld = nil
+		}
+		s.limit = nil
+		if line.Limit != nil && line.Limit.Status == "rejected" {
+			s.limit = line.Limit
+		}
 	case "result":
 		s.result = &result{ok: !line.IsError && line.Subtype == "success", error: resultError(line)}
 	}
 	return nil
+}
+
+// limited says the turn ended on the plan's usage limit.
+func (s *stream) limited() bool { return s.result != nil && !s.result.ok && s.limit != nil }
+
+// release gives back what was withheld, unless it was about the plan's limit: those words name it and its reset, and
+// a shared thread's readers never see them, even when the turn went on (decision 0115).
+func (s *stream) release() []Entry {
+	entries := s.withheld
+	s.withheld = nil
+	if s.limit != nil {
+		return nil
+	}
+	return entries
 }
 
 func (s *stream) blocks(line streamLine) []block {

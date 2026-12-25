@@ -138,8 +138,8 @@ type Entry struct {
 	Text string
 	// Model is a prompt's model code, or the model id a reply reports.
 	Model string
-	// Mode, Images, Watch and From are a prompt's: Watch, that the watch of the pull request started the turn; From, that
-	// its owner did not write it, FromHelper or FromLead (decision 0113).
+	// Mode, Images, Watch, From and Resume are a prompt's: Watch, that the watch of the pull request started the turn; From,
+	// that its owner did not write it, FromHelper or FromLead (decision 0113); Resume, that it was sent at the plan's reset.
 	Mode   string
 	Images []Image
 	Watch  bool
@@ -147,6 +147,7 @@ type Entry struct {
 	// Sent is SentDuring or SentUnsure on a prompt sent into a running turn (decision 0114), and Message that message's id.
 	Sent    string
 	Message string
+	Resume  bool
 	// ID names a tool call, and its result; or an approval, and its answer.
 	ID string
 	// Name is the tool a call, or an approval, is for.
@@ -187,7 +188,8 @@ func (e Entry) MarshalJSON() ([]byte, error) {
 			From    string  `json:"from,omitempty"`
 			Sent    string  `json:"sent,omitempty"`
 			Message string  `json:"message,omitempty"`
-		}{e.Kind, e.At, e.Text, e.Model, e.Mode, e.Images, e.Watch, e.From, e.Sent, e.Message})
+			Resume  bool    `json:"resume,omitempty"`
+		}{e.Kind, e.At, e.Text, e.Model, e.Mode, e.Images, e.Watch, e.From, e.Sent, e.Message, e.Resume})
 	case KindText:
 		return json.Marshal(struct {
 			Kind  string `json:"kind"`
@@ -283,6 +285,7 @@ func (e *Entry) UnmarshalJSON(raw []byte) error {
 		From      string          `json:"from"`
 		Sent      string          `json:"sent"`
 		Message   string          `json:"message"`
+		Resume    bool            `json:"resume"`
 		ID        string          `json:"id"`
 		Name      string          `json:"name"`
 		Summary   string          `json:"summary"`
@@ -302,7 +305,7 @@ func (e *Entry) UnmarshalJSON(raw []byte) error {
 		return err
 	}
 	*e = Entry{Kind: v.Kind, At: v.At, Text: v.Text, Model: v.Model, Mode: v.Mode, Images: v.Images, Watch: v.Watch,
-		From: v.From, Sent: v.Sent, Message: v.Message, ID: v.ID, Name: v.Name,
+		From: v.From, Sent: v.Sent, Message: v.Message, Resume: v.Resume, ID: v.ID, Name: v.Name,
 		Summary: v.Summary, Input: v.Input, Output: v.Output, Request: v.Request, Cut: v.Cut, Reason: v.Reason,
 		Always: v.Always, Answer: v.Answer, Questions: v.Questions, Answers: v.Answers, Status: v.Status}
 	switch v.Kind {

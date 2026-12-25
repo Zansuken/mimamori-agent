@@ -131,8 +131,9 @@ func (d claude) turn(t *thread, msg message, dir string) (string, string) {
 			for _, entry := range entries {
 				m.emit(t, entry)
 			}
-			// A message given in the agent's last words runs as a turn of its own in this process: this one is over.
-			if s.result != nil && t.awaits() && !t.stopping {
+			// A message given in the agent's last words runs as a turn of its own in this process: this one is over. Not one
+			// its usage limit ended: the message meets the same limit, and what is said of it waits for the end (resume.go).
+			if s.result != nil && t.awaits() && !t.stopping && !s.limited() {
 				status, failure := StatusDone, ""
 				if !s.result.ok {
 					status, failure = StatusFailed, s.result.error
@@ -158,6 +159,15 @@ func (d claude) turn(t *thread, msg message, dir string) (string, string) {
 		for _, sent := range slices.Clone(t.sending) {
 			m.refused(t, sent)
 		}
+	}
+	if s.limited() {
+		// What Claude Code wrote of it is dropped: it names the limit and its reset (decision 0115).
+		m.mu.Unlock()
+		m.hitLimit(t, s.limit.resets())
+		return StatusFailed, limitStopped
+	}
+	for _, entry := range s.release() {
+		m.emit(t, entry)
 	}
 	m.mu.Unlock()
 	switch {

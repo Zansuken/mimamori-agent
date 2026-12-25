@@ -136,7 +136,11 @@ func (m *Manager) rule(t *thread, rules *Rules) {
 	rules = m.ruled(t, rules)
 	t.state.Rules = rules
 	agent := t.state.Agent
-	if _, allowed := rules.Judge(agent, t.mode); t.busy && !allowed {
+	_, allowed := rules.Judge(agent, t.mode)
+	if !allowed {
+		m.forgetResume(t)
+	}
+	if t.busy && !allowed {
 		m.unwatch(t)
 		t.barred = true
 		m.stop(t)

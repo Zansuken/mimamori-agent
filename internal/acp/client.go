@@ -27,6 +27,8 @@ var ErrClosed = errors.New("the agent ended")
 type Error struct {
 	Code    int    `json:"code"`
 	Message string `json:"message"`
+	// Data is the agent's own, read by its driver only: never shown, kept or logged.
+	Data json.RawMessage `json:"data"`
 }
 
 func (e *Error) Error() string {
@@ -164,7 +166,7 @@ func (c *Client) Read(line []byte) {
 	switch {
 	case m.Method != "" && hasID:
 		if !c.handler.Request(m.ID, m.Method, m.Params) {
-			_ = c.write(map[string]any{"id": m.ID, "error": Error{methodNotFound, "not supported"}})
+			_ = c.write(map[string]any{"id": m.ID, "error": Error{Code: methodNotFound, Message: "not supported"}})
 		}
 	case m.Method != "":
 		c.handler.Notification(m.Method, m.Params)

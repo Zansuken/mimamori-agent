@@ -1,0 +1,10 @@
+{
+	"type": "thread-resume-go",
+	"thread": "0b9d6c1e-2f4a-4f0e-9a51-7f3c2d1e8a90",
+	"order": "7c2b8d4e-1a63-4f5b-9e07-3d6f1c8a5b24",
+	"ok": true,
+	"text": "Continue where you stopped.",
+	"model": "sonnet",
+	"mode": "ask",
+	"rules": { "mode": "accept-edits" }
+}
