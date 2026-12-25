@@ -341,7 +341,10 @@ func session(ctx context.Context, opts Options, api, token string, threads *driv
 	// Every entry not yet acked goes after the hello, in order; then each new one as it comes. sent is the next entry
 	// of each thread this connection has not sent.
 	sent := map[string]int{}
+	// limits are read before the entries, and sent after them: the room takes one once it holds the turn's end.
+	var limits []drive.LimitReport
 	sendEntries := func() error {
+		limits = threads.Limits()
 		for _, n := range threads.Pending() {
 			if next, ok := sent[n.Thread]; ok && n.Seq < next {
 				continue
@@ -418,7 +421,7 @@ func session(ctx context.Context, opts Options, api, token string, threads *driv
 			watched[r.Thread] = r.Rev
 		}
 		// Each usage limit a turn ended on, and why an order to resume was dropped (decision 0115).
-		for _, r := range threads.Limits() {
+		for _, r := range limits {
 			if limited[r.Thread] == r.Rev {
 				continue
 			}
