@@ -630,10 +630,16 @@ func orElse(s, other string) string {
 }
 
 // ended keeps how a helper's turn ended, and tells its lead unless the lead, or its owner through it, asked for that end.
+// back says the turn came with an order to go back: its owner's business, which does not wake the lead (decision 0116).
 // Called with the lock held, once the thread is idle.
-func (m *Manager) ended(t *thread, status, failure string, loose bool) {
+func (m *Manager) ended(t *thread, status, failure string, loose, back bool) {
 	lead := m.lead(t)
 	if lead == nil {
+		return
+	}
+	if back && t.points.Left == nil {
+		// It did not go back: the helper is as it was.
+		t.quiet = false
 		return
 	}
 	last := helperResult{Number: t.state.Number, Agent: t.state.Agent, Task: t.state.Task, Status: status,
@@ -642,6 +648,10 @@ func (m *Manager) ended(t *thread, status, failure string, loose bool) {
 	quiet := t.quiet
 	t.quiet = false
 	m.save(t)
+	if back {
+		m.retell(t)
+		return
+	}
 	if quiet || lead.state.Rest == restGone {
 		return
 	}
@@ -649,6 +659,27 @@ func (m *Manager) ended(t *thread, status, failure string, loose bool) {
 	lead.state.Results = append(lead.state.Results, last)
 	m.save(lead)
 	m.wake(lead)
+}
+
+// retell puts a helper's last result in the place of the one its lead has not had yet: that one is of a conversation the
+// helper left. A lead that has had it, or waits for none, is told nothing. Called with the lock held.
+func (m *Manager) retell(t *thread) {
+	lead := m.lead(t)
+	if lead == nil || t.state.Last == nil {
+		return
+	}
+	i := slices.IndexFunc(lead.state.Results, func(r helperResult) bool { return r.Number == t.state.Number })
+	if i < 0 {
+		return
+	}
+	lead.state.Results = slices.Clone(lead.state.Results)
+	lead.state.Results[i] = *t.state.Last
+	m.save(lead)
+}
+
+// helped says one of a thread's helpers works. Called with the lock held.
+func (m *Manager) helped(t *thread) bool {
+	return slices.ContainsFunc(m.helpers(t.id), func(h *thread) bool { return h.busy })
 }
 
 // drop forgets the result of a helper that waits for its lead. Called with the lock held.

@@ -70,6 +70,8 @@ const (
 	KindQuestionAnswer = "question-answer"
 	// Where a thread continued from a terminal session starts to be driven (decision 0099).
 	KindContinued = "continued"
+	// The thread went back to an earlier point, or undid it (decision 0116).
+	KindRewind = "rewind"
 
 	AnswerApproved  = "approved"
 	AnswerDenied    = "denied"
@@ -78,6 +80,13 @@ const (
 	StatusDone    = "done"
 	StatusFailed  = "failed"
 	StatusStopped = "stopped"
+
+	// What became of a worktree's files when the thread went back (a rewind's Files).
+	FilesKept     = "kept"
+	FilesRestored = "restored"
+	// Whether the thread can go back to before a turn: its conversation only, or its worktree's files too (a turn's Back).
+	BackTalk  = "talk"
+	BackFiles = "files"
 )
 
 // Modes a turn may use (packages/protocol ThreadMode).
@@ -170,6 +179,13 @@ type Entry struct {
 	// Status and Error are a turn's: Error is nil unless it failed.
 	Status string
 	Error  *string
+	// Back is a turn's: BackTalk or BackFiles, "" when the thread can't go back to before it (decision 0116).
+	Back string
+	// To, Files and Undo are a rewind's: the prompt it went back to, or the rewind it undoes, and what became of the files.
+	// Its Error says why it could not.
+	To    int
+	Files string
+	Undo  bool
 }
 
 // MarshalJSON writes the entry's own fields only.
@@ -260,7 +276,17 @@ func (e Entry) MarshalJSON() ([]byte, error) {
 			At     string  `json:"at"`
 			Status string  `json:"status"`
 			Error  *string `json:"error"`
-		}{e.Kind, e.At, e.Status, e.Error})
+			Back   string  `json:"back,omitempty"`
+		}{e.Kind, e.At, e.Status, e.Error, e.Back})
+	case KindRewind:
+		return json.Marshal(struct {
+			Kind  string  `json:"kind"`
+			At    string  `json:"at"`
+			To    int     `json:"to"`
+			Files string  `json:"files"`
+			Undo  bool    `json:"undo,omitempty"`
+			Error *string `json:"error,omitempty"`
+		}{e.Kind, e.At, e.To, e.Files, e.Undo, e.Error})
 	case KindContinued:
 		return json.Marshal(struct {
 			Kind string `json:"kind"`
@@ -297,6 +323,10 @@ func (e *Entry) UnmarshalJSON(raw []byte) error {
 		Answers   []string        `json:"answers"`
 		Status    string          `json:"status"`
 		Error     json.RawMessage `json:"error"`
+		Back      string          `json:"back"`
+		To        int             `json:"to"`
+		Files     string          `json:"files"`
+		Undo      bool            `json:"undo"`
 	}
 	if err := json.Unmarshal(raw, &v); err != nil {
 		return err
@@ -304,11 +334,12 @@ func (e *Entry) UnmarshalJSON(raw []byte) error {
 	*e = Entry{Kind: v.Kind, At: v.At, Text: v.Text, Model: v.Model, Mode: v.Mode, Images: v.Images, Watch: v.Watch,
 		From: v.From, Sent: v.Sent, Message: v.Message, ID: v.ID, Name: v.Name,
 		Summary: v.Summary, Input: v.Input, Output: v.Output, Request: v.Request, Cut: v.Cut, Reason: v.Reason,
-		Always: v.Always, Answer: v.Answer, Questions: v.Questions, Answers: v.Answers, Status: v.Status}
-	switch v.Kind {
-	case KindToolResult:
+		Always: v.Always, Answer: v.Answer, Questions: v.Questions, Answers: v.Answers, Status: v.Status,
+		Back: v.Back, To: v.To, Files: v.Files, Undo: v.Undo}
+	switch {
+	case v.Kind == KindToolResult:
 		return json.Unmarshal(v.Error, &e.IsError)
-	case KindTurn:
+	case v.Kind == KindTurn, v.Kind == KindRewind && v.Error != nil:
 		return json.Unmarshal(v.Error, &e.Error)
 	}
 	return nil

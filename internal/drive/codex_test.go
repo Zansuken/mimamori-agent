@@ -81,6 +81,7 @@ func playCodex(record string) int {
 		return 0
 	}
 	broken := os.Getenv("MIMA_FAKE_CODEX_BROKEN")
+	experimental := false
 	for {
 		line, ok := f.next()
 		if !ok {
@@ -93,6 +94,7 @@ func playCodex(record string) int {
 		opened := `{"thread":{"id":"` + codexThreadID + `","path":"/SECRET/rollout.jsonl"},"model":"gpt-6.3-astra","cwd":"/x"}`
 		switch line.Method {
 		case "initialize":
+			experimental = strings.Contains(string(line.Params), `"experimentalApi":true`)
 			answer(`{"userAgent":"mimamori/0.179.0","codexHome":"/SECRET/.codex"}`)
 		case "account/read":
 			if broken == "signed-out" {
@@ -109,7 +111,12 @@ func playCodex(record string) int {
 				`{"id":"secret-preview","displayName":"Hidden","hidden":true,"isDefault":false},` +
 				`{"id":"not an id","displayName":"Odd","hidden":false,"isDefault":false}],"nextCursor":null}`)
 		case "thread/start":
+			if os.Getenv(remembersEnv) != "" {
+				opened = strings.Replace(opened, codexThreadID, opens("codex-", nil), 1)
+			}
 			answer(opened)
+		case "thread/fork":
+			f.forks(line, experimental, answer, refuse)
 		case "skills/list":
 			answer(`{"data":[{"cwd":"/x","skills":` + os.Getenv("MIMA_FAKE_CODEX_SKILLS") + `,"errors":[]}]}`)
 		case "thread/compact/start":
@@ -137,6 +144,10 @@ func playCodex(record string) int {
 			text := ""
 			for _, block := range v.Input {
 				text += block.Text
+			}
+			if strings.HasPrefix(text, "do ") {
+				f.remembers(line, text, answer)
+				continue
 			}
 			answer(`{"turn":{"id":"turn-1","status":"inProgress","items":[]}}`)
 			f.notify("turn/started", `{"threadId":"`+codexThreadID+`","turn":{"id":"turn-1"}}`)

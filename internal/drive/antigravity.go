@@ -32,6 +32,10 @@ const ThreadEnv = "MIMAMORI_THREAD"
 // shared chat (decision 0065). Not ThreadEnv, which would rename an agent this turn starts.
 const DrivenEnv = "MIMAMORI_DRIVEN"
 
+// SessionEnv is the session ThreadEnv stands for, for a Claude Code thread that went back (decision 0116): an agent this
+// turn starts by itself has another, and keeps its own name.
+const SessionEnv = "MIMAMORI_SESSION"
+
 // setupWait bounds each step before the prompt: agy answers within a few seconds.
 const setupWait = time.Minute
 
@@ -429,7 +433,7 @@ func (p *antigravityTurn) converse(dir, mode string, msg message, images [][]byt
 		p.m.mu.Unlock()
 		return "", errOutruled
 	}
-	p.t.prompting = true
+	p.t.prompting, p.t.moved = true, true
 	p.m.prompted(p.t)
 	if fresh {
 		p.t.state.Session = session
@@ -527,6 +531,7 @@ func (p *antigravityTurn) Notification(method string, params json.RawMessage) {
 			p.flush()
 			p.message = u.Message
 		}
+		p.t.said(u.Message)
 		p.text.WriteString(content.Text)
 	case "tool_call", "tool_call_update":
 		p.tool(u)
@@ -548,6 +553,8 @@ func (p *antigravityTurn) tool(u agyUpdate) {
 	if u.ID == "" || len(u.ID) > maxToolID {
 		return
 	}
+	// What it did since its last words has no name: a copy cut there would leave it out.
+	p.t.said("")
 	c := p.calls[u.ID]
 	if c == nil {
 		c = &agyCall{}

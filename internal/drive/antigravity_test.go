@@ -171,7 +171,13 @@ func playAgy(record string) int {
 				refuse(-32000, "Authentication required")
 				continue
 			}
-			answer(`{"sessionId":"` + agySessionID + `","models":` + fakeModels() + `,"_meta":{"antigravity":{"tier":"SECRET-TIER"}}}`)
+			session := agySessionID
+			if os.Getenv(remembersEnv) != "" {
+				session = opens("agy-", nil)
+			}
+			answer(`{"sessionId":"` + session + `","models":` + fakeModels() + `,"_meta":{"antigravity":{"tier":"SECRET-TIER"}}}`)
+		case "session/fork":
+			f.forks(line, answer, refuse)
 		case "session/resume":
 			if broken == "gone" {
 				refuse(-32603, "Failed to read session "+agySessionID+"\nmore")
@@ -216,6 +222,10 @@ func playAgy(record string) int {
 					f.text("check", "OK")
 				}
 				answer(`{"stopReason":"end_turn"}`)
+				continue
+			}
+			if strings.HasPrefix(text, "do ") {
+				f.remembers(line, text, answer)
 				continue
 			}
 			if word := strings.Fields(text + " reply")[0]; word == "steered" || word == "refusing" || word == "mute" {

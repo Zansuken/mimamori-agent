@@ -16,7 +16,10 @@ import (
 	"github.com/Zansuken/mimamori-agent/internal/chat"
 	"github.com/Zansuken/mimamori-agent/internal/credentials"
 	"github.com/Zansuken/mimamori-agent/internal/event"
+	"github.com/Zansuken/mimamori-agent/internal/floor"
+	"github.com/Zansuken/mimamori-agent/internal/spool"
 	"github.com/Zansuken/mimamori-agent/internal/state"
+	"github.com/Zansuken/mimamori-agent/internal/usage"
 )
 
 const drivenThread = "0b9d6c1e-2f4a-4f0e-9a51-7f3c2d1e8a90"
@@ -64,6 +67,77 @@ func transcript(t *testing.T, lines ...string) string {
 func claudeLine(id, text string, at time.Time) string {
 	return `{"type":"user","uuid":"` + id + `","timestamp":"` + at.Format(time.RFC3339Nano) +
 		`","message":{"role":"user","content":"` + text + `"}}`
+}
+
+// A Claude Code thread that went back runs in another session: it keeps the thread's name in the live view, its usage is
+// counted from the copy on, once, and none of it is shared. An agent it starts keeps its own name (decision 0116).
+func TestAThreadThatWentBackKeepsItsName(t *testing.T) {
+	const copied, nested = "5d0c0f4e-6f0b-4b52-9a51-0c1d2e3f4a5b", "11111111-2222-4333-8444-555555555555"
+	home := linkedHome(t)
+	if err := state.Save(home, state.State{Chat: true, Scope: &state.Scope{Usage: true}}); err != nil {
+		t.Fatal(err)
+	}
+	reply := func(id string, at time.Time) string {
+		return `{"type":"assistant","timestamp":"` + at.Format(time.RFC3339Nano) + `","message":{"id":"` + id +
+			`","model":"claude-haiku-5-5","usage":{"input_tokens":10,"output_tokens":1}}}`
+	}
+	folder := t.TempDir()
+	path := func(session string) string { return filepath.ToSlash(filepath.Join(folder, session+".jsonl")) }
+	put := func(session string, lines ...string) {
+		if err := os.WriteFile(path(session), []byte(strings.Join(lines, "\n")+"\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	call := func(event, session, thread, own string, at time.Time) {
+		var out bytes.Buffer
+		Run(Options{Via: "claude-code", Stdin: strings.NewReader(`{"hook_event_name":"` + event + `","session_id":"` + session +
+			`","transcript_path":"` + path(session) + `","cwd":"/x/api","tool_name":"Bash","prompt":"hi"}`), Stdout: &out, Home: home,
+			Thread: thread, Own: own, Driven: drivenThread, Now: func() time.Time { return at },
+			NewID: func() string { return "evt_test" }, StartSender: (&starter{}).start})
+	}
+	start := time.Now().UTC().Add(-time.Hour).Truncate(time.Second)
+	put(drivenThread, "")
+	call("SessionStart", drivenThread, "", "", start)
+	put(drivenThread, "", reply("m1", start.Add(time.Minute)), reply("m2", start.Add(2*time.Minute)))
+	// Back to before m2: its first hook may come before or after the copy is written.
+	if err := floor.Set(home, copied, start.Add(10*time.Minute)); err != nil {
+		t.Fatal(err)
+	}
+	call("SessionStart", copied, drivenThread, copied, start.Add(10*time.Minute))
+	put(copied, reply("m1", start.Add(time.Minute)), reply("m3", start.Add(11*time.Minute)))
+	call("Stop", copied, drivenThread, copied, start.Add(12*time.Minute))
+	call("SessionStart", nested, drivenThread, copied, start.Add(12*time.Minute))
+
+	var bodies []string
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		raw, _ := io.ReadAll(r.Body)
+		bodies = append(bodies, string(raw))
+		w.WriteHeader(http.StatusAccepted)
+	}))
+	defer server.Close()
+	usage.Send(context.Background(), server.Client(), home, credentials.Credentials{API: server.URL, Token: "mima_test"}, time.Now())
+	all := strings.Join(bodies, "\n")
+	for _, id := range []string{"m1", "m2", "m3"} {
+		if got := strings.Count(all, `"id":"`+id+`"`); got != 1 {
+			t.Errorf("%s was counted %d times: %s", id, got, all)
+		}
+	}
+	if strings.Contains(all, copied) {
+		t.Errorf("the copy's own id was sent: %s", all)
+	}
+	if got := sent(t, home); got != "" {
+		t.Errorf("shared: %s", got)
+	}
+	var raw []byte
+	names, _ := filepath.Glob(filepath.Join(spool.Dir(home), "*"))
+	for _, name := range names {
+		one, _ := os.ReadFile(name)
+		raw = append(raw, one...)
+	}
+	events := string(raw)
+	if strings.Contains(events, copied) || strings.Count(events, drivenThread) != 3 || strings.Count(events, nested) != 1 {
+		t.Errorf("events: %s", events)
+	}
 }
 
 // A driven thread's content never goes through the shared chat (decisions 0027 and 0065), whatever the agent.

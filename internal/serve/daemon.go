@@ -803,6 +803,12 @@ func runThreadCommand(opts Options, threads *drive.Manager, command Command) boo
 	case "thread-now":
 		opts.Log("thread %s: send a waiting message now", command.Thread)
 		threads.At("").Under(command.Rules).NowOnce(command.ID, command.Thread, command.Waiting)
+	case "thread-rewind":
+		opts.Log("thread %s: go back", command.Thread)
+		threads.At(command.Level).Under(command.Rules).Helping(command.Helpers).RewindOnce(command.ID, command.Thread, command.To, command.Restore, command.Text, command.Model, command.Mode, command.Images...)
+	case "thread-rewind-undo":
+		opts.Log("thread %s: undo going back", command.Thread)
+		threads.UndoOnce(command.ID, command.Thread, command.To)
 	case "thread-stop":
 		opts.Log("thread %s: stop", command.Thread)
 		threads.StopOnce(command.ID, command.Thread)

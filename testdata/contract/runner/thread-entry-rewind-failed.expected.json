@@ -1,0 +1,12 @@
+{
+	"type": "thread-entry",
+	"thread": "0b9d6c1e-2f4a-4f0e-9a51-7f3c2d1e8a90",
+	"seq": 9,
+	"entry": {
+		"kind": "rewind",
+		"at": "2026-12-25T14:05:00.000Z",
+		"to": 5,
+		"files": "kept",
+		"error": "A turn was running"
+	}
+}

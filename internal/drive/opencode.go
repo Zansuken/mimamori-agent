@@ -521,7 +521,7 @@ func (p *openCodeTurn) converse(msg message, images [][]byte) (string, error) {
 		p.m.mu.Unlock()
 		return "", errOutruled
 	}
-	p.t.prompting = true
+	p.t.prompting, p.t.moved = true, true
 	p.m.prompted(p.t)
 	if fresh {
 		p.t.state.Session = session
@@ -672,6 +672,7 @@ func (p *openCodeTurn) Notification(method string, params json.RawMessage) {
 			p.flush()
 			p.next()
 			p.message = u.Message
+			p.t.said(u.Message)
 		}
 		p.text.WriteString(content.Text)
 	case "tool_call", "tool_call_update":

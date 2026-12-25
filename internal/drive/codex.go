@@ -376,9 +376,16 @@ type codexOpened struct {
 
 // openCodex says hello to a `codex app-server` just started.
 func openCodex(ctx context.Context, client *acp.Client) error {
-	err := setupCall(ctx, client, "initialize", map[string]any{
-		"clientInfo": map[string]string{"name": "mimamori", "title": "Mimamori", "version": "1"},
-	}, nil)
+	return openCodexWith(ctx, client, nil)
+}
+
+// openCodexWith is openCodex with what mima says it can do, nil for nothing.
+func openCodexWith(ctx context.Context, client *acp.Client, capabilities map[string]any) error {
+	hello := map[string]any{"clientInfo": map[string]string{"name": "mimamori", "title": "Mimamori", "version": "1"}}
+	if capabilities != nil {
+		hello["capabilities"] = capabilities
+	}
+	err := setupCall(ctx, client, "initialize", hello, nil)
 	if err == nil {
 		client.Notify("initialized", nil)
 	}
@@ -492,6 +499,7 @@ func (p *codexTurn) converse(dir, approval, sandbox string, msg message, files [
 		p.t.state.Session = session
 		p.m.save(p.t)
 	}
+	p.m.mark(p.t, started.Turn.ID)
 	stopping := p.t.stopping || p.m.closing
 	p.m.mu.Unlock()
 	if stopping {
@@ -951,6 +959,11 @@ func probeCodex(ctx context.Context, home string, find func() (string, error)) M
 func codexServer(path, dir string) (client *acp.Client, stop func(), err error) {
 	cmd := exec.Command(path, "app-server")
 	cmd.Dir = dir
+	return talkTo(cmd)
+}
+
+// talkTo starts a JSON-RPC server that is given no prompt; stop ends it.
+func talkTo(cmd *exec.Cmd) (client *acp.Client, stop func(), err error) {
 	cmd.WaitDelay = time.Second
 	detach(cmd)
 	stdin, err := cmd.StdinPipe()

@@ -1,0 +1,9 @@
+{
+	"type": "thread-rewind",
+	"thread": "0b9d6c1e-2f4a-4f0e-9a51-7f3c2d1e8a90",
+	"to": 0,
+	"files": "keep",
+	"text": "Again",
+	"model": "default",
+	"mode": "ask"
+}

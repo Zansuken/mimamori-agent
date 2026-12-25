@@ -340,6 +340,8 @@ func runHook(args []string) {
 		Thread: os.Getenv("MIMAMORI_THREAD"),
 		// A Claude Code turn driven from Mimamori.
 		Driven: os.Getenv("MIMAMORI_DRIVEN"),
+		// The session of a Claude Code thread that went back (MIM-138).
+		Own: os.Getenv("MIMAMORI_SESSION"),
 		// The line that checks a driven Antigravity turn's gate (MIM-189).
 		Check: drive.AntigravityCheck(os.Getenv(drive.AntigravityGateEnv)),
 		StartSender: func() error {

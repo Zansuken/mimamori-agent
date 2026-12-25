@@ -221,6 +221,8 @@ func playOpenCode(record string) int {
 			fmt.Printf("%s\n%s,\n  \"variants\": %s\n}\n", m[0], strings.TrimSuffix(string(raw), "\n}"), variants)
 		}
 		return 0
+	case "serve --hostname":
+		return openCodeServes()
 	case "acp":
 	default:
 		return 2
@@ -257,7 +259,11 @@ func playOpenCode(record string) int {
 			if f.broken != "plugin" {
 				_ = os.WriteFile(gate.Loaded, []byte("1"), 0o600)
 			}
-			answer(`{"sessionId":"` + openCodeSessionID + `","configOptions":[{"id":"mode","currentValue":` + quote(agent) + `}]}`)
+			session := openCodeSessionID
+			if os.Getenv(remembersEnv) != "" {
+				session = opens("oc-", nil)
+			}
+			answer(`{"sessionId":"` + session + `","configOptions":[{"id":"mode","currentValue":` + quote(agent) + `}]}`)
 		case "session/resume":
 			if f.broken == "gone" {
 				refuse(-32603, "Internal error: OpenCode service failure")
@@ -298,6 +304,12 @@ func playOpenCode(record string) int {
 			text := ""
 			for _, block := range v.Prompt {
 				text += block.Text
+			}
+			if strings.HasPrefix(text, "do ") {
+				known, message := remembers(f.dir, sessionIn(line.Params), text)
+				f.text(message, known)
+				answer(`{"stopReason":"end_turn"}`)
+				continue
 			}
 			if word := strings.Fields(text + " reply")[0]; word == "steered" || word == "refusing" || word == "mute" {
 				if !f.steered(word, line.ID) {
