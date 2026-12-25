@@ -58,12 +58,11 @@ func (p *acpPrompts) send(first any) (string, error) {
 	}
 }
 
-// over says whether every prompt is answered, and the last one. No more goes in from then: what was on its way is
-// waited for first.
+// over says whether every prompt is answered, and the last one. No more goes in from then: what was still on its way
+// is put back, and waited for first.
 func (p *acpPrompts) over() (*acpPrompt, bool) {
-	waiting := func(q *acpPrompt) bool { return !q.answered }
 	p.m.mu.Lock()
-	done := !slices.ContainsFunc(p.list, waiting)
+	done := !slices.ContainsFunc(p.list, func(q *acpPrompt) bool { return !q.answered })
 	if done {
 		p.t.port = nil
 	}
@@ -74,9 +73,6 @@ func (p *acpPrompts) over() (*acpPrompt, bool) {
 	p.gives.wait()
 	p.m.mu.Lock()
 	defer p.m.mu.Unlock()
-	if slices.ContainsFunc(p.list, waiting) {
-		return nil, false
-	}
 	return p.list[len(p.list)-1], true
 }
 
@@ -140,10 +136,10 @@ func (p *acpPrompts) shown(s *steering) {
 	p.m.taken(p.t, s)
 }
 
-// showSent writes the entry of each message given. Called with the lock held.
+// showSent writes the entry of each message sent. Called with the lock held.
 func (p *acpPrompts) showSent() {
 	for _, s := range slices.Clone(p.t.sending) {
-		if s.given {
+		if s.sent {
 			p.shown(s)
 		}
 	}
@@ -155,12 +151,7 @@ func (p *acpPrompts) port(s *steering) {
 		params, err := p.params(s.msg)
 		p.m.mu.Lock()
 		defer p.m.mu.Unlock()
-		if err != nil {
-			p.m.opts.Log("thread %s: an image was not downloaded: %v", p.t.id, err)
-		}
-		if err != nil || p.t.stopping || p.m.closing || p.start(s, params) != nil {
-			p.m.refused(p.t, s)
-		}
+		p.m.dispatch(p.t, s, err, func() bool { return p.start(s, params) == nil })
 		p.signal()
 	})
 }

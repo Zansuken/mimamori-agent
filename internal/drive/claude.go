@@ -73,14 +73,7 @@ func (d claude) turn(t *thread, msg message, dir string) (string, string) {
 			line, err := m.userLine(t, s.msg, s.msg.command)
 			m.mu.Lock()
 			defer m.mu.Unlock()
-			if err != nil {
-				m.opts.Log("thread %s: an image was not downloaded: %v", t.id, err)
-			}
-			if t.given(s.msg.command) != s {
-				return
-			}
-			if err != nil || !stdin.try(line) {
-				m.refused(t, s)
+			if !m.dispatch(t, s, err, func() bool { return stdin.try(line) }) {
 				listen.shutIfDone()
 			}
 		})
@@ -115,7 +108,7 @@ func (d claude) turn(t *thread, msg message, dir string) (string, string) {
 			}
 			m.mu.Lock()
 			listen.line(line)
-			if sent := t.given(takenID(line)); sent != nil {
+			if sent := t.sent(takenID(line)); sent != nil {
 				if t.over {
 					m.began(t, sent)
 				} else {

@@ -570,9 +570,9 @@ func (m *Manager) stop(t *thread) {
 		t.take(msg.command)
 	}
 	t.queue = nil
-	// What the agent was not given goes as the queue does; what it was is for the turn's end to say.
+	// What the agent was not sent goes as the queue does; what it was is for the turn's end to say.
 	for _, s := range slices.Clone(t.sending) {
-		if !s.given {
+		if !s.sent {
 			t.drop(s)
 			t.take(s.msg.command)
 		}

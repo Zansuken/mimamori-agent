@@ -7,8 +7,8 @@ import (
 )
 
 // A message sent into the running turn (decision 0114). The manager decides where it goes, and a driver only carries
-// it: it says when its agent listens, then what became of each message it was given: taken, refused, or nothing, which
-// leaves it unsure when the turn ends.
+// it: it says when its agent listens, sends each message it was given through dispatch, then says what became of it:
+// taken, refused, or nothing, which leaves it unsure when the turn ends.
 
 // How a prompt sent into a running turn went (packages/protocol PromptEntry).
 const (
@@ -23,9 +23,10 @@ func isCommand(text string) bool { return strings.HasPrefix(strings.TrimSpace(te
 // steering is a message on its way into the running turn.
 type steering struct {
 	msg message
-	// given says the agent was given it, and entry is its prompt entry, made then.
-	given bool
-	entry Entry
+	// given says its agent's port has it, and entry is its prompt entry, made then. sent says it was written to the
+	// agent, which the port does off the lock, later: until then the agent is known not to have it.
+	given, sent bool
+	entry       Entry
 }
 
 // SteerOnce is SendOnce for a message that goes into the running turn, when its agent takes it. With nothing running
@@ -67,13 +68,19 @@ func (at Turns) NowOnce(command, id, waiting string) {
 	m.save(t)
 }
 
-// steer sends msg into t's running turn, or puts it first in the queue when it can't go in now: the turn is being
-// stopped, the agent waits for an answer (decision 0076), it would be read as a command, or the team's rules refuse the
-// running turn's mode or the message's own (decision 0112). Called with the lock held, t busy.
+// mayGo says whether msg may go into t's running turn now: the turn is not being stopped, the agent waits for no
+// answer (decision 0076), and the team's rules refuse neither the turn's mode nor the message's own (decision 0112).
+// Called with the lock held.
+func (m *Manager) mayGo(t *thread, msg message) bool {
+	return !t.stopping && !m.closing && len(t.asks) == 0 && !t.outruled(t.mode) && !t.outruled(msg.mode)
+}
+
+// steer sends msg into t's running turn, or puts it first in the queue when it can't go in now, or would be read as a
+// command. Called with the lock held, t busy.
 func (m *Manager) steer(t *thread, msg message) {
 	t.nows++
 	msg.now = t.nows
-	if t.stopping || len(t.asks) > 0 || isCommand(msg.text) || t.outruled(t.mode) || t.outruled(msg.mode) {
+	if isCommand(msg.text) || !m.mayGo(t, msg) {
 		t.first(msg)
 		return
 	}
@@ -111,7 +118,7 @@ func (m *Manager) listens(t *thread, port func(*steering)) {
 // is needed to say it is unsure is on disk first. Called with the lock held.
 func (m *Manager) give(t *thread, s *steering) {
 	// Asked again here: a message held for its agent may meet a question, or stricter rules.
-	if len(t.asks) > 0 || t.outruled(t.mode) {
+	if !m.mayGo(t, s.msg) {
 		t.drop(s)
 		t.first(s.msg)
 		return
@@ -125,6 +132,24 @@ func (m *Manager) give(t *thread, s *steering) {
 	t.port(s)
 }
 
+// dispatch sends s with send, once its port has what it needed from off the lock (err if it could not). Every port
+// goes through it: a question, a stop, stricter rules or the turn's end may have come while an image downloaded. One
+// that is not sent goes first, and dispatch says false. send must not block. Called with the lock held.
+func (m *Manager) dispatch(t *thread, s *steering, err error, send func() bool) bool {
+	if !slices.Contains(t.sending, s) {
+		return false
+	}
+	if err != nil {
+		m.opts.Log("thread %s: an image was not downloaded: %v", t.id, err)
+	}
+	if err != nil || t.port == nil || !m.mayGo(t, s.msg) || !send() {
+		m.refused(t, s)
+		return false
+	}
+	s.sent = true
+	return true
+}
+
 // drop takes s out of what is being sent, and says whether it was there: what became of it is said once.
 func (t *thread) drop(s *steering) bool {
 	i := slices.Index(t.sending, s)
@@ -136,10 +161,10 @@ func (t *thread) drop(s *steering) bool {
 	return true
 }
 
-// given is the message being sent that the agent was given under this id, nil if none.
-func (t *thread) given(id string) *steering {
+// sent is the message the agent was sent under this id and said nothing of yet, nil if none.
+func (t *thread) sent(id string) *steering {
 	for _, s := range t.sending {
-		if s.given && s.msg.command == id {
+		if s.sent && s.msg.command == id {
 			return s
 		}
 	}
@@ -200,12 +225,12 @@ func (m *Manager) began(t *thread, s *steering) {
 	m.emit(t, entry)
 }
 
-// settleSent ends what was being sent when the turn's process did: what was never given goes first in the queue, and what
-// was given without a word is unsure, never sent again. Called with the lock held.
+// settleSent ends what was being sent when the turn's process did: what was never sent goes first in the queue, and what
+// was sent without a word is unsure, never sent again. Called with the lock held.
 func (m *Manager) settleSent(t *thread) {
 	t.port = nil
 	for _, s := range slices.Clone(t.sending) {
-		if !s.given {
+		if !s.sent {
 			t.drop(s)
 			if t.stopping {
 				t.take(s.msg.command)

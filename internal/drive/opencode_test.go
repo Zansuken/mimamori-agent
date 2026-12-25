@@ -367,6 +367,21 @@ func (f *fakeOpenCode) play(scenario string) string {
 		f.done("c1", "completed", `{"output":`+quote("<path>"+env+"</path>\n<type>file</type>\n<content>\n1: DB_HOST=SECRET-HOST\n</content>")+`,"metadata":{}}`)
 		f.text("m2", "DB_HOST is SECRET-HOST; token "+ghToken)
 		f.update(`{"sessionUpdate":"usage_update","used":1}`)
+	case "ask-later":
+		f.call("c1", "read", "read", `{"filePath":"a.txt"}`)
+		until(f.record + ".downloading")
+		f.call("c2", "bash", "execute", bash("git push"))
+		f.ask(4, "c2", mark+"\ngit push", "execute", bash("git push"), openCodeOptions)
+		f.text("m2", f.heard())
+	case "paused":
+		f.call("c1", "read", "read", `{"filePath":"a.txt"}`)
+		until(f.record + ".end")
+	case "goes-on":
+		f.call("c1", "read", "read", `{"filePath":"a.txt"}`)
+		until(f.record + ".downloading")
+		f.done("c1", "completed", `{"output":"ok"}`)
+		f.call("c2", "read", "read", `{"filePath":"b.txt"}`)
+		until(f.record + ".end")
 	case "ask":
 		f.call("c1", "bash", "execute", bash("git push"))
 		f.ask(4, "c1", mark+"\ngit push", "execute", bash("git push"), openCodeOptions)

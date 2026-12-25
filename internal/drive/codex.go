@@ -287,21 +287,23 @@ func (p *codexTurn) steer(session, turn string, s *steering) {
 			folder, files, err = p.m.codexFiles(s.msg, images)
 			p.folders = append(p.folders, folder)
 		}
+		answer := make(chan error, 1)
 		p.m.mu.Lock()
-		stopping := p.t.stopping || p.m.closing
-		if err != nil {
-			p.m.opts.Log("thread %s: an image was not downloaded: %v", p.t.id, err)
-		}
-		if err != nil || stopping {
-			p.m.refused(p.t, s)
-			p.m.mu.Unlock()
+		sent := p.m.dispatch(p.t, s, err, func() bool {
+			return p.client.Start("turn/steer", map[string]any{"threadId": session, "expectedTurnId": turn,
+				"input": codexInput(files, s.msg.text), "clientUserMessageId": s.msg.command},
+				func(_ json.RawMessage, err error) { answer <- err }) == nil
+		})
+		p.m.mu.Unlock()
+		if !sent {
 			return
 		}
-		p.m.mu.Unlock()
-		ctx, cancel := context.WithTimeout(context.Background(), setupWait)
-		defer cancel()
-		err = p.client.Call(ctx, "turn/steer", map[string]any{"threadId": session, "expectedTurnId": turn,
-			"input": codexInput(files, s.msg.text), "clientUserMessageId": s.msg.command}, nil)
+		select {
+		case err = <-answer:
+		case <-time.After(setupWait):
+			// Not a word: it is unsure when the turn ends.
+			return
+		}
 		p.m.mu.Lock()
 		defer p.m.mu.Unlock()
 		var refusal *acp.Error
@@ -569,7 +571,7 @@ func (p *codexTurn) Notification(method string, params json.RawMessage) {
 	case "item/started", "item/completed":
 		switch {
 		case v.Item.Type == "userMessage":
-			if s := p.t.given(v.Item.ClientID); s != nil {
+			if s := p.t.sent(v.Item.ClientID); s != nil {
 				p.m.taken(p.t, s)
 			}
 		case method == "item/started":

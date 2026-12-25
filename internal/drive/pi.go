@@ -184,15 +184,7 @@ func (d pi) turn(t *thread, msg message, dir string) (string, string) {
 			images, err := m.download(t, s.msg)
 			m.mu.Lock()
 			defer m.mu.Unlock()
-			if err != nil {
-				m.opts.Log("thread %s: an image was not downloaded: %v", t.id, err)
-			}
-			if t.given(s.msg.command) != s {
-				return
-			}
-			if err != nil || !stdin.try(piLine(piPrompt(s.msg.command, "steer", s.msg, images))) {
-				m.refused(t, s)
-			}
+			m.dispatch(t, s, err, func() bool { return stdin.try(piLine(piPrompt(s.msg.command, "steer", s.msg, images))) })
 		})
 	}
 	out, exited, status, failure := m.launch(t, msg.mode, cmd, "Pi", func() {
@@ -416,7 +408,7 @@ func (p *piTurn) line(raw []byte) bool {
 func (p *piTurn) steered(r piRecord) {
 	var id string
 	_ = json.Unmarshal(r.ID, &id)
-	s := p.t.given(id)
+	s := p.t.sent(id)
 	switch {
 	case s == nil:
 	case !r.Success:
@@ -440,7 +432,7 @@ func (p *piTurn) delivered(msg piMessage) {
 	}
 	said := strings.TrimSpace(strings.Join(texts, ""))
 	for _, s := range p.t.sending {
-		if s.given && strings.TrimSpace(s.msg.text) == said {
+		if s.sent && strings.TrimSpace(s.msg.text) == said {
 			p.m.taken(p.t, s)
 			return
 		}

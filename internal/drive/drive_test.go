@@ -168,6 +168,11 @@ func playClaude(dir, prompt string, stdin *bufio.Reader) int {
 		say(`{"type":"assistant","message":{"model":"claude-sonnet-5-5","content":[{"type":"text","text":"  "},{"type":"text","text":"DB_HOST is SECRET-HOST in .env; the test passes now."}]}}`)
 		say(`{"type":"result","subtype":"success","is_error":false,"result":"The test passes now."}`)
 		return 0
+	case "paused":
+		say(`{"type":"system","subtype":"init"}`)
+		say(`{"type":"assistant","message":{"model":"claude-sonnet-5-5","content":[{"type":"tool_use","id":"toolu_p","name":"Bash","input":{"command":"sleep 6"}}]}}`)
+		until(os.Getenv("MIMA_FAKE_CLAUDE") + ".end")
+		return 3
 	case "resumed":
 		// As the real one: its lines name the session it writes to, the copy's after --fork-session.
 		session := quote(sessionOf(os.Args))
