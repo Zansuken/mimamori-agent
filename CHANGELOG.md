@@ -38,7 +38,8 @@ What each `mima` release changes in what leaves the machine, and how it behaves.
   resets, that `mima` asks to resume or dropped the order, and why; and, kept with the thread, that a message was sent at
   the reset. None of these holds your plan's name, how much is left or the agent's own words, and nothing of it is
   logged. Who reads the thread is never told, but sees a turn that failed and a later one, and may guess. A limit `mima`
-  doesn't recognize is, as before, the turn's error in the agent's words.
+  doesn't recognize is, as before, the turn's error in the agent's words: Grok's "Rate limited" is one when it comes
+  without the field `mima` reads.
 - **Send a message into the running turn (MIM-151, decision 0114).** Claude Code, Codex, Antigravity, OpenCode and Pi
   take a message while they work: **Send now** on a thread puts yours into the turn, without stopping it. It keeps the
   turn's model, mode and level, and waits while the agent asks for an approval or an answer, or when it starts with

@@ -225,7 +225,8 @@ only, with the time it resets when the agent said it: Claude Code's `rate_limit_
 `account/rateLimits/updated`. It never reads that time from a sentence, and this message never holds the plan's name, how
 much is left or the agent's words. The turn's own error then says what the agent's other failures say. With Antigravity,
 OpenCode and Pi, or a limit it doesn't recognize, the agent's sentence is the turn's error, as for any failure, and who
-reads the thread reads it.
+reads the thread reads it. That happens with Grok too: `mima` recognizes its limit only when the error holds a `limitHit`
+field, and Grok Build 2.0.25 also sends a plain "Rate limited" without it.
 
 Mimamori never tells the people you share the thread with that your limit was reached or when it resets. They still see
 that a turn failed, then that one started later, and may guess.
