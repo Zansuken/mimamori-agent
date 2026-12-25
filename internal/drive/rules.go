@@ -133,6 +133,7 @@ func (m *Manager) Rule(id string, rules *Rules) {
 // ends and the waiting messages are dropped. A looser mode than they allow is lowered, at once for the running turn
 // where the agent can (driver.mode), else it ends as it started. Called with the lock held.
 func (m *Manager) rule(t *thread, rules *Rules) {
+	rules = m.ruled(t, rules)
 	t.state.Rules = rules
 	agent := t.state.Agent
 	if _, allowed := rules.Judge(agent, t.mode); t.busy && !allowed {
@@ -166,5 +167,8 @@ func (m *Manager) rule(t *thread, rules *Rules) {
 	if plan {
 		// A watch can't be on in Plan (MIM-137).
 		m.unwatch(t)
+	}
+	if t.busy {
+		m.tighten(t)
 	}
 }

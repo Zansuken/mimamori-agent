@@ -349,6 +349,14 @@ func (p *codexTurn) converse(dir, approval, sandbox string, msg message, files [
 	if msg.model != "default" {
 		params["model"] = msg.model
 	}
+	if msg.tools != nil {
+		// For this thread as this process holds it: nothing is written in Codex's settings. Its tools ask nobody (decision
+		// 0113), and wait for the room's answer.
+		server := msg.tools.config()
+		server["default_tools_approval_mode"] = "approve"
+		server["tool_timeout_sec"] = 120
+		params["config"] = map[string]any{"mcp_servers." + msg.tools.name: server}
+	}
 	var opened codexOpened
 	resumed := session != ""
 	if !resumed {

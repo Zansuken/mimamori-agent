@@ -429,12 +429,31 @@ func session(ctx context.Context, opts Options, api, token string, threads *driv
 		}
 		return nil
 	}
+	// What the leads' agents ask, and which idle leads have results to read (decision 0113): each asked once.
+	sendHelpers := func() error {
+		for _, a := range threads.HelperAsks() {
+			message, _ := json.Marshal(NewHelperAsk(a))
+			if err := conn.Write(ctx, string(message)); err != nil {
+				return err
+			}
+		}
+		for _, c := range threads.HelperClaims() {
+			message, _ := json.Marshal(NewHelperClaim(c))
+			if err := conn.Write(ctx, string(message)); err != nil {
+				return err
+			}
+		}
+		return nil
+	}
 	// Every watch is said again on a new connection: the room answers one it stopped while the machine was away.
 	threads.Reconnected()
 	if err := sendEntries(); err != nil {
 		return err
 	}
 	if err := sendReports(); err != nil {
+		return err
+	}
+	if err := sendHelpers(); err != nil {
 		return err
 	}
 
@@ -587,9 +606,10 @@ func session(ctx context.Context, opts Options, api, token string, threads *driv
 				}
 			default:
 				// Each returns at once: the turns run off the loop, so a ping is never late.
-				runThreadCommand(opts, threads, command)
-				// A fetch is answered by what it brought, once it is done.
-				if command.ID != "" && command.Type != "thread-fetch" {
+				taken := runThreadCommand(opts, threads, command)
+				// A fetch is answered by what it brought, once it is done. What a lead no longer waits for is not taken: the
+				// room, unanswered, undoes it.
+				if taken && command.ID != "" && command.Type != "thread-fetch" {
 					// Taken, now or the first time it came: the room stops waiting. Lost, it sends the command again.
 					message, _ := json.Marshal(NewThreadConfirm(command))
 					if err := conn.Write(ctx, string(message)); err != nil {
@@ -613,9 +633,16 @@ func session(ctx context.Context, opts Options, api, token string, threads *driv
 			if err := sendClaims(); err != nil {
 				return err
 			}
+			if err := sendHelpers(); err != nil {
+				return err
+			}
 		case <-watch.C:
 			threads.LookWatches()
+			threads.LookHelpers()
 			if err := sendClaims(); err != nil {
+				return err
+			}
+			if err := sendHelpers(); err != nil {
 				return err
 			}
 		case <-threads.Progressed():
@@ -735,10 +762,16 @@ func (r *report[T]) done() {
 
 // runThreadCommand hands a driven thread's command to the manager, logging only its type and thread. One that comes again
 // changes nothing: a start by its thread's id, a message or a stop by the command's, an answer by its request's, and a
-// mode is the same mode.
-func runThreadCommand(opts Options, threads *drive.Manager, command Command) {
+// mode is the same mode. It says whether the command was taken: only a helper's start or message may not be, when its lead
+// no longer waits for it (decision 0113).
+func runThreadCommand(opts Options, threads *drive.Manager, command Command) bool {
 	switch command.Type {
 	case "thread-start":
+		if of := command.Helper; of != nil {
+			opts.Log("thread %s: start, helper of %s", command.Thread, of.Lead)
+			return threads.At(command.Level).Under(command.Rules).StartHelper(command.Thread, command.Path, *of, command.Ask,
+				command.Agent, command.Text, command.Model, command.Mode)
+		}
 		opts.Log("thread %s: start", command.Thread)
 		if command.Session != "" {
 			threads.At(command.Level).Under(command.Rules).StartSession(command.Thread, command.Path, command.Session, command.Text, command.Model, command.Mode, command.Images...)
@@ -757,7 +790,10 @@ func runThreadCommand(opts Options, threads *drive.Manager, command Command) {
 		threads.PushOnce(command.ID, command.Thread, command.Branch, command.Message)
 	case "thread-send":
 		opts.Log("thread %s: send", command.Thread)
-		threads.At(command.Level).Under(command.Rules).SendOnce(command.ID, command.Thread, command.Text, command.Model, command.Mode, command.Images...)
+		if command.Ask != "" {
+			return threads.At(command.Level).Under(command.Rules).SendAsked(command.ID, command.Thread, command.Ask, command.Text, command.Model, command.Mode)
+		}
+		threads.At(command.Level).Under(command.Rules).Helping(command.Helpers).SendOnce(command.ID, command.Thread, command.Text, command.Model, command.Mode, command.Images...)
 	case "thread-stop":
 		opts.Log("thread %s: stop", command.Thread)
 		threads.StopOnce(command.ID, command.Thread)
@@ -790,6 +826,10 @@ func runThreadCommand(opts Options, threads *drive.Manager, command Command) {
 		threads.WatchOnce(command.ID, command.Thread, command.Watch)
 	case "thread-watch-go":
 		threads.Allow(command.Thread, command.Go)
+	case "thread-helper-answer":
+		threads.AnswerHelper(command.Thread, command.Answer)
+	case "thread-helper-go":
+		threads.Wake(command.Thread, command.Wake)
 	case "thread-watch-ack":
 		threads.AckWatch(command.Thread, command.Rev)
 	case "thread-look":
@@ -798,4 +838,5 @@ func runThreadCommand(opts Options, threads *drive.Manager, command Command) {
 		opts.Log("thread %s: rest", command.Thread)
 		threads.Rest(command.Thread, command.Gone)
 	}
+	return true
 }

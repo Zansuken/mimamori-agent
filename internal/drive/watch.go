@@ -227,6 +227,7 @@ func (m *Manager) Reconnected() {
 	defer m.mu.Unlock()
 	for _, id := range m.ids() {
 		t := m.threads[id]
+		m.reconnected(t)
 		t.claim = nil
 		if w := t.state.Watch; w != nil && !t.state.WatchDue {
 			m.sayWatch(t, watchReport{Watch: w.ID})
@@ -471,7 +472,7 @@ func (m *Manager) Allow(id string, answer WatchGo) {
 		m.opts.Log("thread %s: watch turn (%s)", id, c.event)
 		t.state.Rules = answer.Rules
 		// begin saves the event with the turn's start: a crash loses both or neither.
-		m.begin(t, message{text: answer.Text, model: answer.Model, mode: answer.Mode, watch: true})
+		m.begin(t, message{text: answer.Text, model: answer.Model, mode: answer.Mode, watch: true, helpers: answer.Helpers})
 		return
 	}
 	m.watchPush(t, w)

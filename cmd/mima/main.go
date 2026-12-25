@@ -76,6 +76,8 @@ func main() {
 		os.Exit(drive.GrokGate(os.Getenv(drive.GrokGateEnv), os.Stdin, os.Stdout))
 	case "agy-gate":
 		os.Exit(drive.AntigravityGate(os.Getenv(drive.AntigravityGateEnv), strings.Join(os.Args[2:], " "), os.Stdin, os.Stdout))
+	case "helpers":
+		os.Exit(drive.HelperTools(version, os.Getenv(drive.HelpersSocketEnv), os.Getenv(drive.HelpersKeyEnv), os.Stdin, os.Stdout))
 	case "serve":
 		os.Exit(runServe(os.Args[2:]))
 	default:

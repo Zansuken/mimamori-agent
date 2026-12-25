@@ -81,6 +81,9 @@ func playPi(record string) int {
 	f := &fakePi{in: bufio.NewReader(os.Stdin), record: record}
 	dir, _ := os.Getwd()
 	_ = os.WriteFile(record+".args", []byte(os.Getenv(ThreadEnv)+"\n"+dir+"\n"+strings.Join(os.Args[1:], " ")), 0o600)
+	if tools := os.Getenv(piToolsEnv); tools != "" {
+		_ = os.WriteFile(record+".tools", []byte(tools), 0o600)
+	}
 	if len(os.Args) > 1 && os.Args[1] == "--version" {
 		fmt.Println("1.10.0")
 		return 0

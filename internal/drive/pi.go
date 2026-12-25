@@ -104,6 +104,10 @@ func (d pi) reply(t *thread, a ask, replies []Reply, answers []string) bool {
 	return true
 }
 
+// piToolsEnv gives mima's extension the MCP server of a turn (helpers.go), which it takes out of the environment before
+// any command can read it.
+const piToolsEnv = "MIMA_PI_HELPERS"
+
 func piLine(v any) []byte {
 	raw, _ := json.Marshal(v)
 	return append(raw, '\n')
@@ -187,6 +191,13 @@ func (d pi) turn(t *thread, msg message, dir string) (string, string) {
 	cmd.Dir = dir
 	cmd.Env = append(os.Environ(), ThreadEnv+"="+t.id)
 	play := &piTurn{m: m, t: t, dir: dir, calls: map[string]*piCall{}}
+	if msg.tools != nil {
+		server := msg.tools.config()
+		server["name"] = msg.tools.name
+		raw, _ := json.Marshal(server)
+		cmd.Env = append(cmd.Env, piToolsEnv+"="+string(raw))
+		play.tools = "mcp__" + msg.tools.name + "__"
+	}
 	out, exited, status, failure := m.launch(t, msg.mode, cmd, "Pi", func() {
 		t.live = msg.mode
 		t.prompting = true
@@ -241,6 +252,8 @@ type piTurn struct {
 	failure, refused string
 	// parts are those of the reply being written, by their place in it: Pi may write them in turn.
 	parts map[int]*piPart
+	// tools is what the names of the helper tools start with, "" when the turn has none (helpers.go).
+	tools string
 }
 
 // piPart is a text, a thought or a call being written.
@@ -496,7 +509,8 @@ func (p *piTurn) dialog(r piRecord) {
 			t.stdin.send(piCancel(a.rpc))
 			return
 		}
-		if piGoesAhead(t.mode, call.Tool, piArgPath(call.Input), p.dir, p.m.opts.Home) {
+		ours := p.tools != "" && strings.HasPrefix(call.Tool, p.tools)
+		if ours || piGoesAhead(t.mode, call.Tool, piArgPath(call.Input), p.dir, p.m.opts.Home) {
 			t.stdin.send(piLine(map[string]any{"type": "extension_ui_response", "id": json.RawMessage(a.rpc), "value": piAllow}))
 			return
 		}

@@ -204,6 +204,11 @@ type openCodeMember struct {
 	MCP map[string]json.RawMessage `json:"mcp"`
 }
 
+// openCodePrefix is what OpenCode starts the names of the server's tools with.
+func (s *toolServer) openCodePrefix() string {
+	return openCodeToolPrefix.ReplaceAllString(s.name, "_") + "_"
+}
+
 var openCodeToolPrefix = regexp.MustCompile(`[^a-zA-Z0-9_-]`)
 
 // mcpPrefixes are what the names of the member's MCP tools start with.
@@ -306,7 +311,7 @@ func openCodeInstructions(dir string) []string {
 }
 
 // openCodeContentOf is OPENCODE_CONFIG_CONTENT: the member's own, with `mima`'s agent, plugin and shell.
-func openCodeContentOf(own string, agent, model, mode, shell, plugin string, instructions []string, theirs openCodeRules) (string, error) {
+func openCodeContentOf(own string, agent, model, mode, shell, plugin string, instructions []string, theirs openCodeRules, tools *toolServer) (string, error) {
 	content := map[string]any{}
 	if strings.TrimSpace(own) != "" {
 		decoder := json.NewDecoder(bytes.NewReader([]byte(own)))
@@ -319,7 +324,12 @@ func openCodeContentOf(own string, agent, model, mode, shell, plugin string, ins
 	if agents == nil {
 		agents = map[string]any{}
 	}
-	agents[agent] = object{{"mode", "primary"}, {"permission", openCodePermissions(mode, theirs)}}
+	permission := openCodePermissions(mode, theirs)
+	if tools != nil {
+		// Last, so that it wins: these tools ask nobody, in any mode (decision 0113).
+		permission = append(permission, member{tools.openCodePrefix() + "*", "allow"})
+	}
+	agents[agent] = object{{"mode", "primary"}, {"permission", permission}}
 	content["agent"] = agents
 	content["default_agent"] = agent
 	content["shell"] = shell

@@ -283,6 +283,13 @@ func (f *fakeAgy) play(scenario string) string {
 		f.call("tool_call", "c1", "run_command", gitPush, "in_progress", "")
 		f.ask(4, "c1", "run_command", gitPush, allowOnce)
 		f.text("step-2", f.heard())
+	case "ask-mcp":
+		// The server its turn was given, then one of the member's own.
+		raw, _ := os.ReadFile(f.record)
+		for i, server := range []string{ourServer.FindString(string(raw)), "irko"} {
+			f.ask(4+i, fmt.Sprint("c", i), "call_mcp_tool", `{"ServerName":"`+server+`","ToolName":"list_helpers","Arguments":{}}`, allowOnce)
+			f.text(fmt.Sprint("step-", i), f.heard())
+		}
 	case "ask-bare":
 		f.call("tool_call", "c1", "run_command", gitPush, "in_progress", "")
 		f.ask(4, "c1", "run_command", "null", allowOnce)

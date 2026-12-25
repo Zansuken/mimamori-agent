@@ -167,7 +167,7 @@ func (d antigravity) turn(t *thread, msg message, dir string) (string, string) {
 	cmd.Dir = dir
 	cmd.Env = append(os.Environ(), ThreadEnv+"="+t.id, AntigravityGateEnv+"="+string(env))
 	play := &antigravityTurn{
-		m: m, t: t, dir: dir, model: msg.model, word: word, answer: answer,
+		m: m, t: t, dir: dir, model: msg.model, word: word, answer: answer, tools: msg.tools,
 		calls: map[string]*agyCall{}, asked: map[string]bool{},
 	}
 	out, exited, status, failure := m.launch(t, msg.mode, cmd, "Antigravity", func() {
@@ -322,6 +322,8 @@ type antigravityTurn struct {
 	asked map[string]bool
 	// loose says why the turn was stopped: the gate is not proven to run, or a write did not ask.
 	loose string
+	// tools is the MCP server the turn was given, nil for none (helpers.go).
+	tools *toolServer
 }
 
 type agyBlock struct {
@@ -385,14 +387,14 @@ func (p *antigravityTurn) converse(dir, mode string, msg message, images [][]byt
 	fresh := session == ""
 	if fresh {
 		var opened agySession
-		if err := setupCall(ctx, p.client, "session/new", map[string]any{"cwd": dir, "mcpServers": []any{}}, &opened); err != nil {
+		if err := setupCall(ctx, p.client, "session/new", map[string]any{"cwd": dir, "mcpServers": msg.tools.acp()}, &opened); err != nil {
 			return "", sessionError(err)
 		}
 		if opened.ID == "" {
 			return "", shownError(antigravityNoResult)
 		}
 		session = opened.ID
-	} else if err := setupCall(ctx, p.client, "session/resume", map[string]any{"sessionId": session, "cwd": dir, "mcpServers": []any{}}, nil); err != nil {
+	} else if err := setupCall(ctx, p.client, "session/resume", map[string]any{"sessionId": session, "cwd": dir, "mcpServers": msg.tools.acp()}, nil); err != nil {
 		// Its conversation may be gone from the machine: the thread says so, and never goes on as if it were a new one.
 		return "", sessionError(err)
 	}
@@ -645,6 +647,9 @@ func (p *antigravityTurn) Request(id json.RawMessage, method string, params json
 		// Nothing the member could answer lets it go ahead once.
 		p.m.opts.Log("thread %s: a permission request with nothing to allow once", p.t.id)
 		(antigravity{p.m}).answer(p.t, a, false, false)
+	case p.ours(a):
+		// The owner's switch and the room's answer stand in for this approval (decision 0113).
+		p.client.Respond(a.rpc, selected(a.allow))
 	default:
 		if a.questions == nil {
 			a.request = func(masker *mask.Masker) string { return agyRequest(a.input, a.title, masker) }
@@ -657,6 +662,15 @@ func (p *antigravityTurn) Request(id json.RawMessage, method string, params json
 		}
 	}
 	return true
+}
+
+// ours says whether a request is for a tool of the server the turn was given. agy names the server it runs: one of the
+// same name in the project would have made it rename ours, which then asks.
+func (p *antigravityTurn) ours(a ask) bool {
+	var call struct {
+		Server string `json:"ServerName"`
+	}
+	return p.tools != nil && a.tool == "call_mcp_tool" && json.Unmarshal(a.input, &call) == nil && call.Server == p.tools.name
 }
 
 // newAskID names a request in the thread: agy numbers its own from the start in each process.

@@ -307,8 +307,18 @@ func (m *Manager) Rest(id string, gone bool) {
 	m.unwatch(t)
 	if gone {
 		t.state.Rest = restGone
-	} else if t.state.Rest == "" {
-		t.state.Rest = restArchived
+		// Its helpers go on as ordinary threads; a helper's own lead no longer has it (MIM-135).
+		m.resolveAll(t, leadHalted)
+		m.alone(id)
+		if lead := m.lead(t); lead != nil {
+			m.drop(lead, t.state.Number)
+			t.state.Lead, t.state.Number = "", 0
+		}
+	} else {
+		m.halt(t)
+		if t.state.Rest == "" {
+			t.state.Rest = restArchived
+		}
 	}
 	m.save(t)
 	m.clean(t)

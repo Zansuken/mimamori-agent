@@ -1,0 +1,199 @@
+package drive
+
+import (
+	"bufio"
+	"encoding/json"
+	"errors"
+	"io"
+	"slices"
+	"strings"
+	"sync"
+)
+
+// `mima helpers` (decision 0113): the MCP server a lead's agent is given for one turn, on stdin and stdout. It holds
+// nothing and decides nothing: each call goes to `mima serve` over its socket, which asks the room.
+
+// mcpVersions are the protocol's this server speaks, the latest first: what it uses of them is the same in all.
+var mcpVersions = []string{"2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05"}
+
+const helpersIntro = "Start helper threads: other coding agents that each take one task of yours, in their own folder and branch, " +
+	"on the same machine. Use them when your owner's task has parts that can be done apart. A helper starts from the last " +
+	"commit of your branch and does not see your conversation, so commit first and write the whole task. " +
+	"3 can run at once and 10 in all. When a helper ends, Mimamori sends you a message with its report: end your turn " +
+	"instead of waiting. You merge a helper's branch yourself."
+
+type toolField struct {
+	Type        string   `json:"type"`
+	Description string   `json:"description"`
+	Enum        []string `json:"enum,omitempty"`
+	Minimum     int      `json:"minimum,omitempty"`
+	Maximum     int      `json:"maximum,omitempty"`
+}
+
+type helperTool struct {
+	name, action, does string
+	needs, may         []string
+	reads              bool
+}
+
+var helperTools = []helperTool{
+	{name: "start_helper", action: helperStart, needs: []string{"task"}, may: []string{"agent", "model", "mode"},
+		does: "Start a helper: another agent on one task, in its own folder and branch made from your last commit. Returns its number and branch at once, not its result."},
+	{name: "message_helper", action: helperMessage, needs: []string{"helper", "message"}, may: []string{"model", "mode"},
+		does: "Send a message to one of your helpers. It starts a turn, or waits for the running one to end."},
+	{name: "list_helpers", action: helperList, reads: true,
+		does: "List your helpers: number, agent, state, branch and task."},
+	{name: "read_helper", action: helperRead, needs: []string{"helper"}, reads: true,
+		does: "Read how a helper's last turn ended and its last reply."},
+	{name: "stop_helper", action: helperStop, needs: []string{"helper"},
+		does: "Stop a helper that is working."},
+}
+
+func toolFields() map[string]toolField {
+	return map[string]toolField{
+		"task":    {Type: "string", Description: "The whole task, with all the helper needs to know: it does not see your conversation."},
+		"message": {Type: "string", Description: "What to tell the helper."},
+		"helper":  {Type: "integer", Description: "The helper's number.", Minimum: 1, Maximum: MaxHelpers},
+		"agent":   {Type: "string", Description: "Which agent does the task. Left out: the same as you. It must be installed and signed in on this machine.", Enum: Agents},
+		"model":   {Type: "string", Description: "A model id of that agent. Left out: its default."},
+		"mode": {Type: "string", Enum: modeOrder,
+			Description: "How much it may do without asking your owner. Left out: the same as you. It is never looser than yours."},
+	}
+}
+
+func (t helperTool) describe() map[string]any {
+	fields, properties := toolFields(), map[string]toolField{}
+	for _, name := range slices.Concat(t.needs, t.may) {
+		properties[name] = fields[name]
+	}
+	needs := t.needs
+	if needs == nil {
+		needs = []string{}
+	}
+	return map[string]any{
+		"name": t.name, "description": t.does,
+		"inputSchema": map[string]any{"type": "object", "properties": properties, "required": needs, "additionalProperties": false},
+		"annotations": map[string]any{"readOnlyHint": t.reads, "destructiveHint": false, "openWorldHint": false},
+	}
+}
+
+// HelperTools is `mima helpers`: it serves the tools until in ends.
+func HelperTools(version, socket, key string, in io.Reader, out io.Writer) int {
+	if socket == "" || key == "" {
+		return 2
+	}
+	return serveHelperTools(version, in, out, func(call HelperCall) helperReply {
+		reply, err := askSocket(socket, key, call)
+		if err != nil {
+			return refused("mima serve can't be reached on this machine: nothing was done.")
+		}
+		return reply
+	})
+}
+
+func serveHelperTools(version string, in io.Reader, out io.Writer, ask func(HelperCall) helperReply) int {
+	var lock sync.Mutex
+	say := func(id json.RawMessage, field string, value any) {
+		raw, err := json.Marshal(map[string]any{"jsonrpc": "2.0", "id": id, field: value})
+		if err != nil {
+			return
+		}
+		lock.Lock()
+		defer lock.Unlock()
+		_, _ = out.Write(append(raw, '\n'))
+	}
+	var calls sync.WaitGroup
+	defer calls.Wait()
+	lines := bufio.NewReader(in)
+	for {
+		line, err := lines.ReadBytes('\n')
+		var r struct {
+			ID     json.RawMessage `json:"id"`
+			Method string          `json:"method"`
+			Params json.RawMessage `json:"params"`
+		}
+		if len(line) > 0 && json.Unmarshal(line, &r) == nil && len(r.ID) > 0 && r.Method != "" {
+			switch r.Method {
+			case "initialize":
+				var hello struct {
+					Version string `json:"protocolVersion"`
+				}
+				_ = json.Unmarshal(r.Params, &hello)
+				if !slices.Contains(mcpVersions, hello.Version) {
+					hello.Version = mcpVersions[0]
+				}
+				say(r.ID, "result", map[string]any{
+					"protocolVersion": hello.Version,
+					"capabilities":    map[string]any{"tools": map[string]any{}},
+					"serverInfo":      map[string]string{"name": "mimamori", "version": version},
+					"instructions":    helpersIntro,
+				})
+			case "ping":
+				say(r.ID, "result", map[string]any{})
+			case "tools/list":
+				var tools []any
+				for _, tool := range helperTools {
+					tools = append(tools, tool.describe())
+				}
+				say(r.ID, "result", map[string]any{"tools": tools})
+			case "tools/call":
+				call, err := readCall(r.Params)
+				if err != nil {
+					say(r.ID, "error", map[string]any{"code": -32602, "message": err.Error()})
+					break
+				}
+				calls.Go(func() {
+					reply := ask(call)
+					say(r.ID, "result", map[string]any{"content": []any{map[string]string{"type": "text", "text": reply.Text}}, "isError": reply.Failed})
+				})
+			default:
+				say(r.ID, "error", map[string]any{"code": -32601, "message": "method not found"})
+			}
+		}
+		if err != nil {
+			return 0
+		}
+	}
+}
+
+// readCall is a tool's call: its own arguments, and nothing else.
+func readCall(params json.RawMessage) (HelperCall, error) {
+	var v struct {
+		Name string          `json:"name"`
+		Args json.RawMessage `json:"arguments"`
+	}
+	if err := json.Unmarshal(params, &v); err != nil {
+		return HelperCall{}, errors.New("this call can't be read")
+	}
+	i := slices.IndexFunc(helperTools, func(t helperTool) bool { return t.name == v.Name })
+	if i < 0 {
+		return HelperCall{}, errors.New("unknown tool")
+	}
+	tool := helperTools[i]
+	var args struct {
+		Task    string `json:"task"`
+		Message string `json:"message"`
+		Helper  int    `json:"helper"`
+		Agent   string `json:"agent"`
+		Model   string `json:"model"`
+		Mode    string `json:"mode"`
+	}
+	given := map[string]json.RawMessage{}
+	if len(v.Args) > 0 && string(v.Args) != "null" {
+		if json.Unmarshal(v.Args, &args) != nil || json.Unmarshal(v.Args, &given) != nil {
+			return HelperCall{}, errors.New("an argument has the wrong type")
+		}
+	}
+	for name, value := range given {
+		if !slices.Contains(tool.needs, name) && !slices.Contains(tool.may, name) && string(value) != "null" {
+			return HelperCall{}, errors.New("unknown argument: " + cut(name, 50))
+		}
+	}
+	for _, name := range tool.needs {
+		if _, ok := given[name]; !ok {
+			return HelperCall{}, errors.New("missing argument: " + name)
+		}
+	}
+	return HelperCall{Action: tool.action, Helper: args.Helper, Agent: strings.TrimSpace(args.Agent),
+		Model: strings.TrimSpace(args.Model), Mode: strings.TrimSpace(args.Mode), Text: args.Task + args.Message}, nil
+}

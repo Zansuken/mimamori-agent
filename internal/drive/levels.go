@@ -28,11 +28,13 @@ func levelsNamed(names ...string) []string {
 }
 
 // Turns are the starts and messages that run at one thinking level: "" leaves the agent its own, and asks it nothing.
-// rules are the team's that came with them (rules.go), nil for none.
+// rules are the team's that came with them (rules.go), nil for none, and helpers says their agent may ask for some
+// (helpers.go).
 type Turns struct {
-	m     *Manager
-	level string
-	rules *Rules
+	m       *Manager
+	level   string
+	rules   *Rules
+	helpers bool
 }
 
 // At is the manager's starts and messages at a level.

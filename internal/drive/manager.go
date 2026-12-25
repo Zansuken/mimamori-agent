@@ -121,6 +121,18 @@ type state struct {
 	WatchOut *watchReport `json:"watchOut,omitempty"`
 	WatchRev int          `json:"watchRev,omitempty"`
 	WatchDue bool         `json:"watchDue,omitempty"`
+
+	// A helper's (helpers.go): the thread it helps and its number there, the commit its worktree starts at, its task in a
+	// line, the last reply of its last turn, and how that turn ended.
+	Lead   string        `json:"lead,omitempty"`
+	Number int           `json:"number,omitempty"`
+	Commit string        `json:"commit,omitempty"`
+	Task   string        `json:"task,omitempty"`
+	Reply  string        `json:"reply,omitempty"`
+	Last   *helperResult `json:"last,omitempty"`
+	// A lead's: its helpers' results it has not had, and Held, that they wait for its owner's next message.
+	Results []helperResult `json:"results,omitempty"`
+	Held    bool           `json:"held,omitempty"`
 }
 
 // maxHandled bounds Handled: the room sends a command again within seconds only, the member a little later.
@@ -135,6 +147,11 @@ type message struct {
 	command string
 	// watch says the watch of the pull request started it (watch.go).
 	watch bool
+	// from is who wrote it when its owner did not, helpers that its agent may ask for some, and tools what its agent is
+	// given for that, nil for nothing (helpers.go).
+	from    string
+	helpers bool
+	tools   *toolServer
 }
 
 type thread struct {
@@ -190,6 +207,15 @@ type thread struct {
 	looking      bool
 	claim        *claimed
 	watchPushing bool
+
+	// key is what the running turn's agent asks for helpers with, and asking what it waits on. quiet says a helper's end is
+	// not for its lead. wakeClaim is what a lead asked the room for its results, made again after wakeAt (helpers.go).
+	key       string
+	asking    []*asking
+	quiet     bool
+	wakeClaim *claimedWake
+	wakeAt    time.Time
+	wakeWait  time.Duration
 }
 
 // Manager runs the machine's driven threads. It lives as long as the daemon, across connections: its entries wait in
@@ -211,6 +237,10 @@ type Manager struct {
 	found   []Found
 	turns   sync.WaitGroup
 	closing bool
+	// keys are the running leads', by the key of their turn, and tools where their agents reach this daemon, once one has
+	// needed it (helpers_socket.go).
+	keys  map[string]string
+	tools *toolSocket
 	// ctx ends when the daemon stops.
 	ctx    context.Context
 	cancel context.CancelFunc
@@ -274,7 +304,7 @@ func Open(opts Options) (*Manager, error) {
 		opts.Log = func(string, ...any) {}
 	}
 	m := &Manager{opts: opts, threads: map[string]*thread{}, changed: make(chan struct{}, 1), progressed: make(chan struct{}, 1),
-		fetching: map[string]bool{}, brought: map[string]string{}}
+		fetching: map[string]bool{}, brought: map[string]string{}, keys: map[string]string{}}
 	m.ctx, m.cancel = context.WithCancel(context.Background())
 	dir := m.dir()
 	if err := os.MkdirAll(dir, 0o700); err != nil {
@@ -286,6 +316,7 @@ func Open(opts Options) (*Manager, error) {
 	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	var broken []*thread
 	for _, file := range files {
 		id, ok := strings.CutSuffix(file.Name(), ".json")
 		if !ok || !ValidID(id) {
@@ -315,6 +346,7 @@ func Open(opts Options) (*Manager, error) {
 			m.turnFailed(t)
 			opts.Log("thread %s: turn ended with the daemon", id)
 			t.state.Due = true
+			broken = append(broken, t)
 		}
 		if t.state.Ship.running() {
 			next := *t.state.Ship
@@ -334,6 +366,10 @@ func Open(opts Options) (*Manager, error) {
 		if t.state.Due {
 			m.report(t)
 		}
+	}
+	// Once every thread is known: a helper cut with the daemon is told to its lead.
+	for _, t := range broken {
+		m.ended(t, StatusFailed, serveStopped, true)
 	}
 	return m, nil
 }
@@ -469,7 +505,13 @@ func (at Turns) SendOnce(command, id, text, model, mode string, images ...Image)
 		m.opts.Log("thread %s: message already taken", id)
 		return
 	}
-	msg := message{text: text, model: model, mode: mode, level: at.level, images: images, command: command}
+	msg := message{text: text, model: model, mode: mode, level: at.level, images: images, command: command, helpers: at.helpers}
+	// Its owner writes: what its helpers did may start a turn again.
+	t.wakeAt, t.wakeWait, t.wakeClaim = time.Time{}, 0, nil
+	if t.state.Held {
+		t.state.Held = false
+		m.save(t)
+	}
 	// The rules that came with it are the latest: what runs and waits follows them. The message itself is judged as its
 	// turn starts, and refused rather than lowered.
 	m.rule(t, at.rules)
@@ -506,9 +548,17 @@ func (m *Manager) StopOnce(command, id string) {
 		// The owner's stop ends the watch too (MIM-137).
 		m.unwatch(t)
 	}
+	// So it does its helpers (MIM-135). The stop of a thread being deleted, which its own id names, leaves them be.
+	helped := ok && command != id && m.halt(t)
 	if ok && t.busy {
 		t.take(command)
 		m.stop(t)
+		m.save(t)
+		return
+	}
+	if helped {
+		// Only they were running: nothing of its own stopped.
+		t.take(command)
 		m.save(t)
 		return
 	}
@@ -530,6 +580,7 @@ func (m *Manager) stop(t *thread) {
 		t.take(msg.command)
 	}
 	t.queue = nil
+	m.resolveAll(t, leadHalted)
 	if t.cancel != nil {
 		t.cancel()
 	}
@@ -543,6 +594,7 @@ func (m *Manager) StopAll() {
 	m.mu.Lock()
 	for _, t := range m.threads {
 		m.unwatch(t)
+		m.halt(t)
 		m.stop(t)
 		if t.stopShip != nil {
 			t.stopShip()
@@ -557,8 +609,10 @@ func (m *Manager) Close() {
 	m.mu.Lock()
 	m.closing = true
 	m.cancel()
+	m.closeTools()
 	for _, t := range m.threads {
 		t.queue = nil
+		m.resolveAll(t, turnOver)
 		if t.cancel != nil {
 			t.cancel()
 		}
@@ -615,7 +669,9 @@ func (m *Manager) begin(t *thread, msg message) {
 	if w := t.state.Watch; w != nil {
 		w.Turn = msg.watch
 	}
+	t.wakeClaim = nil
 	m.save(t)
+	m.tighten(t)
 	m.turns.Add(1)
 	go m.run(t, msg)
 }
@@ -625,6 +681,7 @@ func (m *Manager) run(t *thread, msg message) {
 	defer m.turns.Done()
 	for {
 		status, failure := m.turn(t, msg)
+		loose := m.ending(t, status)
 		m.mu.Lock()
 		t.cmd, t.done, t.stdin, t.asks, t.acp, t.prompting, t.denied = nil, nil, nil, nil, nil, false, false
 		if t.refused {
@@ -641,7 +698,7 @@ func (m *Manager) run(t *thread, msg message) {
 		}
 		if t.barred {
 			t.barred = false
-			status, failure = StatusFailed, agentBarred
+			status, failure = StatusFailed, m.barredWords(t)
 		}
 		if w := t.state.Watch; w != nil {
 			// Only what a turn that ended well left is pushed, once no other one waits.
@@ -661,6 +718,8 @@ func (m *Manager) run(t *thread, msg message) {
 			t.busy, t.queue = false, nil
 			t.state.Running = false
 			m.save(t)
+			m.ended(t, status, failure, loose)
+			m.wake(t)
 			m.clean(t)
 			m.mu.Unlock()
 			return
@@ -672,6 +731,7 @@ func (m *Manager) run(t *thread, msg message) {
 		}
 		t.take(msg.command)
 		m.save(t)
+		m.tighten(t)
 		m.mu.Unlock()
 	}
 }
@@ -696,9 +756,9 @@ func (m *Manager) turn(t *thread, msg message) (string, string) {
 	}
 	m.mu.Lock()
 	// Read again: the rules may have lowered it since.
+	refusal := m.fits(t)
 	msg.mode = t.mode
-	refusal := t.state.Rules.refusal(t.state.Agent, msg.mode)
-	m.emit(t, Entry{Kind: KindPrompt, At: stamp(m.opts.Now()), Text: cut(t.masker.Text(msg.text), MaxText), Model: msg.model, Mode: msg.mode, Images: msg.images, Watch: msg.watch})
+	m.emit(t, Entry{Kind: KindPrompt, At: stamp(m.opts.Now()), Text: cut(t.masker.Text(msg.text), MaxText), Model: msg.model, Mode: msg.mode, Images: msg.images, Watch: msg.watch, From: msg.from})
 	st = t.state
 	m.mu.Unlock()
 	if st.Lost {
@@ -718,6 +778,8 @@ func (m *Manager) turn(t *thread, msg message) (string, string) {
 	if failure != "" {
 		return StatusFailed, failure
 	}
+	msg.tools = m.giveTools(t, msg)
+	defer m.takeTools(t, msg.tools)
 	for {
 		status, failure := m.driver(t).turn(t, msg, dir)
 		if status != statusOutruled {
@@ -727,8 +789,8 @@ func (m *Manager) turn(t *thread, msg message) (string, string) {
 		// again, in the mode they leave.
 		m.mu.Lock()
 		t.cmd, t.done, t.stdin, t.asks, t.acp = nil, nil, nil, nil, nil
+		refusal = m.fits(t)
 		msg.mode = t.mode
-		refusal = t.state.Rules.refusal(t.state.Agent, msg.mode)
 		m.mu.Unlock()
 		if refusal != "" {
 			return StatusFailed, refusal
@@ -743,7 +805,7 @@ func (m *Manager) ready(t *thread, st state) (string, string) {
 	dir := st.Dir
 	if dir == "" {
 		var failure string
-		if dir, failure = m.prepare(t.id, st.Path, st.Worktree, st.Continued); failure != "" {
+		if dir, failure = m.prepare(t.id, st); failure != "" {
 			return "", failure
 		}
 		m.mu.Lock()
@@ -789,14 +851,14 @@ func (m *Manager) restore(id string, st state) string {
 	return ""
 }
 
-// prepare finds the thread's folder: the one linked at path, or a new worktree made from it, at the folder's commit or,
-// continued, at the branch fetched for it.
-func (m *Manager) prepare(id, path string, worktree, continued bool) (string, string) {
-	folder, ok := m.linked(path)
+// prepare finds the thread's folder: the one linked at its path, or a new worktree made from it, at the folder's commit
+// or, continued, at the branch fetched for it, or at the commit its lead was on.
+func (m *Manager) prepare(id string, st state) (string, string) {
+	folder, ok := m.linked(st.Path)
 	if !ok {
 		return "", notLinked
 	}
-	if !worktree {
+	if !st.Worktree {
 		return folder, ""
 	}
 	tree := m.treeOf(id)
@@ -807,13 +869,16 @@ func (m *Manager) prepare(id, path string, worktree, continued bool) (string, st
 		return "", "could not make the worktree: " + err.Error()
 	}
 	args := []string{"-C", folder, "worktree", "add", "-b", treeBranch(id), tree}
-	if continued {
+	if st.Continued {
 		args = append(args, fetchedRef(id))
+	}
+	if st.Commit != "" {
+		args = append(args, st.Commit)
 	}
 	if err := m.opts.Git(args...); err != nil {
 		return "", err.Error()
 	}
-	if continued {
+	if st.Continued {
 		// Its branch holds it now.
 		_ = m.opts.Git("-C", folder, "update-ref", "-d", fetchedRef(id))
 	}
@@ -834,6 +899,15 @@ func (m *Manager) emit(t *thread, entry Entry) {
 	case KindPrompt:
 		if entry.Text == "" && len(entry.Images) == 0 {
 			return
+		}
+	}
+	if t.state.Lead != "" {
+		// What its lead is told of the turn.
+		switch entry.Kind {
+		case KindPrompt:
+			t.state.Reply = ""
+		case KindText, KindPlan:
+			t.state.Reply = cutMarked(entry.Text, maxReply)
 		}
 	}
 	// The entry says it now.

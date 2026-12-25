@@ -50,6 +50,9 @@ func TestMain(m *testing.M) {
 	if len(os.Args) == 3 && os.Args[1] == "agy-gate" {
 		os.Exit(AntigravityGate(os.Getenv(AntigravityGateEnv), os.Args[2], os.Stdin, os.Stdout))
 	}
+	if len(os.Args) == 2 && os.Args[1] == "helpers" {
+		os.Exit(HelperTools("test", os.Getenv(HelpersSocketEnv), os.Getenv(HelpersKeyEnv), os.Stdin, os.Stdout))
+	}
 	if len(os.Args) == 2 && os.Args[1] == "grok-gate" {
 		os.Exit(GrokGate(os.Getenv(GrokGateEnv), os.Stdin, os.Stdout))
 	}

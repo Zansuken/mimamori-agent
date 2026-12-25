@@ -2,9 +2,12 @@ package serve
 
 import (
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
 	"reflect"
+	"strings"
+	"sync"
 	"testing"
 
 	"github.com/Zansuken/mimamori-agent/internal/drive"
@@ -100,5 +103,58 @@ func TestParseCommandReadsHelpers(t *testing.T) {
 	}
 	if no := read("thread-helper-go-no"); no.Wake.OK || no.Wake.Why == "" {
 		t.Errorf("no go %+v", no.Wake)
+	}
+}
+
+// Over the channel (decision 0113): a start nobody asked for is neither run nor confirmed; what a helper left before a
+// restart is claimed once connected, and a yes gives the lead its turn. The log names threads only.
+func TestHelpersTravelOverTheChannel(t *testing.T) {
+	h := newHarness(t, "mimr_one")
+	h.stopAfter = 1
+	var log []string
+	var mu sync.Mutex
+	h.log = func(line string) { mu.Lock(); log = append(log, line); mu.Unlock() }
+	dir := filepath.Join(h.home, ".mimamori", "threads")
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	state := `{"path":"~/code/api","worktree":true,"next":0,"running":false,"started":true,"results":[{"number":1,"status":"done","task":"PRIVATE-TASK","branch":"mimamori/1c2d3e4f","reply":"PRIVATE-REPLY"}]}`
+	if err := os.WriteFile(filepath.Join(dir, helperLead+".json"), []byte(state), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	conn := newFakeConn()
+	start := `{"type":"thread-start","thread":"1c2d3e4f-5a6b-4c7d-8e9f-0a1b2c3d4e5f","command":"` + commandID + `","path":"~/code/api","worktree":true,"prompt":"PRIVATE-TASK","model":"default","mode":"ask","helper":{"lead":"` + helperLead + `","number":2,"ask":"` + helperAsk + `"}}`
+	h.next = func(int) (Conn, int, error) {
+		go func() {
+			conn.reads <- readResult{text: start}
+			var claim HelperClaim
+			waitFor(t, func() bool {
+				for _, text := range conn.wrote() {
+					if strings.HasPrefix(text, `{"type":"thread-helper-claim"`) {
+						return json.Unmarshal([]byte(text), &claim) == nil
+					}
+				}
+				return false
+			})
+			conn.reads <- readResult{text: `{"type":"thread-helper-go","thread":"` + helperLead + `","claim":"` + claim.Claim + `","ok":true,"model":"default","mode":"ask"}`}
+			waitFor(t, func() bool { return countPrefix(conn.wrote(), `{"type":"thread-entry"`) == 2 })
+			conn.reads <- readResult{err: errors.New("network gone")}
+		}()
+		return conn, 0, nil
+	}
+	if err := h.run(); err != nil {
+		t.Fatal(err)
+	}
+	wrote := strings.Join(conn.wrote(), "\n")
+	if strings.Contains(wrote, `"thread":"1c2d3e4f`) || !strings.Contains(wrote, `"from":"helper"`) || !strings.Contains(wrote, "PRIVATE-REPLY") {
+		t.Errorf("wrote %s", wrote)
+	}
+	if countPrefix(conn.wrote(), `{"type":"thread-helper-claim"`) != 1 {
+		t.Error("claimed twice")
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	if said := strings.Join(log, "\n"); strings.Contains(said, "PRIVATE") || strings.Contains(said, "code/api") {
+		t.Errorf("log %s", said)
 	}
 }

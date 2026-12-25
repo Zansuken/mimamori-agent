@@ -164,8 +164,8 @@ type openCodeRun struct {
 
 // prepare writes the plugin, reads the member's settings, and checks that OpenCode would ask with what `mima` gives it.
 // The second value is why it can't run, or "".
-func (d openCode) prepare(ctx context.Context, t *thread, path, dir, mode, model string) (openCodeRun, string) {
-	m := d.m
+func (d openCode) prepare(ctx context.Context, t *thread, path, dir string, msg message) (openCodeRun, string) {
+	m, mode, model := d.m, msg.mode, msg.model
 	var run openCodeRun
 	own := filepath.Join(credentials.Dir(m.opts.Home), "agents", "opencode")
 	plugin := filepath.Join(own, "gate.mjs")
@@ -215,11 +215,15 @@ func (d openCode) prepare(ctx context.Context, t *thread, path, dir, mode, model
 		instructions = append(instructions, note)
 	}
 	content, err := openCodeContentOf(os.Getenv("OPENCODE_CONFIG_CONTENT"), run.agent, model, mode, shell,
-		fileURL(plugin), instructions, settings.rules())
+		fileURL(plugin), instructions, settings.rules(), msg.tools)
 	if err != nil {
 		return failed("OPENCODE_CONFIG_CONTENT", errors.New("not JSON"))
 	}
-	gate := openCodeGateSettings(mode, mark, run.loaded, settings.mcpPrefixes())
+	prefixes := settings.mcpPrefixes()
+	if msg.tools != nil {
+		prefixes = append(prefixes, msg.tools.openCodePrefix())
+	}
+	gate := openCodeGateSettings(mode, mark, run.loaded, prefixes)
 	run.env = openCodeEnv("OPENCODE_CONFIG_CONTENT="+content, "MIMA_OPENCODE_GATE="+string(gate), ThreadEnv+"="+t.id)
 
 	out, err = openCodeSays(ctx, path, dir, run.env, "debug", "agent", run.agent)
@@ -319,7 +323,7 @@ func (d openCode) turn(t *thread, msg message, dir string) (string, string) {
 	}
 	t.cancel = cancel
 	m.mu.Unlock()
-	run, failure := d.prepare(ctx, t, path, dir, msg.mode, msg.model)
+	run, failure := d.prepare(ctx, t, path, dir, msg)
 	m.mu.Lock()
 	t.cancel = nil
 	stopped := t.stopping || m.closing
@@ -475,14 +479,14 @@ func (p *openCodeTurn) converse(msg message, images [][]byte) (string, error) {
 		var opened struct {
 			ID string `json:"sessionId"`
 		}
-		if err := setupCall(ctx, p.client, "session/new", map[string]any{"cwd": p.dir, "mcpServers": []any{}}, &opened); err != nil {
+		if err := setupCall(ctx, p.client, "session/new", map[string]any{"cwd": p.dir, "mcpServers": msg.tools.acp()}, &opened); err != nil {
 			return "", err
 		}
 		if opened.ID == "" {
 			return "", shownError(openCodeNoResult)
 		}
 		session = opened.ID
-	} else if err := setupCall(ctx, p.client, "session/resume", map[string]any{"sessionId": session, "cwd": p.dir, "mcpServers": []any{}}, nil); err != nil {
+	} else if err := setupCall(ctx, p.client, "session/resume", map[string]any{"sessionId": session, "cwd": p.dir, "mcpServers": msg.tools.acp()}, nil); err != nil {
 		var refusal *acp.Error
 		if errors.As(err, &refusal) {
 			return "", shownError(openCodeGone)
