@@ -261,7 +261,8 @@ func (m *Manager) moveBack(t *thread, st state, order backOrder, refusal string)
 
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	t.points.Left = &left{Seq: seq, Session: t.state.Session, Started: t.state.Started, Fork: t.state.Fork,
+	// Another entry may have come meanwhile: Undo names the one written now.
+	t.points.Left = &left{Seq: t.state.Next, Session: t.state.Session, Started: t.state.Started, Fork: t.state.Fork,
 		LevelModel: t.state.LevelModel, LevelWas: t.state.LevelWas, Here: t.points.Here, Points: t.points.List, Last: t.state.Last, Tree: kept}
 	t.points.List = slices.Clone(t.points.List[:i])
 	t.points.Here, t.points.Going = to.Place, nil

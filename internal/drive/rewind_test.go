@@ -6,9 +6,11 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/Zansuken/mimamori-agent/internal/floor"
 )
@@ -600,5 +602,42 @@ func TestGoingBackEndsTheWatch(t *testing.T) {
 	}
 	if w.watch() != nil {
 		t.Error("still watched")
+	}
+}
+
+// Another entry may come while the files move, such as an Undo refused meanwhile: the way back is still the rewind's.
+func TestUndoNamesTheRewindItUndoes(t *testing.T) {
+	s := newRepo(t).remembers(AgentClaude)
+	s.starts(AgentClaude, true, "do know PLUM")
+	s.turned(1)
+	s.says("do know CEDAR")
+	before := s.turned(2)
+	s.m.mu.Lock()
+	thread := s.m.threads[id]
+	s.m.mu.Unlock()
+	s.goBack(at(t, before, KindPrompt, "do know CEDAR"), true, "do know OAK")
+	// The files take several runs of git to move: this one comes in between.
+	for deadline := time.Now().Add(15 * time.Second); ; runtime.Gosched() {
+		s.m.mu.Lock()
+		moving := thread.points.Going != nil && thread.points.Going.Files
+		s.m.mu.Unlock()
+		if moving {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("its files never moved")
+		}
+	}
+	s.undoes(0)
+	after := s.turned(3)
+	all := rewinds(after)
+	if len(all) != 2 || why(all[0]) != backBusy || why(all[1]) != "" {
+		t.Fatalf("rewinds %+v", all)
+	}
+	s.undoes(slices.IndexFunc(after, func(e Entry) bool { return e.Kind == KindRewind && e.Error == nil }))
+	s.until("undone", func() bool { return len(rewinds(s.entries(id))) == 3 })
+	s.quiet(id)
+	if last := rewinds(s.entries(id))[2]; !last.Undo || why(last) != "" {
+		t.Errorf("undo says %+v: %s", last, why(last))
 	}
 }
