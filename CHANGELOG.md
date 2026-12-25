@@ -4,6 +4,15 @@ What each `mima` release changes in what leaves the machine, and how it behaves.
 
 ## 0.1.31
 
+- **An agent can start helper threads (MIM-135, decision 0113).** From a thread's panel you can let its agent start
+  others: Claude Code, Codex, Antigravity, OpenCode and Pi can, in a thread with its own worktree, and any agent this
+  machine drives can be the helper. Off until you turn it on, thread by thread; 3 at once and 10 in all. The agent asks
+  `mima serve` through tools it gets for that turn only, over a Unix socket in `~/.mimamori`: no port, and nothing written
+  in the agent's settings or in your project. Mimamori answers each request first, and a helper never runs in a looser
+  mode than the thread that started it. A helper works in its own worktree; when its turn ends well, `mima` commits what
+  is left on that branch, on this machine only, never pushed or merged. The first thread then gets one turn with the
+  helper's last reply, 20 in a row at most without a message from you. New on the wire: what the agent asks its helpers,
+  and a helper's last reply passed on to it (10,000 characters at most), both masked and kept like the thread.
 - **Your team's rules for driven agents (MIM-140, decision 0112).** A team owner can set the loosest permission mode
   and the agents allowed in the team's projects. `mima serve` is given those rules with each start, message and turn of
   a watch, keeps them beside the thread, and refuses what they forbid on its own: a turn of an agent or a mode they
