@@ -2,6 +2,7 @@ package drive
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -139,7 +140,7 @@ type message struct {
 	// watch says the watch of the pull request started it (watch.go).
 	watch bool
 	// now numbers a message sent now (decision 0114), 0 for one only waiting. inherit says it was written to join the
-	// running turn: run on its own, it takes that turn's model, mode and level.
+	// running turn: as it is taken, it is given that turn's model, mode and level.
 	now     int
 	inherit bool
 }
@@ -165,7 +166,10 @@ type thread struct {
 	// mode is the running turn's permission mode, as the member last set it. live is the one Claude Code is known to be
 	// in, and refused a turn stopped because it would not take a stricter one.
 	mode, live string
-	refused    bool
+	// picked is the mode the member set that the running turn does not run in, for an agent that keeps its own to the
+	// turn's end; "" for none.
+	picked  string
+	refused bool
 	// barred says the running turn was ended because the team no longer allows the agent (rules.go).
 	barred bool
 	// stdin is the running turn's, and asks the requests it waits on, the first one shown (approvals.go).
@@ -512,6 +516,9 @@ func (at Turns) send(command, id string, msg message) {
 		m.unwatch(t)
 	}
 	if joins {
+		// Once and for all: run on its own after all, it is as this turn was, whatever runs before it.
+		msg.model, msg.level, msg.inherit = t.turnModel, t.turnLevel, false
+		msg.mode = t.state.Rules.lowered(t.state.Agent, cmp.Or(t.picked, t.mode))
 		m.steer(t, msg)
 		return
 	}
@@ -656,7 +663,7 @@ func (m *Manager) Ack(id string, seq int) {
 // begin starts the turns of t with msg first. Called with the lock held.
 func (m *Manager) begin(t *thread, msg message) {
 	t.busy = true
-	t.mode, t.turnModel, t.turnLevel = msg.mode, msg.model, msg.level
+	t.mode, t.picked, t.turnModel, t.turnLevel = msg.mode, "", msg.model, msg.level
 	t.stopping = false
 	t.state.Running = true
 	t.state.Rest = ""
@@ -720,10 +727,7 @@ func (m *Manager) run(t *thread, msg message) {
 			return
 		}
 		msg, t.queue = t.queue[0], t.queue[1:]
-		if msg.inherit {
-			msg.model, msg.mode, msg.level = t.turnModel, t.state.Rules.lowered(t.state.Agent, t.mode), t.turnLevel
-		}
-		t.mode, t.turnModel, t.turnLevel = msg.mode, msg.model, msg.level
+		t.mode, t.picked, t.turnModel, t.turnLevel = msg.mode, "", msg.model, msg.level
 		if w := t.state.Watch; w != nil {
 			w.Turn = msg.watch
 		}

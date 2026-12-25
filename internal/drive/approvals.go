@@ -234,6 +234,10 @@ func (m *Manager) Mode(id, mode string) {
 		return
 	}
 	m.driver(t).mode(t, mode)
+	t.picked = ""
+	if t.mode != mode {
+		t.picked = mode
+	}
 }
 
 // withdraw ends the first waiting request that matches: its agent no longer needs an answer. Called with the lock held.

@@ -56,8 +56,8 @@ func (d codex) noResult() string { return codexNoResult }
 
 // mode changes the waiting messages' only: Codex takes its policy when a thread opens, once per turn.
 func (d codex) mode(t *thread, mode string) {
-	for i := range t.queue {
-		t.queue[i].mode = mode
+	for _, msg := range t.waiting() {
+		msg.mode = mode
 	}
 }
 

@@ -142,11 +142,12 @@ func (m *Manager) rule(t *thread, rules *Rules) {
 		return
 	}
 	// Each waiting message keeps its own mode, or the one under the limit: driver.mode would give them all the same.
-	waiting := make([]string, len(t.queue))
+	waiting := t.waiting()
+	modes := make([]string, len(waiting))
 	plan := false
-	for i, msg := range t.queue {
-		waiting[i] = rules.lowered(agent, msg.mode)
-		plan = plan || (waiting[i] == "plan" && msg.mode != "plan")
+	for i, msg := range waiting {
+		modes[i] = rules.lowered(agent, msg.mode)
+		plan = plan || (modes[i] == "plan" && msg.mode != "plan")
 	}
 	if t.busy {
 		if lowered := rules.lowered(agent, t.mode); lowered != t.mode {
@@ -160,8 +161,8 @@ func (m *Manager) rule(t *thread, rules *Rules) {
 			}
 		}
 	}
-	for i := range t.queue {
-		t.queue[i].mode = waiting[i]
+	for i, msg := range waiting {
+		msg.mode = modes[i]
 	}
 	if plan {
 		// A watch can't be on in Plan (MIM-137).

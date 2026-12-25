@@ -274,9 +274,9 @@ func (d claude) answer(t *thread, a ask, approve, always bool) string {
 			return AnswerDenied
 		}
 		t.mode = next
-		for i := range t.queue {
-			if t.queue[i].mode == "plan" {
-				t.queue[i].mode = t.mode
+		for _, msg := range t.waiting() {
+			if msg.mode == "plan" {
+				msg.mode = t.mode
 			}
 		}
 		t.live = t.mode
@@ -311,8 +311,8 @@ func (d claude) reply(t *thread, a ask, _ []Reply, answers []string) bool {
 // mode changes the running turn's mode from its next action, and the waiting messages'.
 func (d claude) mode(t *thread, mode string) {
 	t.mode = mode
-	for i := range t.queue {
-		t.queue[i].mode = mode
+	for _, msg := range t.waiting() {
+		msg.mode = mode
 	}
 	if t.stdin != nil {
 		t.stdin.send(modeLine(mode))

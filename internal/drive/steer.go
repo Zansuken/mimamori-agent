@@ -150,6 +150,19 @@ func (m *Manager) dispatch(t *thread, s *steering, err error, send func() bool) 
 	return true
 }
 
+// waiting are the messages not run yet: those in the queue, and those on their way into the turn, which may wait
+// again. A change of mode reaches them all.
+func (t *thread) waiting() []*message {
+	all := make([]*message, 0, len(t.queue)+len(t.sending))
+	for i := range t.queue {
+		all = append(all, &t.queue[i])
+	}
+	for _, s := range t.sending {
+		all = append(all, &s.msg)
+	}
+	return all
+}
+
 // drop takes s out of what is being sent, and says whether it was there: what became of it is said once.
 func (t *thread) drop(s *steering) bool {
 	i := slices.Index(t.sending, s)

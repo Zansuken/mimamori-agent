@@ -64,8 +64,8 @@ func (d antigravity) noResult() string { return antigravityNoResult }
 // mode changes the waiting messages' only: agy may confirm a stricter mode and still run the turn's next command
 // unasked (decision 0078).
 func (d antigravity) mode(t *thread, mode string) {
-	for i := range t.queue {
-		t.queue[i].mode = mode
+	for _, msg := range t.waiting() {
+		msg.mode = mode
 	}
 }
 

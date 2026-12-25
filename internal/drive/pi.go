@@ -54,8 +54,8 @@ func (d pi) noResult() string { return piNoResult }
 // mode takes effect at once: mima answers each call by the mode as it is when the call comes.
 func (d pi) mode(t *thread, mode string) {
 	t.mode = mode
-	for i := range t.queue {
-		t.queue[i].mode = mode
+	for _, msg := range t.waiting() {
+		msg.mode = mode
 	}
 }
 
