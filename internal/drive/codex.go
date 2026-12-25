@@ -56,8 +56,8 @@ func (d codex) noResult() string { return codexNoResult }
 
 // mode changes the waiting messages' only: Codex takes its policy when a thread opens, once per turn.
 func (d codex) mode(t *thread, mode string) {
-	for i := range t.queue {
-		t.queue[i].mode = mode
+	for _, msg := range t.waiting() {
+		msg.mode = mode
 	}
 }
 
@@ -152,21 +152,10 @@ func (d codex) turn(t *thread, msg message, dir string) (string, string) {
 		m.opts.Log("thread %s: an image was not downloaded: %v", t.id, err)
 		return StatusFailed, noImage
 	}
-	// Codex reads a prompt's images from files: they live as long as the turn, in mima's own folder.
-	var files []string
-	if len(images) > 0 {
-		folder, err := os.MkdirTemp(credentials.Dir(m.opts.Home), "codex-images-")
-		if err != nil {
-			return StatusFailed, "could not start Codex: " + err.Error()
-		}
-		defer func() { _ = os.RemoveAll(folder) }()
-		for i, raw := range images {
-			file := filepath.Join(folder, fmt.Sprintf("%d%s", i, imageExtension(msg.images[i].Type)))
-			if err := os.WriteFile(file, raw, 0o600); err != nil {
-				return StatusFailed, "could not start Codex: " + err.Error()
-			}
-			files = append(files, file)
-		}
+	folder, files, err := m.codexFiles(msg, images)
+	defer func() { _ = os.RemoveAll(folder) }()
+	if err != nil {
+		return StatusFailed, "could not start Codex: " + err.Error()
 	}
 	cmd := exec.Command(path, "app-server")
 	cmd.Dir = dir
@@ -195,6 +184,15 @@ func (d codex) turn(t *thread, msg message, dir string) (string, string) {
 	}()
 
 	end, failed := play.converse(dir, approval, sandbox, msg, files)
+
+	m.mu.Lock()
+	t.port = nil
+	m.mu.Unlock()
+	// Before stdin closes: an answer still on its way to a message sent into the turn is heard.
+	play.gives.wait()
+	for _, folder := range play.folders {
+		_ = os.RemoveAll(folder)
+	}
 
 	m.mu.Lock()
 	t.prompting = false
@@ -249,6 +247,76 @@ func (d codex) turn(t *thread, msg message, dir string) (string, string) {
 	return StatusFailed, codexNoResult
 }
 
+// codexFiles writes a message's images where Codex reads them, in a folder of mima's own, "" with none.
+func (m *Manager) codexFiles(msg message, images [][]byte) (folder string, files []string, err error) {
+	if len(images) == 0 {
+		return "", nil, nil
+	}
+	if folder, err = os.MkdirTemp(credentials.Dir(m.opts.Home), "codex-images-"); err != nil {
+		return "", nil, err
+	}
+	for i, raw := range images {
+		file := filepath.Join(folder, fmt.Sprintf("%d%s", i, imageExtension(msg.images[i].Type)))
+		if err := os.WriteFile(file, raw, 0o600); err != nil {
+			return folder, nil, err
+		}
+		files = append(files, file)
+	}
+	return folder, files, nil
+}
+
+// codexInput is a message as Codex takes it: its images' files, then its text.
+func codexInput(files []string, text string) []map[string]string {
+	input := []map[string]string{}
+	for _, file := range files {
+		input = append(input, map[string]string{"type": "localImage", "path": file})
+	}
+	if text != "" {
+		input = append(input, map[string]string{"type": "text", "text": text})
+	}
+	return input
+}
+
+// steer adds a message to the running turn with `turn/steer` (decision 0114). Called with the lock held.
+func (p *codexTurn) steer(session, turn string, s *steering) {
+	p.gives.run(func() {
+		images, err := p.m.download(p.t, s.msg)
+		var files []string
+		if err == nil {
+			var folder string
+			folder, files, err = p.m.codexFiles(s.msg, images)
+			p.folders = append(p.folders, folder)
+		}
+		answer := make(chan error, 1)
+		p.m.mu.Lock()
+		sent := p.m.dispatch(p.t, s, err, func() bool {
+			return p.client.Start("turn/steer", map[string]any{"threadId": session, "expectedTurnId": turn,
+				"input": codexInput(files, s.msg.text), "clientUserMessageId": s.msg.command},
+				func(_ json.RawMessage, err error) { answer <- err }) == nil
+		})
+		p.m.mu.Unlock()
+		if !sent {
+			return
+		}
+		select {
+		case err = <-answer:
+		case <-time.After(setupWait):
+			// Not a word: it is unsure when the turn ends.
+			return
+		}
+		p.m.mu.Lock()
+		defer p.m.mu.Unlock()
+		var refusal *acp.Error
+		switch {
+		case err == nil:
+			p.m.taken(p.t, s)
+		case errors.As(err, &refusal):
+			// The turn ended first, or Codex will not add to this one.
+			p.m.refused(p.t, s)
+		}
+	})
+}
+
 // imageExtension names an image's file by its type, which is how Codex tells what it reads.
 func imageExtension(kind string) string {
 	switch kind {
@@ -279,6 +347,9 @@ type codexTurn struct {
 	model, session string
 	calls          map[string]*codexCall
 	ended          chan codexEnd
+	// gives are the messages sent into the turn, and folders where their images are.
+	gives   lane
+	folders []string
 }
 
 type codexCall struct {
@@ -381,13 +452,7 @@ func (p *codexTurn) converse(dir, approval, sandbox string, msg message, files [
 	if model := cut(opened.Model, maxModelID); ValidModel(model) {
 		p.model = model
 	}
-	input := []map[string]string{}
-	for _, file := range files {
-		input = append(input, map[string]string{"type": "localImage", "path": file})
-	}
-	if msg.text != "" {
-		input = append(input, map[string]string{"type": "text", "text": msg.text})
-	}
+	input := codexInput(files, msg.text)
 	p.m.mu.Lock()
 	if p.t.stopping || p.m.closing {
 		p.m.mu.Unlock()
@@ -435,6 +500,9 @@ func (p *codexTurn) converse(dir, approval, sandbox string, msg message, files [
 		(codex{p.m}).interrupt(p.t)
 		p.m.mu.Unlock()
 	}
+	p.m.mu.Lock()
+	p.m.listens(p.t, func(s *steering) { p.steer(session, started.Turn.ID, s) })
+	p.m.mu.Unlock()
 	return <-p.ended, nil
 }
 
@@ -469,6 +537,8 @@ type codexItem struct {
 	} `json:"error"`
 	// A web search.
 	Query string `json:"query"`
+	// A user message's, as `turn/steer` was given it.
+	ClientID string `json:"clientId"`
 }
 
 func (p *codexTurn) Notification(method string, params json.RawMessage) {
@@ -511,10 +581,17 @@ func (p *codexTurn) Notification(method string, params json.RawMessage) {
 		// The turn's id, needed to interrupt it, taken here in the order of the lines: the answer to `turn/start` is read
 		// by another goroutine, which what follows it can outrun.
 		p.t.codexTurn = v.Turn.ID
-	case "item/started":
-		p.started(v.Item)
-	case "item/completed":
-		p.completed(v.Item)
+	case "item/started", "item/completed":
+		switch {
+		case v.Item.Type == "userMessage":
+			if s := p.t.sent(v.Item.ClientID); s != nil {
+				p.m.taken(p.t, s)
+			}
+		case method == "item/started":
+			p.started(v.Item)
+		default:
+			p.completed(v.Item)
+		}
 	case "serverRequest/resolved":
 		// Codex no longer waits for an answer to it.
 		if len(v.RequestID) > 0 {

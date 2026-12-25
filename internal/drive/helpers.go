@@ -394,8 +394,8 @@ func (m *Manager) resolveAll(t *thread, why string) {
 	}
 }
 
-// pending is a lead's ask that waits for the room, nil when it doesn't. Called with the lock held.
-func (t *thread) pending(ask string, actions ...string) *asking {
+// waitsFor is a lead's ask that waits for the room, nil when it doesn't. Called with the lock held.
+func (t *thread) waitsFor(ask string, actions ...string) *asking {
 	for _, a := range t.asking {
 		if a.Ask == ask && a.sent && slices.Contains(actions, a.Action) {
 			return a
@@ -428,7 +428,7 @@ func (m *Manager) AnswerHelper(lead string, answer HelperAnswer) {
 	if t == nil || m.closing {
 		return
 	}
-	a := t.pending(answer.Ask, helperStart, helperMessage, helperList, helperRead, helperStop)
+	a := t.waitsFor(answer.Ask, helperStart, helperMessage, helperList, helperRead, helperStop)
 	if a == nil {
 		return
 	}
@@ -477,7 +477,7 @@ func (t Turns) StartHelper(id, path string, of HelperOf, ask, agent, prompt, mod
 	if lead == nil || !lead.busy || lead.stopping || !canLead(lead) {
 		return false
 	}
-	a := lead.pending(ask, helperStart)
+	a := lead.waitsFor(ask, helperStart)
 	if a == nil {
 		return false
 	}
@@ -546,7 +546,7 @@ func (at Turns) SendAsked(command, id, ask, text, model, mode string) bool {
 	if lead == nil || !lead.busy || lead.stopping {
 		return false
 	}
-	a := lead.pending(ask, helperMessage)
+	a := lead.waitsFor(ask, helperMessage)
 	if a == nil || a.Helper != t.state.Number {
 		return false
 	}
@@ -680,7 +680,8 @@ func (m *Manager) halt(lead *thread) bool {
 
 // wake asks the room for a turn on what a lead's helpers did, when the lead is idle. Called with the lock held.
 func (m *Manager) wake(t *thread) {
-	if len(t.state.Results) == 0 || t.state.Held || t.state.Rest != "" || t.wakeClaim != nil || t.busy || len(t.queue) > 0 ||
+	running, waiting := t.pending()
+	if len(t.state.Results) == 0 || t.state.Held || t.state.Rest != "" || t.wakeClaim != nil || running || waiting > 0 ||
 		t.shipping || t.owesPush() || m.closing || m.opts.Now().Before(t.wakeAt) {
 		return
 	}
@@ -750,7 +751,7 @@ func (m *Manager) Wake(id string, answer HelperGo) {
 		return
 	}
 	// What came meanwhile goes first: the results wait for the end of it.
-	if t.busy || len(t.queue) > 0 || t.shipping || t.owesPush() || t.state.Held || len(t.state.Results) == 0 {
+	if running, waiting := t.pending(); running || waiting > 0 || t.shipping || t.owesPush() || t.state.Held || len(t.state.Results) == 0 {
 		return
 	}
 	t.wakeWait, t.wakeAt = 0, time.Time{}
@@ -775,7 +776,8 @@ func (m *Manager) prompted(t *thread) {
 // did: another turn would most likely end the same way. Called with the lock held.
 func (m *Manager) untold(t *thread) {
 	if t.telling != nil {
-		t.telling, t.state.Held = nil, t.state.Held || len(t.queue) == 0
+		_, waiting := t.pending()
+		t.telling, t.state.Held = nil, t.state.Held || waiting == 0
 	}
 }
 

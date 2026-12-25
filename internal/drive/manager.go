@@ -2,6 +2,7 @@ package drive
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -133,6 +134,9 @@ type state struct {
 	// A lead's: its helpers' results it has not had, and Held, that they wait for its owner's next message.
 	Results []helperResult `json:"results,omitempty"`
 	Held    bool           `json:"held,omitempty"`
+	// Sending are the prompts of the messages given to the agent that it said nothing of yet (decision 0114): a daemon
+	// that ends now leaves them unsure.
+	Sending []Entry `json:"sending,omitempty"`
 }
 
 // maxHandled bounds Handled: the room sends a command again within seconds only, the member a little later.
@@ -152,6 +156,10 @@ type message struct {
 	from    string
 	helpers bool
 	tools   *toolServer
+	// now numbers a message sent now (decision 0114), 0 for one only waiting. inherit says it was written to join the
+	// running turn: as it is taken, it is given that turn's model, mode and level.
+	now     int
+	inherit bool
 }
 
 type thread struct {
@@ -160,14 +168,25 @@ type thread struct {
 	journal []Numbered
 	queue   []message
 	// busy is a turn running, or being set up.
-	busy     bool
-	stopping bool
-	cmd      *exec.Cmd
-	done     chan struct{}
+	busy bool
+	// sending are the messages going into the running turn, and port gives its agent one while it listens (steer.go);
+	// nows numbers those sent now.
+	sending []*steering
+	port    func(*steering)
+	nows    int
+	// turnModel and turnLevel are the running turn's, and over says its end was written while its process goes on.
+	turnModel, turnLevel string
+	over                 bool
+	stopping             bool
+	cmd                  *exec.Cmd
+	done                 chan struct{}
 	// mode is the running turn's permission mode, as the member last set it. live is the one Claude Code is known to be
 	// in, and refused a turn stopped because it would not take a stricter one.
 	mode, live string
-	refused    bool
+	// picked is the mode the member set that the running turn does not run in, for an agent that keeps its own to the
+	// turn's end; "" for none.
+	picked  string
+	refused bool
 	// barred says the running turn was ended because the team no longer allows the agent (rules.go).
 	barred bool
 	// stdin is the running turn's, and asks the requests it waits on, the first one shown (approvals.go).
@@ -243,6 +262,8 @@ type Manager struct {
 	// needed it (helpers_socket.go).
 	keys  map[string]string
 	tools *toolSocket
+	// linger is lingerAfterTasks, shorter in tests.
+	linger time.Duration
 	// ctx ends when the daemon stops.
 	ctx    context.Context
 	cancel context.CancelFunc
@@ -306,7 +327,7 @@ func Open(opts Options) (*Manager, error) {
 		opts.Log = func(string, ...any) {}
 	}
 	m := &Manager{opts: opts, threads: map[string]*thread{}, changed: make(chan struct{}, 1), progressed: make(chan struct{}, 1),
-		fetching: map[string]bool{}, brought: map[string]string{}, keys: map[string]string{}}
+		fetching: map[string]bool{}, brought: map[string]string{}, keys: map[string]string{}, linger: lingerAfterTasks}
 	m.ctx, m.cancel = context.WithCancel(context.Background())
 	dir := m.dir()
 	if err := os.MkdirAll(dir, 0o700); err != nil {
@@ -339,6 +360,13 @@ func Open(opts Options) (*Manager, error) {
 		}
 		t.journal = m.readJournal(t)
 		m.threads[id] = t
+		// What was given when the last daemon ended: nothing says the agent has it, so it is not sent again.
+		sent := t.state.Sending
+		t.state.Sending = nil
+		for _, entry := range sent {
+			entry.At, entry.Sent = stamp(m.opts.Now()), SentUnsure
+			m.emit(t, entry)
+		}
 		if t.state.Running {
 			t.state.Running = false
 			if t.state.Watch != nil {
@@ -376,13 +404,18 @@ func Open(opts Options) (*Manager, error) {
 	return m, nil
 }
 
-// handled tells whether the thread took the message or stop with this id, or holds it in its queue.
+// pending says whether a turn runs, or is being set up, and how many messages come after it or into it: the one place
+// that reads both.
+func (t *thread) pending() (running bool, waiting int) { return t.busy, len(t.queue) + len(t.sending) }
+
+// handled tells whether the thread took the message or stop with this id, or holds it to take.
 func (t *thread) handled(command string) bool {
 	if command == "" {
 		return false
 	}
 	return slices.Contains(t.state.Handled, command) ||
-		slices.ContainsFunc(t.queue, func(msg message) bool { return msg.command == command })
+		slices.ContainsFunc(t.queue, func(msg message) bool { return msg.command == command }) ||
+		slices.ContainsFunc(t.sending, func(s *steering) bool { return s.msg.command == command })
 }
 
 // take remembers the id, on disk with the next save.
@@ -492,6 +525,11 @@ func (m *Manager) SendOnce(command, id, text, model, mode string, images ...Imag
 }
 
 func (at Turns) SendOnce(command, id, text, model, mode string, images ...Image) {
+	at.send(command, id, message{text: text, model: model, mode: mode, images: images})
+}
+
+// send takes a message: into the queue or the running turn, or as the start of one.
+func (at Turns) send(command, id string, msg message) {
 	m := at.m
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -507,7 +545,7 @@ func (at Turns) SendOnce(command, id, text, model, mode string, images ...Image)
 		m.opts.Log("thread %s: message already taken", id)
 		return
 	}
-	msg := message{text: text, model: model, mode: mode, level: at.level, images: images, command: command, helpers: at.helpers}
+	msg.command, msg.level, msg.helpers = command, at.level, at.helpers
 	// Its owner writes: what its helpers did may start a turn again.
 	t.wakeAt, t.wakeWait, t.wakeClaim = time.Time{}, 0, nil
 	if t.state.Held {
@@ -517,9 +555,20 @@ func (at Turns) SendOnce(command, id, text, model, mode string, images ...Image)
 	// The rules that came with it are the latest: what runs and waits follows them. The message itself is judged as its
 	// turn starts, and refused rather than lowered.
 	m.rule(t, at.rules)
-	if mode == "plan" {
+	// A message that joins the running turn changes nothing of it. One in a mode the team forbids does not join: it
+	// waits, and is refused as any other.
+	joins := msg.inherit && t.busy && command != "" && !t.outruled(msg.mode)
+	if msg.mode == "plan" && !joins {
 		m.unwatch(t)
 	}
+	if joins {
+		// Once and for all: run on its own after all, it is as this turn was, whatever runs before it.
+		msg.model, msg.level, msg.inherit = t.turnModel, t.turnLevel, false
+		msg.mode = t.state.Rules.lowered(t.state.Agent, cmp.Or(t.picked, t.mode))
+		m.steer(t, msg)
+		return
+	}
+	msg.inherit = false
 	if t.busy {
 		t.queue = append(t.queue, msg)
 		return
@@ -582,6 +631,14 @@ func (m *Manager) stop(t *thread) {
 		t.take(msg.command)
 	}
 	t.queue = nil
+	// What the agent was not sent goes as the queue does; what it was is for the turn's end to say.
+	for _, s := range slices.Clone(t.sending) {
+		if !s.sent {
+			t.drop(s)
+			t.take(s.msg.command)
+		}
+	}
+	t.port = nil
 	m.resolveAll(t, leadHalted)
 	if t.cancel != nil {
 		t.cancel()
@@ -613,7 +670,7 @@ func (m *Manager) Close() {
 	m.cancel()
 	m.closeTools()
 	for _, t := range m.threads {
-		t.queue = nil
+		t.queue, t.port = nil, nil
 		m.resolveAll(t, turnOver)
 		if t.cancel != nil {
 			t.cancel()
@@ -664,7 +721,7 @@ func (m *Manager) Ack(id string, seq int) {
 // begin starts the turns of t with msg first. Called with the lock held.
 func (m *Manager) begin(t *thread, msg message) {
 	t.busy = true
-	t.mode = msg.mode
+	t.mode, t.picked, t.turnModel, t.turnLevel = msg.mode, "", msg.model, msg.level
 	t.stopping = false
 	t.state.Running = true
 	t.state.Rest = ""
@@ -702,6 +759,10 @@ func (m *Manager) run(t *thread, msg message) {
 			t.barred = false
 			status, failure = StatusFailed, m.barredWords(t)
 		}
+		m.settleSent(t)
+		// Written already when the process went on past it and then ended well.
+		written := t.over && status == StatusDone
+		t.over = false
 		if w := t.state.Watch; w != nil {
 			// Only what a turn that ended well left is pushed, once no other one waits. One its owner did not start, on its
 			// helpers' results or for its lead, pushes nothing by itself: it goes with the next push (decision 0113).
@@ -711,8 +772,10 @@ func (m *Manager) run(t *thread, msg message) {
 		if status == StatusFailed {
 			m.turnFailed(t)
 		}
-		m.emit(t, turnEntry(m.opts.Now(), status, failure))
-		m.opts.Log("thread %s: turn %s", t.id, status)
+		if !written {
+			m.emit(t, turnEntry(m.opts.Now(), status, failure))
+			m.opts.Log("thread %s: turn %s", t.id, status)
+		}
 		t.state.At = m.opts.Now().UnixMilli()
 		t.state.Due = t.state.Dir != ""
 		m.report(t)
@@ -730,7 +793,7 @@ func (m *Manager) run(t *thread, msg message) {
 		}
 		msg, t.queue = t.queue[0], t.queue[1:]
 		// What was stopped without a word to the lead is over: how this one ends counts.
-		t.mode, t.quiet = msg.mode, false
+		t.mode, t.picked, t.turnModel, t.turnLevel, t.quiet = msg.mode, "", msg.model, msg.level, false
 		if w := t.state.Watch; w != nil {
 			w.Turn = msg.watch
 		}
@@ -763,7 +826,12 @@ func (m *Manager) turn(t *thread, msg message) (string, string) {
 	// Read again: the rules may have lowered it since.
 	refusal := m.fits(t)
 	msg.mode = t.mode
-	m.emit(t, Entry{Kind: KindPrompt, At: stamp(m.opts.Now()), Text: cut(t.masker.Text(msg.text), MaxText), Model: msg.model, Mode: msg.mode, Images: msg.images, Watch: msg.watch, From: msg.from})
+	prompt := Entry{Kind: KindPrompt, At: stamp(m.opts.Now()), Text: cut(t.masker.Text(msg.text), MaxText), Model: msg.model, Mode: msg.mode, Images: msg.images, Watch: msg.watch, From: msg.from}
+	if msg.now > 0 {
+		// Sent now and run on its own: the page knows it by its id.
+		prompt.Message = msg.command
+	}
+	m.emit(t, prompt)
 	st = t.state
 	m.mu.Unlock()
 	if st.Lost {
@@ -929,7 +997,10 @@ func (m *Manager) emit(t *thread, entry Entry) {
 		// What its lead is told of the turn.
 		switch entry.Kind {
 		case KindPrompt:
-			t.state.Reply = ""
+			// One sent into the turn starts none: what the agent said before it may be its last word (decision 0114).
+			if entry.Sent == "" {
+				t.state.Reply = ""
+			}
 		case KindText, KindPlan:
 			t.state.Reply = cutMarked(entry.Text, maxReply)
 		}

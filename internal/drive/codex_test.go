@@ -151,6 +151,18 @@ func (f *fakeCodex) play(scenario string) bool {
 	login := filepath.Join(f.dir, "src", "login.ts")
 	env := filepath.Join(f.dir, ".env")
 	switch scenario {
+	case "steered", "refusing", "mute":
+		return f.steered(scenario)
+	case "ask-later":
+		f.item("started", `{"type":"commandExecution","id":"c1","command":"git push","cwd":"/x","status":"inProgress","commandActions":[]}`)
+		until(f.record + ".downloading")
+		f.say(`{"id":4,"method":"item/commandExecution/requestApproval","params":{"threadId":"` + codexThreadID + `","turnId":"turn-1","itemId":"c1","command":"git push","startedAtMs":1}}`)
+		f.message(f.heard())
+		f.completed("completed", "")
+	case "paused":
+		f.item("started", `{"type":"commandExecution","id":"c1","command":"sleep 6","cwd":"/x","status":"inProgress","commandActions":[]}`)
+		until(f.record + ".end")
+		f.completed("completed", "")
 	case "reply":
 		f.item("started", `{"type":"reasoning","id":"r1","summary":["SECRET-THOUGHT"],"content":[]}`)
 		f.message("Reading the config.")

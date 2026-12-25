@@ -144,6 +144,9 @@ type Entry struct {
 	Images []Image
 	Watch  bool
 	From   string
+	// Sent is SentDuring or SentUnsure on a prompt sent into a running turn (decision 0114), and Message that message's id.
+	Sent    string
+	Message string
 	// ID names a tool call, and its result; or an approval, and its answer.
 	ID string
 	// Name is the tool a call, or an approval, is for.
@@ -174,15 +177,17 @@ func (e Entry) MarshalJSON() ([]byte, error) {
 	switch e.Kind {
 	case KindPrompt:
 		return json.Marshal(struct {
-			Kind   string  `json:"kind"`
-			At     string  `json:"at"`
-			Text   string  `json:"text"`
-			Model  string  `json:"model"`
-			Mode   string  `json:"mode"`
-			Images []Image `json:"images,omitempty"`
-			Watch  bool    `json:"watch,omitempty"`
-			From   string  `json:"from,omitempty"`
-		}{e.Kind, e.At, e.Text, e.Model, e.Mode, e.Images, e.Watch, e.From})
+			Kind    string  `json:"kind"`
+			At      string  `json:"at"`
+			Text    string  `json:"text"`
+			Model   string  `json:"model"`
+			Mode    string  `json:"mode"`
+			Images  []Image `json:"images,omitempty"`
+			Watch   bool    `json:"watch,omitempty"`
+			From    string  `json:"from,omitempty"`
+			Sent    string  `json:"sent,omitempty"`
+			Message string  `json:"message,omitempty"`
+		}{e.Kind, e.At, e.Text, e.Model, e.Mode, e.Images, e.Watch, e.From, e.Sent, e.Message})
 	case KindText:
 		return json.Marshal(struct {
 			Kind  string `json:"kind"`
@@ -276,6 +281,8 @@ func (e *Entry) UnmarshalJSON(raw []byte) error {
 		Images    []Image         `json:"images"`
 		Watch     bool            `json:"watch"`
 		From      string          `json:"from"`
+		Sent      string          `json:"sent"`
+		Message   string          `json:"message"`
 		ID        string          `json:"id"`
 		Name      string          `json:"name"`
 		Summary   string          `json:"summary"`
@@ -294,7 +301,8 @@ func (e *Entry) UnmarshalJSON(raw []byte) error {
 	if err := json.Unmarshal(raw, &v); err != nil {
 		return err
 	}
-	*e = Entry{Kind: v.Kind, At: v.At, Text: v.Text, Model: v.Model, Mode: v.Mode, Images: v.Images, Watch: v.Watch, From: v.From, ID: v.ID, Name: v.Name,
+	*e = Entry{Kind: v.Kind, At: v.At, Text: v.Text, Model: v.Model, Mode: v.Mode, Images: v.Images, Watch: v.Watch,
+		From: v.From, Sent: v.Sent, Message: v.Message, ID: v.ID, Name: v.Name,
 		Summary: v.Summary, Input: v.Input, Output: v.Output, Request: v.Request, Cut: v.Cut, Reason: v.Reason,
 		Always: v.Always, Answer: v.Answer, Questions: v.Questions, Answers: v.Answers, Status: v.Status}
 	switch v.Kind {

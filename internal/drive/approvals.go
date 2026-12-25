@@ -234,6 +234,10 @@ func (m *Manager) Mode(id, mode string) {
 		return
 	}
 	m.driver(t).mode(t, mode)
+	t.picked = ""
+	if t.mode != mode {
+		t.picked = mode
+	}
 	m.tighten(t)
 }
 
@@ -479,13 +483,18 @@ func feed(w io.WriteCloser) *feeder {
 	return f
 }
 
-func (f *feeder) send(line []byte) {
+func (f *feeder) send(line []byte) { f.try(line) }
+
+// try is send, and says whether the line will be written: stdin was not closed.
+func (f *feeder) try(line []byte) bool {
 	f.mu.Lock()
-	if !f.closed {
+	open := !f.closed
+	if open {
 		f.lines = append(f.lines, line)
 	}
 	f.mu.Unlock()
 	f.signal()
+	return open
 }
 
 // close closes stdin once what was sent is written: Claude Code then ends after its turn.
@@ -511,6 +520,39 @@ type listener struct {
 	tasks  int
 	ended  bool
 	timer  *time.Timer
+	// held keeps stdin open while the agent has a message to take (decision 0114). mu is the lock held around every
+	// call, taken by the timer too. Both may be nil.
+	held func() bool
+	mu   sync.Locker
+}
+
+func (l *listener) shut() {
+	if l.held == nil || !l.held() {
+		l.stdin.close()
+	}
+}
+
+// shutIfDone closes stdin when nothing is left to wait for, once a message is known not to go in.
+func (l *listener) shutIfDone() {
+	if l.ended && l.tasks == 0 && l.timer == nil {
+		l.shut()
+	}
+}
+
+func (l *listener) later() {
+	if l.mu != nil {
+		l.mu.Lock()
+		defer l.mu.Unlock()
+	}
+	// Fired: what holds stdin open now closes it once it is known not to go in.
+	l.timer = nil
+	l.shutIfDone()
+}
+
+// again is the agent taking its turn again: its next result closes stdin.
+func (l *listener) again() {
+	l.ended = false
+	l.stop()
 }
 
 func (l *listener) line(raw []byte) {
@@ -526,18 +568,17 @@ func (l *listener) line(raw []byte) {
 	case line.Type == "result":
 		l.ended = true
 		if l.tasks == 0 {
-			l.stdin.close()
+			l.shut()
 		}
 	case line.Type == "system" && line.Subtype == "background_tasks_changed":
 		l.tasks = len(line.Tasks)
 		l.stop()
 		if l.tasks == 0 && l.ended {
-			l.timer = time.AfterFunc(l.linger, l.stdin.close)
+			l.timer = time.AfterFunc(l.linger, l.later)
 		}
 	case line.Type == "assistant" || line.Type == "control_request" || line.Subtype == "thinking_tokens":
-		// The agent took its turn again, perhaps with a long thought first: its next result closes stdin.
-		l.ended = false
-		l.stop()
+		// Perhaps with a long thought first.
+		l.again()
 	}
 }
 

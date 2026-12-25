@@ -434,6 +434,8 @@ type openCodeTurn struct {
 	calls   map[string]*openCodeCall
 	// loose: OpenCode did something it had to ask for without asking. The turn ends.
 	loose bool
+	// prompts are the turn's, once its first is sent (steeracp.go).
+	prompts *acpPrompts
 }
 
 type openCodeCall struct {
@@ -509,19 +511,7 @@ func (p *openCodeTurn) converse(msg message, images [][]byte) (string, error) {
 	if _, err := os.Stat(p.run.loaded); err != nil {
 		return "", shownError(openCodeLoose)
 	}
-	type block struct {
-		Type     string `json:"type"`
-		Text     string `json:"text,omitempty"`
-		MimeType string `json:"mimeType,omitempty"`
-		Data     []byte `json:"data,omitempty"`
-	}
-	var prompt []block
-	for i, image := range images {
-		prompt = append(prompt, block{Type: "image", MimeType: msg.images[i].Type, Data: image})
-	}
-	if msg.text != "" {
-		prompt = append(prompt, block{Type: "text", Text: msg.text})
-	}
+	prompt := openCodePrompt(msg, images)
 	p.m.mu.Lock()
 	if p.t.stopping || p.m.closing {
 		p.m.mu.Unlock()
@@ -538,11 +528,39 @@ func (p *openCodeTurn) converse(msg message, images [][]byte) (string, error) {
 		p.m.save(p.t)
 	}
 	p.m.mu.Unlock()
-	var end struct {
-		Reason string `json:"stopReason"`
+	p.prompts = &acpPrompts{m: p.m, t: p.t, client: p.client, flush: p.flush,
+		params: func(sent message) (any, error) {
+			images, err := p.m.download(p.t, sent)
+			return map[string]any{"sessionId": session, "prompt": openCodePrompt(sent, images)}, err
+		}}
+	return p.prompts.send(map[string]any{"sessionId": session, "prompt": prompt})
+}
+
+type openCodeBlock struct {
+	Type     string `json:"type"`
+	Text     string `json:"text,omitempty"`
+	MimeType string `json:"mimeType,omitempty"`
+	Data     []byte `json:"data,omitempty"`
+}
+
+// openCodePrompt is a message as `session/prompt` takes it: its images, then its text.
+func openCodePrompt(msg message, images [][]byte) []openCodeBlock {
+	var prompt []openCodeBlock
+	for i, image := range images {
+		prompt = append(prompt, openCodeBlock{Type: "image", MimeType: msg.images[i].Type, Data: image})
 	}
-	err = p.client.Call(ctx, "session/prompt", map[string]any{"sessionId": session, "prompt": prompt}, &end)
-	return end.Reason, err
+	if msg.text != "" {
+		prompt = append(prompt, openCodeBlock{Type: "text", Text: msg.text})
+	}
+	return prompt
+}
+
+// next is OpenCode starting something new. It says nothing of a message it took until its turn ends, so a message's
+// entry is written here (decision 0114). Called with the lock held.
+func (p *openCodeTurn) next() {
+	if p.prompts != nil {
+		p.prompts.showSent()
+	}
 }
 
 const (
@@ -652,6 +670,7 @@ func (p *openCodeTurn) Notification(method string, params json.RawMessage) {
 		}
 		if u.Message != p.message {
 			p.flush()
+			p.next()
 			p.message = u.Message
 		}
 		p.text.WriteString(content.Text)
@@ -677,6 +696,8 @@ func (p *openCodeTurn) tool(u openCodeUpdate) {
 	}
 	c := p.calls[u.ID]
 	if c == nil {
+		p.flush()
+		p.next()
 		c = &openCodeCall{}
 		p.calls[u.ID] = c
 	}

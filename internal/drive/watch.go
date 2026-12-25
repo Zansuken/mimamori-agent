@@ -284,7 +284,8 @@ func (m *Manager) LookWatches() {
 
 // idle says no turn runs, no message waits and nothing is being pushed. Called with the lock held.
 func (m *Manager) idle(t *thread) bool {
-	return !t.busy && len(t.queue) == 0 && !t.shipping && !t.reporting
+	running, waiting := t.pending()
+	return !running && waiting == 0 && !t.shipping && !t.reporting
 }
 
 func pace(wait time.Duration) time.Duration {
@@ -459,7 +460,7 @@ func (m *Manager) Allow(id string, answer WatchGo) {
 	}
 	t.claim = nil
 	// A message or a ship that came meanwhile goes first: the next look claims again.
-	if !answer.OK || t.busy || len(t.queue) > 0 || t.shipping {
+	if running, waiting := t.pending(); !answer.OK || running || waiting > 0 || t.shipping {
 		return
 	}
 	if c.step == stepTurnClaim {

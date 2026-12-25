@@ -54,8 +54,8 @@ func (d pi) noResult() string { return piNoResult }
 // mode takes effect at once: mima answers each call by the mode as it is when the call comes.
 func (d pi) mode(t *thread, mode string) {
 	t.mode = mode
-	for i := range t.queue {
-		t.queue[i].mode = mode
+	for _, msg := range t.waiting() {
+		msg.mode = mode
 	}
 }
 
@@ -175,19 +175,7 @@ func (d pi) turn(t *thread, msg message, dir string) (string, string) {
 	if msg.model != "default" {
 		args = append(args, "--model", msg.model)
 	}
-	type image struct {
-		Type     string `json:"type"`
-		Data     []byte `json:"data"`
-		MimeType string `json:"mimeType"`
-	}
-	prompt := map[string]any{"id": "prompt", "type": "prompt", "message": msg.text}
-	if len(images) > 0 {
-		var list []image
-		for i, raw := range images {
-			list = append(list, image{Type: "image", Data: raw, MimeType: msg.images[i].Type})
-		}
-		prompt["images"] = list
-	}
+	prompt := piPrompt("prompt", "prompt", msg, images)
 	cmd := exec.Command(path, args...)
 	cmd.Dir = dir
 	cmd.Env = append(os.Environ(), ThreadEnv+"="+t.id)
@@ -199,11 +187,23 @@ func (d pi) turn(t *thread, msg message, dir string) (string, string) {
 		cmd.Env = append(cmd.Env, piToolsEnv+"="+string(raw))
 		play.tools = msg.tools.mcpTools()
 	}
+	// gives are the messages sent into the turn, written in order once their images are here.
+	var gives lane
+	port := func(s *steering) {
+		stdin := t.stdin
+		gives.run(func() {
+			images, err := m.download(t, s.msg)
+			m.mu.Lock()
+			defer m.mu.Unlock()
+			m.dispatch(t, s, err, func() bool { return stdin.try(piLine(piPrompt(s.msg.command, "steer", s.msg, images))) })
+		})
+	}
 	out, exited, status, failure := m.launch(t, msg.mode, cmd, "Pi", func() {
 		t.live = msg.mode
 		t.prompting = true
 		m.prompted(t)
 		t.stdin.send(piLine(prompt))
+		m.listens(t, port)
 	})
 	if status != "" {
 		return status, failure
@@ -220,6 +220,10 @@ func (d pi) turn(t *thread, msg message, dir string) (string, string) {
 		}
 	}
 	ended := <-exited
+	m.mu.Lock()
+	t.port = nil
+	m.mu.Unlock()
+	gives.wait()
 	m.mu.Lock()
 	t.prompting = false
 	stopping := t.stopping || m.closing
@@ -242,6 +246,24 @@ func (d pi) turn(t *thread, msg message, dir string) (string, string) {
 	return StatusFailed, piNoResult
 }
 
+// piPrompt is a message as Pi's `prompt` and `steer` take it (decisions 0080 and 0114).
+func piPrompt(id, kind string, msg message, images [][]byte) map[string]any {
+	type image struct {
+		Type     string `json:"type"`
+		Data     []byte `json:"data"`
+		MimeType string `json:"mimeType"`
+	}
+	prompt := map[string]any{"id": id, "type": kind, "message": msg.text}
+	if len(images) > 0 {
+		var list []image
+		for i, raw := range images {
+			list = append(list, image{Type: "image", Data: raw, MimeType: msg.images[i].Type})
+		}
+		prompt["images"] = list
+	}
+	return prompt
+}
+
 // piTurn reads one turn's records into entries, and holds what Pi asks for the member.
 type piTurn struct {
 	m     *Manager
@@ -256,6 +278,10 @@ type piTurn struct {
 	parts map[int]*piPart
 	// tools are the helper tools by their names, none when the turn has none (helpers.go).
 	tools []string
+	// prompted says the turn's own prompt showed in Pi's run, and unknown counts the user messages that showed after it,
+	// while one was sent into the turn, that were none mima could tell.
+	prompted bool
+	unknown  int
 }
 
 // piPart is a text, a thought or a call being written.
@@ -347,6 +373,9 @@ func (p *piTurn) line(raw []byte) bool {
 	defer m.mu.Unlock()
 	switch r.Type {
 	case "response":
+		if r.Command == "steer" {
+			p.steered(r)
+		}
 		if r.Command != "prompt" {
 			return false
 		}
@@ -368,6 +397,8 @@ func (p *piTurn) line(raw []byte) bool {
 		m.writing(t, Progress{Doing: DoingReading})
 	case "message_update":
 		p.update(r.Update.Type, r.Update.Index, r.Update.Tool, r.Update.Delta)
+	case "message_start":
+		p.delivered(r.Message)
 	case "message_end":
 		p.message(r.Message)
 	case "tool_execution_start":
@@ -378,9 +409,82 @@ func (p *piTurn) line(raw []byte) bool {
 		p.dialog(r)
 	case "agent_settled":
 		p.settled, p.aborted = true, r.Aborted
+		// What it did not deliver by now it never will, whatever its answer to `steer` said (seen with 1.11.0).
+		t.port = nil
+		for _, s := range slices.Clone(t.sending) {
+			switch {
+			case !s.given:
+			case s.sent && p.unknown > 0:
+				// It may be one mima could not tell: it is left unsure, never sent again.
+				p.unknown--
+			default:
+				m.refused(t, s)
+			}
+		}
 		return true
 	}
 	return false
+}
+
+// steered takes Pi's answer to a `steer`: a refusal, or an extension that took the message as its command. A success
+// says only that it is queued. Called with the lock held.
+func (p *piTurn) steered(r piRecord) {
+	var id string
+	_ = json.Unmarshal(r.ID, &id)
+	s := p.t.sent(id)
+	switch {
+	case s == nil:
+	case !r.Success:
+		p.m.refused(p.t, s)
+	case r.Data.Disposition == "handled":
+		p.m.taken(p.t, s)
+	}
+}
+
+// delivered is a user message Pi puts in its run: the turn's own prompt, then each message sent into the turn, known by
+// its words, for Pi gives it no id. Called with the lock held.
+func (p *piTurn) delivered(msg piMessage) {
+	if msg.Role != "user" {
+		return
+	}
+	// The first is the prompt's: Pi puts it in its run before it reads what was sent into it.
+	if !p.prompted {
+		p.prompted = true
+		return
+	}
+	var texts []string
+	for _, part := range msg.Content {
+		if part.Type == "text" {
+			texts = append(texts, part.Text)
+		}
+	}
+	said := strings.TrimSpace(strings.Join(texts, ""))
+	for _, s := range p.t.sending {
+		if s.sent && piSaid(said, s.msg) {
+			p.m.taken(p.t, s)
+			return
+		}
+	}
+	if slices.ContainsFunc(p.t.sending, func(s *steering) bool { return s.sent }) {
+		p.unknown++
+	}
+}
+
+// piSaid tells whether said is msg's words as Pi puts them in its run. To a message whose image it resizes or converts,
+// Pi 1.11.0 adds a note in brackets after a blank line.
+func piSaid(said string, msg message) bool {
+	want := strings.TrimSpace(msg.text)
+	if said == want {
+		return true
+	}
+	if want != "" {
+		note, ok := strings.CutPrefix(said, want+"\n\n")
+		if !ok {
+			return false
+		}
+		said = note
+	}
+	return len(msg.images) > 0 && strings.HasPrefix(said, "[Image")
 }
 
 // update counts what Pi's reply adds, and says what it is: its words go nowhere before the reply ends. Called with the

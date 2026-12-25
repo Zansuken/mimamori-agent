@@ -15,6 +15,12 @@ What each `mima` release changes in what leaves the machine, and how it behaves.
   first thread gets one turn with the helper's last reply, 20 in a row at most without a message from you. New on the
   wire: what the agent asks its helpers, and a helper's last reply passed on to it (10,000 characters at most), both
   masked and kept like the thread.
+- **Send a message into the running turn (MIM-151, decision 0114).** Claude Code, Codex, Antigravity, OpenCode and Pi
+  take a message while they work: **Send now** on a thread puts yours into the turn, without stopping it. It keeps the
+  turn's model, mode and level, and waits while the agent asks for an approval or an answer, or when it starts with
+  `/`. Your team's rules hold for it as for any message. `mima` sends a message once: when it can't tell whether the agent got it, the thread says so and it is not sent
+  again. Nothing new leaves the machine. To tell which message Claude Code took, `mima` now starts it with
+  `--replay-user-messages`.
 - **Your team's rules for driven agents (MIM-140, decision 0112).** A team owner can set the loosest permission mode
   and the agents allowed in the team's projects. `mima serve` is given those rules with each start, message and turn of
   a watch, keeps them beside the thread, and refuses what they forbid on its own: a turn of an agent or a mode they

@@ -158,6 +158,10 @@ func playClaude(dir, prompt string, stdin *bufio.Reader) int {
 		return 0
 	case "ask", "ask-two", "ask-question", "ask-withdrawn", "ask-late", "ask-plan", "ask-odd", "ask-lasting", "ask-mode", "ask-mode-refused":
 		return playAsks(prompt, stdin)
+	case "lingers", "two-late":
+		return playLate(prompt, stdin)
+	case "steered", "lastwords", "deaf", "drop", "waits":
+		return playSteer(prompt, stdin)
 	case "reply":
 		say(`{"type":"system","subtype":"init","session_id":"x","tools":["Read"]}`)
 		say(`{"type":"system","subtype":"hook_response","output":"HOOK SAYS SECRET-HOOK"}`)
@@ -169,6 +173,11 @@ func playClaude(dir, prompt string, stdin *bufio.Reader) int {
 		say(`{"type":"assistant","message":{"model":"claude-sonnet-5-5","content":[{"type":"text","text":"  "},{"type":"text","text":"DB_HOST is SECRET-HOST in .env; the test passes now."}]}}`)
 		say(`{"type":"result","subtype":"success","is_error":false,"result":"The test passes now."}`)
 		return 0
+	case "paused":
+		say(`{"type":"system","subtype":"init"}`)
+		say(`{"type":"assistant","message":{"model":"claude-sonnet-5-5","content":[{"type":"tool_use","id":"toolu_p","name":"Bash","input":{"command":"sleep 6"}}]}}`)
+		until(os.Getenv("MIMA_FAKE_CLAUDE") + ".end")
+		return 3
 	case "resumed":
 		// As the real one: its lines name the session it writes to, the copy's after --fork-session.
 		session := quote(sessionOf(os.Args))
@@ -371,7 +380,7 @@ func TestATurnBecomesEntries(t *testing.T) {
 	if len(calls) != 1 {
 		t.Fatalf("calls %+v", calls)
 	}
-	want := []string{"--print", "--output-format", "stream-json", "--verbose", "--model", "sonnet", "--permission-mode", "bypassPermissions",
+	want := []string{"--print", "--output-format", "stream-json", "--verbose", "--replay-user-messages", "--model", "sonnet", "--permission-mode", "bypassPermissions",
 		"--input-format", "stream-json", "--permission-prompt-tool", "stdio", "--allow-dangerously-skip-permissions", "--session-id", id}
 	if strings.Join(calls[0].Args, " ") != strings.Join(want, " ") {
 		t.Errorf("args %q", calls[0].Args)
@@ -401,7 +410,7 @@ func TestTheNextTurnResumes(t *testing.T) {
 	if len(calls) != 2 {
 		t.Fatalf("calls %d", len(calls))
 	}
-	want := []string{"--print", "--output-format", "stream-json", "--verbose", "--permission-mode", "plan",
+	want := []string{"--print", "--output-format", "stream-json", "--verbose", "--replay-user-messages", "--permission-mode", "plan",
 		"--input-format", "stream-json", "--permission-prompt-tool", "stdio", "--allow-dangerously-skip-permissions", "--resume", id}
 	if strings.Join(calls[1].Args, " ") != strings.Join(want, " ") {
 		t.Errorf("args %q", calls[1].Args)

@@ -790,10 +790,19 @@ func runThreadCommand(opts Options, threads *drive.Manager, command Command) boo
 		threads.PushOnce(command.ID, command.Thread, command.Branch, command.Message)
 	case "thread-send":
 		opts.Log("thread %s: send", command.Thread)
+		turns := threads.At(command.Level).Under(command.Rules)
 		if command.Ask != "" {
-			return threads.At(command.Level).Under(command.Rules).SendAsked(command.ID, command.Thread, command.Ask, command.Text, command.Model, command.Mode)
+			return turns.SendAsked(command.ID, command.Thread, command.Ask, command.Text, command.Model, command.Mode)
 		}
-		threads.At(command.Level).Under(command.Rules).Helping(command.Helpers).SendOnce(command.ID, command.Thread, command.Text, command.Model, command.Mode, command.Images...)
+		turns = turns.Helping(command.Helpers)
+		if command.Now {
+			turns.SteerOnce(command.ID, command.Thread, command.Text, command.Model, command.Mode, command.Images...)
+			break
+		}
+		turns.SendOnce(command.ID, command.Thread, command.Text, command.Model, command.Mode, command.Images...)
+	case "thread-now":
+		opts.Log("thread %s: send a waiting message now", command.Thread)
+		threads.At("").Under(command.Rules).NowOnce(command.ID, command.Thread, command.Waiting)
 	case "thread-stop":
 		opts.Log("thread %s: stop", command.Thread)
 		threads.StopOnce(command.ID, command.Thread)
