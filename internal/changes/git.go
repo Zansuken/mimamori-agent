@@ -272,6 +272,21 @@ func HooksIn(dir string) []string {
 	return []string{"-c", "core.hooksPath=" + filepath.ToSlash(dir)}
 }
 
+// noHooks are the options of a command whose hooks nobody asked for, given a temporary folder of ours: the repository's
+// may be a file an agent wrote (decision 0113).
+func noHooks(tmp string) []string { return HooksIn(filepath.Join(tmp, "no-hooks")) }
+
+// updateRef is `git update-ref`, without the hook it runs.
+func updateRef(ctx context.Context, dir string, args ...string) error {
+	tmp, err := os.MkdirTemp("", "mimamori-")
+	if err != nil {
+		return err
+	}
+	defer func() { _ = os.RemoveAll(tmp) }()
+	_, err = output(ctx, dir, nil, append(append(noHooks(tmp), "update-ref"), args...)...)
+	return err
+}
+
 // AddWorktree makes a worktree at tree on a branch the repository at folder has. options go before Git's command.
 func AddWorktree(ctx context.Context, folder, tree, branch string, options ...string) error {
 	_, _ = output(ctx, folder, nil, "worktree", "prune")
@@ -281,7 +296,7 @@ func AddWorktree(ctx context.Context, folder, tree, branch string, options ...st
 
 // Forget removes the snapshot ref keeps.
 func Forget(ctx context.Context, dir, ref string) {
-	_, _ = output(ctx, dir, nil, "update-ref", "-d", ref)
+	_ = updateRef(ctx, dir, "-d", ref)
 }
 
 // Snapshot is the files of dir's repository as they are now, as a tree: committed, staged, edited or new, without those
@@ -293,7 +308,7 @@ func Snapshot(ctx context.Context, dir, ref string) (string, error) {
 	}
 	done()
 	if ref != "" {
-		if _, err := output(ctx, dir, nil, "update-ref", ref, tree.id); err != nil {
+		if err := updateRef(ctx, dir, ref, tree.id); err != nil {
 			return "", err
 		}
 	}
@@ -341,11 +356,12 @@ func snapshot(ctx context.Context, dir string, keep bool) (tree, func(), error) 
 		t.env = []string{"GIT_OBJECT_DIRECTORY=" + store, "GIT_ALTERNATE_OBJECT_DIRECTORIES=" + quoted}
 		env = append(env, t.env...)
 	}
-	if _, err := output(ctx, root, env, "-c", "core.safecrlf=false", "-c", "advice.addEmbeddedRepo=false", "add", "-A"); err != nil {
+	options := noHooks(tmp)
+	if _, err := output(ctx, root, env, append(options, "-c", "core.safecrlf=false", "-c", "advice.addEmbeddedRepo=false", "add", "-A")...); err != nil {
 		done()
 		return tree{}, nothing, err
 	}
-	id, err := output(ctx, root, env, "write-tree")
+	id, err := output(ctx, root, env, append(options, "write-tree")...)
 	if err != nil {
 		done()
 		return tree{}, nothing, err

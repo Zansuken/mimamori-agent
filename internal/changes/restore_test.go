@@ -239,3 +239,114 @@ func TestForgetAllUnderAPrefix(t *testing.T) {
 		t.Errorf("left %q", got)
 	}
 }
+
+// Where the snapshot has a file, a folder is there now, with files Git ignores in it: they are kept before the folder
+// goes, and Undo brings them back.
+func TestRestoreKeepsWhatIsIgnoredInAFolderInTheWay(t *testing.T) {
+	t.Parallel()
+	r := newRepository(t)
+	r.write("out", "a file")
+	r.write("a/b", "a file")
+	r.write("a/z.txt", "z")
+	r.commit("first")
+	before := r.snapshot(turnRef)
+	r.remove("out")
+	r.remove("a/b")
+	r.write(".gitignore", "out/\nignored\n")
+	r.write("out/secret", "a secret")
+	r.write("out/deep/er/secret", "another")
+	r.write("a/b/c/ignored", "ignored")
+	r.write("a/b/seen.txt", "seen")
+	now := map[string]string{"out/secret": "a secret", "out/deep/er/secret": "another", "a/b/c/ignored": "ignored",
+		"a/b/seen.txt": "seen", "a/z.txt": "z", ".gitignore": "out/\nignored\n"}
+
+	kept := r.restore(before)
+	r.has(map[string]string{"out": "a file", "a/b": "a file", "a/z.txt": "z", ".gitignore": "<none>"})
+	r.restore(kept)
+	r.has(now)
+
+	// The same, stopped on the way.
+	if runtime.GOOS != "windows" {
+		return
+	}
+	held, err := os.Open(filepath.Join(r.dir, ".gitignore"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = held.Close() }()
+	if _, err := Restore(context.Background(), r.dir, backRef, before); err == nil || err == ErrHalfway {
+		t.Fatalf("it says %v", err)
+	}
+	r.has(now)
+}
+
+// Such a folder holds a repository, whose files can't be kept: nothing changes.
+func TestRestoreLeavesARepositoryInTheWay(t *testing.T) {
+	t.Parallel()
+	r := newRepository(t)
+	r.write("out", "a file")
+	r.write("a.txt", "a")
+	r.commit("first")
+	before := r.snapshot(turnRef)
+	r.remove("out")
+	r.write(".gitignore", "out/\n")
+	r.write("out/lib/x.txt", "x")
+	r.write("a.txt", "b")
+	r.git("init", "-q", filepath.Join(r.dir, "out", "lib"))
+	if _, err := Restore(context.Background(), r.dir, backRef, before); err == nil || err == ErrHalfway {
+		t.Fatalf("it says %v", err)
+	}
+	r.has(map[string]string{"out/lib/x.txt": "x", "a.txt": "b", ".gitignore": "out/\n"})
+	if r.read("out/lib/.git/HEAD") == "<none>" {
+		t.Error("the repository in it is gone")
+	}
+}
+
+// A worktree that lost its .git is a plain folder, maybe in another repository, which is not to be touched.
+func TestOnlyAWorktreesOwnFilesMove(t *testing.T) {
+	t.Parallel()
+	r := newRepository(t)
+	r.write("a.txt", "a")
+	r.write("tree/b.txt", "b")
+	r.commit("first")
+	before := r.snapshot(turnRef)
+	r.write("a.txt", "the member's")
+	tree := filepath.Join(r.dir, "tree")
+	if _, err := Restore(context.Background(), tree, backRef, before); err == nil {
+		t.Error("it put back the files of the repository around it")
+	}
+	if _, err := SnapshotWorktree(context.Background(), tree, "refs/mimamori/turn/0b9d6c1e/4"); err == nil {
+		t.Error("it kept the files of the repository around it")
+	}
+	r.has(map[string]string{"a.txt": "the member's"})
+	if got := r.git("for-each-ref", "--format=%(refname)", "refs/mimamori"); got != turnRef {
+		t.Errorf("refs %q", got)
+	}
+	if _, err := SnapshotWorktree(context.Background(), r.dir, turnRef); err != nil {
+		t.Errorf("at its root: %v", err)
+	}
+}
+
+// None of the repository's hooks runs: an agent may have written them (decision 0113).
+func TestSnapshotsRunNoHook(t *testing.T) {
+	t.Parallel()
+	r := newRepository(t)
+	r.write("a.txt", "a")
+	r.write("out", "a file")
+	r.commit("first")
+	for _, name := range []string{"reference-transaction", "post-index-change", "post-checkout"} {
+		r.write(".git/hooks/"+name, "#!/bin/sh\necho "+name+" >> \"$(git rev-parse --git-common-dir)/ran\"\n")
+		if err := os.Chmod(filepath.Join(r.dir, ".git", "hooks", name), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	before := r.snapshot(turnRef)
+	r.write("a.txt", "b")
+	r.remove("out")
+	r.write("out/x", "x")
+	r.restore(r.restore(before))
+	ForgetUnder(context.Background(), r.dir, "refs/mimamori/turn/")
+	if got := r.read(".git/ran"); got != "<none>" {
+		t.Errorf("hooks ran: %s", got)
+	}
+}

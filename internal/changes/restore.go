@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"io/fs"
 	"os"
 	"path"
 	"path/filepath"
@@ -21,11 +22,14 @@ var ErrHalfway = errors.New("some files could not be put back")
 type index struct {
 	root string
 	env  []string
+	// options go before Git's command.
+	options []string
 }
 
 func (x index) git(ctx context.Context, stdin []string, args ...string) (string, error) {
-	cmd := git(ctx, x.root, x.env, append([]string{"-c", "core.safecrlf=false", "-c", "submodule.recurse=false",
-		"-c", "advice.addEmbeddedRepo=false"}, args...)...)
+	options := append(slices.Clone(x.options), "-c", "core.safecrlf=false", "-c", "submodule.recurse=false",
+		"-c", "advice.addEmbeddedRepo=false")
+	cmd := git(ctx, x.root, x.env, append(options, args...)...)
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &stdout, &stderr
 	if stdin != nil {
@@ -56,9 +60,28 @@ func (x index) there(name string) bool {
 	return err == nil && !info.IsDir()
 }
 
-// Restore makes the files of dir's repository those of the tree `to`, new and deleted ones included. What was there is
-// kept first in ref, whose tree it returns, with the files it writes over even when Git ignores them. A file Git
-// ignores by the rules of `to` stays. An error means that nothing changed, unless it is ErrHalfway.
+// errNotRoot is a folder that lost its .git, with another repository around it.
+var errNotRoot = errors.New("the folder is not a worktree")
+
+// isRoot says whether the folders are the same one, however each is written.
+func isRoot(dir, root string) bool {
+	a, errA := os.Stat(dir)
+	b, errB := os.Stat(root)
+	return errA == nil && errB == nil && os.SameFile(a, b)
+}
+
+// SnapshotWorktree is Snapshot for a worktree's own folder: any other is refused.
+func SnapshotWorktree(ctx context.Context, dir, ref string) (string, error) {
+	if root := line(ctx, dir, "rev-parse", "--path-format=absolute", "--show-toplevel"); !isRoot(dir, root) {
+		return "", errNotRoot
+	}
+	return Snapshot(ctx, dir, ref)
+}
+
+// Restore makes the files of the worktree at dir those of the tree `to`, new and deleted ones included. What was there
+// is kept first in ref, whose tree it returns, with the files it writes over, or whose folder it removes, even when Git
+// ignores them. Any other file Git ignores by the rules of `to` stays. An error means that nothing changed, unless it is
+// ErrHalfway.
 func Restore(ctx context.Context, dir, ref, to string) (string, error) {
 	out, err := output(ctx, dir, nil, "rev-parse", "--path-format=absolute", "--show-toplevel", "--git-path", "index")
 	places := strings.Split(strings.TrimRight(out, "\r\n"), "\n")
@@ -68,13 +91,16 @@ func Restore(ctx context.Context, dir, ref, to string) (string, error) {
 	if len(places) != 2 {
 		return "", errors.New("git did not say where the repository is")
 	}
+	if !isRoot(dir, strings.TrimSpace(places[0])) {
+		return "", errNotRoot
+	}
 	tmp, err := os.MkdirTemp("", "mimamori-")
 	if err != nil {
 		return "", err
 	}
 	defer func() { _ = os.RemoveAll(tmp) }()
 	named := func(name string) index {
-		return index{root: strings.TrimSpace(places[0]), env: []string{"GIT_INDEX_FILE=" + filepath.Join(tmp, name)}}
+		return index{root: strings.TrimSpace(places[0]), env: []string{"GIT_INDEX_FILE=" + filepath.Join(tmp, name)}, options: noHooks(tmp)}
 	}
 	work := named("work")
 	if err := copyIndex(strings.TrimSpace(places[1]), filepath.Join(tmp, "work")); err != nil {
@@ -119,6 +145,7 @@ func Restore(ctx context.Context, dir, ref, to string) (string, error) {
 }
 
 // addInTheWay adds the files that are where the tree has something and that this index leaves out: they are ignored.
+// Where the tree has a file and a folder is now, they are all those of the folder.
 func (x index) addInTheWay(ctx context.Context, tree string) error {
 	missing, err := x.names(ctx, "diff-index", "--cached", "-z", "--no-renames", "--name-only", "--diff-filter=D", tree)
 	if err != nil {
@@ -126,6 +153,11 @@ func (x index) addInTheWay(ctx context.Context, tree string) error {
 	}
 	var add []string
 	for _, name := range missing {
+		inside, err := x.inside(name)
+		if err != nil {
+			return err
+		}
+		add = append(add, inside...)
 		// Itself, or a file where one of its folders was.
 		for at := name; at != "."; at = path.Dir(at) {
 			if !x.there(at) {
@@ -144,11 +176,41 @@ func (x index) addInTheWay(ctx context.Context, tree string) error {
 	if err != nil {
 		return err
 	}
-	if add = slices.DeleteFunc(add, func(name string) bool { return x.same(name, known) }); len(add) == 0 {
+	folded := map[string][]string{}
+	for _, name := range known {
+		folded[strings.ToLower(name)] = append(folded[strings.ToLower(name)], name)
+	}
+	add = slices.DeleteFunc(add, func(name string) bool { return x.same(name, folded[strings.ToLower(name)]) })
+	if len(add) == 0 {
 		return nil
 	}
 	_, err = x.git(ctx, add, "update-index", "--add", "-z", "--stdin")
 	return err
+}
+
+// inside lists every file of the folder at the repository's path, none when there is no folder. One that holds a
+// repository is refused: Git keeps no file of its .git.
+func (x index) inside(name string) ([]string, error) {
+	folder := filepath.Join(x.root, filepath.FromSlash(name))
+	if info, err := os.Lstat(folder); err != nil || !info.IsDir() {
+		return nil, nil
+	}
+	var all []string
+	err := filepath.WalkDir(folder, func(at string, entry fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		if strings.EqualFold(entry.Name(), ".git") {
+			return errors.New("a repository is in the way")
+		}
+		if entry.IsDir() {
+			return nil
+		}
+		in, err := filepath.Rel(x.root, at)
+		all = append(all, filepath.ToSlash(in))
+		return err
+	})
+	return all, err
 }
 
 // become checks the tree `to` out over `from`, which this index and the files match, and proves that it did.
@@ -203,8 +265,11 @@ func (x index) spare(ctx context.Context, from string, gone []string) error {
 	}
 	// Status 1: none is ignored.
 	out, _ := x.git(ctx, gone, "check-ignore", "--no-index", "-z", "--stdin")
-	// A file of the tree may be where one of their folders was: it stays.
+	// A file of the tree may be where one of their folders was, or a folder of it where one of them was: it stays.
 	ignored := slices.DeleteFunc(split(out), func(name string) bool {
+		if _, err := os.Lstat(filepath.Join(x.root, filepath.FromSlash(name))); err == nil {
+			return true
+		}
 		for at := name; at != "."; at = path.Dir(at) {
 			if x.there(at) {
 				return true
