@@ -84,7 +84,8 @@ func TestAThreadContinuesFromTheLastPushedCommit(t *testing.T) {
 		t.Errorf("on %s", got)
 	}
 	// Its own branch beside theirs, their checkout as it was, and nothing of the fetch left.
-	if got := s.git(s.folder, "for-each-ref", "--format=%(refname)", "refs/mimamori"); got != "" {
+	// What is left is the copy of its files from before the turn (decision 0116).
+	if got := s.git(s.folder, "for-each-ref", "--format=%(refname)", "refs/mimamori"); got != turnRefs(id)+"0" {
 		t.Errorf("left %s", got)
 	}
 	if s.git(s.folder, "symbolic-ref", "HEAD") != head || exists(filepath.Join(s.folder, "pushed.txt")) {
