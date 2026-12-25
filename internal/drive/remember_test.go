@@ -87,6 +87,9 @@ func claudeRemembers(dir, prompt string) int {
 			break
 		}
 	}
+	if os.Getenv("MIMA_FAKE_CLAUDE_HANGS") != "" {
+		until(filepath.Join(home, "go"))
+	}
 	if at != "" && !found || os.Getenv("MIMA_FAKE_CLAUDE_NOCOPY") != "" && at != "" {
 		fmt.Println(`{"type":"result","subtype":"error_during_execution","is_error":true,"num_turns":0,"session_id":"` + newUUID() + `"}`)
 		return 1

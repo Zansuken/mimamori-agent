@@ -103,8 +103,23 @@ func TestNoGoingBackWhileHelped(t *testing.T) {
 	l.m.Stop(otherID)
 	l.idle(otherID)
 
+	// One that starts while its lead goes back is seen right before anything moves.
+	l.m.mu.Lock()
+	lead := l.m.threads[id]
+	l.m.mu.Unlock()
+	lead.tree.Lock()
 	l.returns(id, 3, "do know OAK")
+	l.m.Send(otherID, "sleep", "default", "accept-all")
+	lead.tree.Unlock()
 	entries = l.turned(4)
+	if got := rewinds(entries); len(got) != 2 || why(got[1]) != backHelped {
+		t.Errorf("rewinds %+v", got)
+	}
+	l.m.Stop(otherID)
+	l.idle(otherID)
+
+	l.returns(id, 3, "do know OAK")
+	entries = l.turned(5)
 	went := len(entries) - 4
 	if entries[went].Kind != KindRewind || entries[went].Error != nil {
 		t.Fatalf("it did not go back: %+v", entries)
@@ -112,7 +127,7 @@ func TestNoGoingBackWhileHelped(t *testing.T) {
 	l.m.Send(otherID, "sleep", "default", "accept-all")
 	l.undoes(went)
 	l.quiet(id)
-	entries = l.turned(4)
+	entries = l.turned(5)
 	if e := entries[len(entries)-1]; e.Kind != KindRewind || !e.Undo || why(e) != backHelped {
 		t.Errorf("the undo says %+v", e)
 	}

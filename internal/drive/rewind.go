@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/Zansuken/mimamori-agent/internal/changes"
@@ -75,6 +76,11 @@ type left struct {
 	Last *helperResult `json:"last,omitempty"`
 	// Tree is the snapshot of its files, "" without one.
 	Tree string `json:"tree,omitempty"`
+	// Late says another message came: the member can't undo it any more. It is kept while the copy is still to be made, for
+	// mima to return to if it can't be.
+	Late bool `json:"late,omitempty"`
+	// Before is what the thread was still to return to itself when it went back.
+	Before *left `json:"before,omitempty"`
 }
 
 // going is a move under way: a daemon that starts and finds one says that it did not end.
@@ -141,12 +147,35 @@ func (at Turns) RewindOnce(command, id string, to int, files bool, text, model, 
 	at.send(command, id, message{text: text, model: model, mode: mode, images: images, back: &backOrder{to: to, files: files}})
 }
 
-// noUndo forgets what Undo would return to: another message came. Called with the lock held.
+// noUndo ends the member's Undo, as another message came. What it would return to is forgotten once the copy is made.
+// Called with the lock held.
 func (m *Manager) noUndo(t *thread) {
-	if t.points.Left != nil {
+	was := t.points.Left
+	switch {
+	case was == nil:
+		return
+	case t.state.Fork == nil:
 		t.points.Left = nil
-		m.savePoints(t)
+	case was.Late:
+		return
+	default:
+		late := *was
+		late.Late = true
+		t.points.Left = &late
 	}
+	m.savePoints(t)
+}
+
+// willRewind says whether files may be put back in msg's turn before its agent works: nothing ships until then. Called with
+// the lock held.
+func (t *thread) willRewind(msg message) bool {
+	return msg.back != nil && msg.back.late == "" || t.points.Left != nil && t.state.Fork != nil
+}
+
+// plain is why a folder could not be made ready, without what Git said: it names paths.
+func plain(failure string) string {
+	failure, _, _ = strings.Cut(failure, ": ")
+	return failure
 }
 
 // bound is a context for a move of the thread, which Stop and Close end.
@@ -172,13 +201,15 @@ func (m *Manager) goBack(t *thread, msg message, refusal string) string {
 	m.mu.Lock()
 	st, order := t.state, *msg.back
 	prompt := m.promptEntry(t, msg)
-	t.points.Left = nil
+	m.noUndo(t)
+	t.went = false
 	t.points.Going = &going{To: order.to, Prompt: &prompt}
 	m.savePoints(t)
 	m.mu.Unlock()
 	why := m.moveBack(t, st, order, refusal)
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	t.rewinding = t.points.Left != nil && t.state.Fork != nil
 	if m.closing {
 		// Left under way: the next daemon says so.
 		return why
@@ -218,7 +249,7 @@ func (m *Manager) moveBack(t *thread, st state, order backOrder, refusal string)
 	}
 	dir, failure := m.ready(t, st)
 	if failure != "" {
-		return failure
+		return plain(failure)
 	}
 	next, now := "", false
 	if to.Place.Fresh {
@@ -250,6 +281,15 @@ func (m *Manager) moveBack(t *thread, st state, order backOrder, refusal string)
 		m.mu.Unlock()
 		return refusal
 	}
+	// So are a ship and a helper.
+	if t.shipping || m.helped(t) {
+		busy := backHelped
+		if t.shipping {
+			busy = backShipping
+		}
+		m.mu.Unlock()
+		return busy
+	}
 	seq := t.state.Next
 	t.points.Going.Files = order.files
 	m.savePoints(t)
@@ -263,7 +303,9 @@ func (m *Manager) moveBack(t *thread, st state, order backOrder, refusal string)
 	defer m.mu.Unlock()
 	// Another entry may have come meanwhile: Undo names the one written now.
 	t.points.Left = &left{Seq: t.state.Next, Session: t.state.Session, Started: t.state.Started, Fork: t.state.Fork,
-		LevelModel: t.state.LevelModel, LevelWas: t.state.LevelWas, Here: t.points.Here, Points: t.points.List, Last: t.state.Last, Tree: kept}
+		LevelModel: t.state.LevelModel, LevelWas: t.state.LevelWas, Here: t.points.Here, Points: t.points.List, Last: t.state.Last, Tree: kept,
+		Before: t.points.Left}
+	t.went = true
 	t.points.List = slices.Clone(t.points.List[:i])
 	t.points.Here, t.points.Going = to.Place, nil
 	t.state.Session, t.state.Started, t.state.Fork = next, false, nil
@@ -301,7 +343,7 @@ func (m *Manager) moveFiles(t *thread, st state, dir string, seq int, restore bo
 	defer cancel()
 	ref := backRefs(t.id) + fmt.Sprint(seq)
 	if !restore {
-		kept, err := changes.Snapshot(ctx, dir, ref)
+		kept, err := changes.SnapshotWorktree(ctx, dir, ref)
 		if err != nil {
 			m.opts.Log("thread %s: no snapshot of its files as it goes back", t.id)
 		}
@@ -348,14 +390,14 @@ func (m *Manager) UndoOnce(command, id string, to int) {
 		why = backShipping
 	case m.helped(t):
 		why = backHelped
-	case t.points.Left == nil || t.points.Left.Seq != to:
+	case t.points.Left == nil || t.points.Left.Late || t.points.Left.Seq != to:
 		why = backTooLate
 	}
 	if why != "" {
 		m.emit(t, Entry{Kind: KindRewind, At: stamp(m.opts.Now()), To: to, Files: FilesKept, Undo: true, Error: &why})
 		return
 	}
-	t.busy, t.undoing, t.stopping = true, true, false
+	t.busy, t.rewinding, t.stopping = true, true, false
 	t.state.Rest = ""
 	was := *t.points.Left
 	t.points.Going = &going{To: to, Undo: true, Files: was.Tree != ""}
@@ -367,7 +409,7 @@ func (m *Manager) UndoOnce(command, id string, to int) {
 		m.undo(t, was)
 		m.mu.Lock()
 		defer m.mu.Unlock()
-		t.undoing, t.barred = false, false
+		t.rewinding, t.barred = false, false
 		if m.closing {
 			return
 		}
@@ -393,13 +435,15 @@ func (m *Manager) UndoOnce(command, id string, to int) {
 	}()
 }
 
-// returned undoes going back when the copy its next turn makes could not be made: the thread is as it was. Called off
-// the lock, by that turn.
+// returned undoes going back when the copy the next turn makes could not be made: the thread is as it was. That turn is
+// the one it went back for or, when its agent never started, a later one's. Called off the lock, by that turn.
 func (m *Manager) returned(t *thread) {
 	m.mu.Lock()
 	was := t.points.Left
+	// A ship that began before the turn commits what is there: the next turn returns to it.
+	owed := was != nil && t.state.Fork != nil && !t.shipping
 	m.mu.Unlock()
-	if was != nil {
+	if owed {
 		m.undo(t, *was)
 	}
 }
@@ -412,7 +456,7 @@ func (m *Manager) undo(t *thread, was left) {
 	why, files := "", FilesKept
 	if was.Tree != "" {
 		dir, failure := m.ready(t, st)
-		why = failure
+		why = plain(failure)
 		if why == "" {
 			m.mu.Lock()
 			seq := t.state.Next
@@ -430,7 +474,8 @@ func (m *Manager) undo(t *thread, was left) {
 	} else {
 		t.state.Session, t.state.Started, t.state.Fork = was.Session, was.Started, was.Fork
 		t.state.LevelModel, t.state.LevelWas = was.LevelModel, was.LevelWas
-		t.points.List, t.points.Here, t.points.Left = was.Points, was.Here, nil
+		t.points.List, t.points.Here, t.points.Left = was.Points, was.Here, was.Before
+		t.went = false
 		if t.state.Lead != "" {
 			t.state.Last = was.Last
 			m.retell(t)
@@ -457,7 +502,7 @@ func (m *Manager) notes(t *thread, msg message, seq int, dir string) {
 	if st.Worktree && !p.Theirs {
 		ctx, cancel := context.WithTimeout(m.ctx, gitTime)
 		defer cancel()
-		tree, err := changes.Snapshot(ctx, dir, turnRefs(t.id)+fmt.Sprint(seq))
+		tree, err := changes.SnapshotWorktree(ctx, dir, turnRefs(t.id)+fmt.Sprint(seq))
 		if err != nil {
 			m.opts.Log("thread %s: no snapshot of its files", t.id)
 		} else {

@@ -242,10 +242,10 @@ type thread struct {
 	// telling are the results the turn being set up tells, until its agent has them.
 	telling []helperResult
 
-	// points are where it can go back to. moved says the running turn's prompt was given to the agent, and undoing that
-	// it returns to what it was before it went back (rewind.go).
-	points         points
-	moved, undoing bool
+	// points are where it can go back to (rewind.go). moved says the running turn's prompt was given to the agent, and went
+	// that the order it came with, to go back, was followed. While rewinding, its files may be put back: nothing ships.
+	points                 points
+	moved, went, rewinding bool
 }
 
 // Manager runs the machine's driven threads. It lives as long as the daemon, across connections: its entries wait in
@@ -747,6 +747,7 @@ func (m *Manager) Ack(id string, seq int) {
 func (m *Manager) begin(t *thread, msg message) {
 	t.busy = true
 	t.mode, t.picked, t.turnModel, t.turnLevel = msg.mode, "", msg.model, msg.level
+	t.rewinding = t.willRewind(msg)
 	t.stopping = false
 	t.state.Running = true
 	t.state.Rest = ""
@@ -767,6 +768,7 @@ func (m *Manager) run(t *thread, msg message) {
 		status, failure := m.turn(t, msg)
 		loose := m.ending(t, status)
 		m.mu.Lock()
+		t.rewinding = false
 		t.cmd, t.done, t.stdin, t.asks, t.acp, t.prompting, t.denied = nil, nil, nil, nil, nil, false, false
 		if t.refused {
 			t.refused = false
@@ -819,6 +821,7 @@ func (m *Manager) run(t *thread, msg message) {
 		msg, t.queue = t.queue[0], t.queue[1:]
 		// What was stopped without a word to the lead is over: how this one ends counts.
 		t.mode, t.picked, t.turnModel, t.turnLevel, t.quiet = msg.mode, "", msg.model, msg.level, false
+		t.rewinding = t.willRewind(msg)
 		if w := t.state.Watch; w != nil {
 			w.Turn = msg.watch
 		}
@@ -899,7 +902,7 @@ func (m *Manager) turn(t *thread, msg message) (string, string) {
 	for {
 		status, failure := m.driver(t).turn(t, msg, dir)
 		if status != statusOutruled {
-			if msg.back != nil && failure == noCopy {
+			if failure == noCopy {
 				m.returned(t)
 			}
 			return status, failure
@@ -1043,6 +1046,11 @@ func (m *Manager) emit(t *thread, entry Entry) {
 			if line == "" {
 				line = m.driver(t).noResult()
 			}
+			entry.Error = &line
+		}
+	case KindRewind:
+		if entry.Error != nil {
+			line := cmp.Or(cut(t.masker.Text(firstLine(*entry.Error)), MaxTurnError), backFiles)
 			entry.Error = &line
 		}
 	case KindPrompt:

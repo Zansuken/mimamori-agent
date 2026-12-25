@@ -181,7 +181,7 @@ func TrackOwn(home string, raw []byte, tool, session, own string, project *strin
 	}
 	path := notePath(home, tool, session)
 	first, err := load(path)
-	if err == nil && (own == session || first.Own == own) {
+	if err == nil && (first.Own == own || first.Own == "" && own == session) {
 		return
 	}
 	noted := err == nil

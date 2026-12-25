@@ -637,7 +637,7 @@ func (m *Manager) ended(t *thread, status, failure string, loose, back bool) {
 	if lead == nil {
 		return
 	}
-	if back && t.points.Left == nil {
+	if back && !t.went {
 		// It did not go back: the helper is as it was.
 		t.quiet = false
 		return

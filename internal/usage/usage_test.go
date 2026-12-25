@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"runtime"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -321,5 +322,34 @@ func TestACopiedSessionCountsNothingFromBeforeTheCopy(t *testing.T) {
 	Send(context.Background(), http.DefaultClient, home, creds(s), time.Now())
 	if ids := s.ids(); !reflect.DeepEqual(ids, []string{"new"}) {
 		t.Errorf("sent %v", ids)
+	}
+}
+
+// Usage may be turned on once a driven thread went back: its copy is noted first, then Undo returns to the session that
+// has the thread's own id (decision 0116).
+func TestAThreadThatLeavesItsCopyIsStillCounted(t *testing.T) {
+	home := t.TempDir()
+	const thread, copied = "0b9d6c1e-2f4a-4f0e-9a51-7f3c2d1e8a90", "5a4c9d0e-1b2f-4c3d-8e6f-7a8b9c0d1e2f"
+	folder := t.TempDir()
+	for range 2 {
+		for _, own := range []string{copied, thread} {
+			path := filepath.Join(folder, own+".jsonl")
+			if _, err := os.Stat(path); err != nil {
+				write(t, path, replyLine("before-"+own, 1))
+			}
+			TrackOwn(home, []byte(fmt.Sprintf(`{"transcript_path":%q}`, path)), "claude-code", thread, own, nil)
+			write(t, path, replyLine("after-"+own, 1))
+		}
+	}
+	s := newServer(t)
+	Send(context.Background(), http.DefaultClient, home, creds(s), time.Now())
+	ids := s.ids()
+	slices.Sort(ids)
+	if got := slices.Compact(ids); !slices.Equal(got, []string{"after-" + thread, "after-" + copied}) {
+		t.Errorf("sent %v", got)
+	}
+	UntrackOwn(home, "claude-code", thread, thread)
+	if left, _ := filepath.Glob(filepath.Join(Dir(home), "*.json")); len(left) != 0 {
+		t.Errorf("notes left: %v", left)
 	}
 }

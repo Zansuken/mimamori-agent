@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/Zansuken/mimamori-agent/internal/floor"
+	"github.com/Zansuken/mimamori-agent/internal/ship"
 )
 
 const (
@@ -640,4 +641,217 @@ func TestUndoNamesTheRewindItUndoes(t *testing.T) {
 	if last := rewinds(s.entries(id))[2]; !last.Undo || why(last) != "" {
 		t.Errorf("undo says %+v: %s", last, why(last))
 	}
+}
+
+// runs waits for the thread's agent to run.
+func (s *setup) runs() {
+	s.t.Helper()
+	s.until("its agent to run", func() bool {
+		s.m.mu.Lock()
+		defer s.m.mu.Unlock()
+		return s.m.threads[id].cmd != nil
+	})
+}
+
+// A ship commits what is in the folder: none starts while files are being put back, and none that runs is overtaken.
+func TestNothingShipsWhileAThreadGoesBack(t *testing.T) {
+	s := newRepo(t).remembers(AgentClaude)
+	s.starts(AgentClaude, true, "do write a.txt one")
+	s.turned(1)
+	s.says("do write a.txt two")
+	s.turned(2)
+	head := s.git(s.tree(), "rev-parse", "HEAD")
+	s.m.mu.Lock()
+	th := s.m.threads[id]
+	s.m.mu.Unlock()
+	refused := func(when string) {
+		t.Helper()
+		s.m.ShipOnce(newUUID(), id, order)
+		s.m.mu.Lock()
+		defer s.m.mu.Unlock()
+		if got := th.state.Ship; th.shipping || got == nil || got.Failure == nil || got.Failure.Detail != shipBack {
+			t.Errorf("%s, a ship: %+v", when, got)
+		}
+	}
+
+	// It waits for the folder, before anything moves.
+	th.tree.Lock()
+	s.goBack(3, true, "do wait")
+	refused("going back")
+	th.tree.Unlock()
+	s.until("the copy", func() bool {
+		s.m.mu.Lock()
+		defer s.m.mu.Unlock()
+		return th.state.Started && th.state.Session != "" && th.state.Fork == nil
+	})
+	if got := s.git(s.tree(), "rev-parse", "HEAD"); got != head {
+		t.Error("something was committed")
+	}
+	// Its agent works in the copy: a ship is as during any turn.
+	s.m.ShipOnce(newUUID(), id, order)
+	var got *ShipFailure
+	s.until("the ship", func() bool {
+		s.m.mu.Lock()
+		defer s.m.mu.Unlock()
+		got = th.state.Ship.Failure
+		return !th.shipping
+	})
+	if got == nil || got.Code != ship.NoRemote {
+		t.Errorf("once back, a ship: %+v", got)
+	}
+	s.put(filepath.Join(s.home, "go"), "")
+	if got := rewinds(s.turned(3)); len(got) != 1 || got[0].Error != nil || got[0].Files != FilesRestored {
+		t.Fatalf("the rewind says %+v", got)
+	}
+
+	th.tree.Lock()
+	s.undoes(6)
+	refused("undoing it")
+	th.tree.Unlock()
+	s.quiet(id)
+
+	// One that started all the same is seen right before the files move.
+	th.tree.Lock()
+	s.goBack(3, true, "do know OAK")
+	s.m.mu.Lock()
+	th.shipping = true
+	s.m.mu.Unlock()
+	th.tree.Unlock()
+	entries := s.waitTurns(id, 4)
+	s.m.mu.Lock()
+	th.shipping = false
+	s.m.mu.Unlock()
+	if got := rewinds(entries); why(got[len(got)-1]) != backShipping {
+		t.Errorf("the rewind says %q", why(got[len(got)-1]))
+	}
+}
+
+// Why a thread did not go back leaves the machine: one line, masked, no longer than the contract's, and no path.
+func TestWhyAThreadDidNotGoBackNamesNoPath(t *testing.T) {
+	s := newRepo(t).remembers(AgentClaude)
+	s.starts(AgentClaude, true, "do know PLUM")
+	s.turned(1)
+	// Its branch is taken elsewhere: Git says where.
+	tree := s.tree()
+	branch := s.git(tree, "branch", "--show-current")
+	s.git(s.folder, "worktree", "remove", "--force", tree)
+	s.git(s.folder, "worktree", "add", "-q", filepath.Join(s.home, "elsewhere"), branch)
+	s.goBack(0, true, "do know OAK")
+	got := rewinds(s.turned(2))
+	if len(got) != 1 || why(got[0]) != "could not make the worktree again" {
+		t.Errorf("the rewind says %+v: %s", got, why(got[0]))
+	}
+
+	long := "ghp_" + strings.Repeat("a1B2", 9) + " " + strings.Repeat("é", 2*MaxTurnError) + "\nmore"
+	s.m.mu.Lock()
+	s.m.emit(s.m.threads[id], Entry{Kind: KindRewind, At: stamp(s.m.opts.Now()), Files: FilesKept, Error: &long})
+	s.m.mu.Unlock()
+	entries := s.entries(id)
+	if said := why(entries[len(entries)-1]); Length(said) > MaxTurnError || strings.Contains(said, "ghp_") || strings.Contains(said, "\n") {
+		t.Errorf("%d characters: %.60s", Length(said), said)
+	}
+}
+
+// Its copy is not made until Claude Code's first line: a turn that never started it leaves the copy to the next message,
+// and that one too returns the thread to what it was when the copy can't be made.
+func TestACopyThatFailsLaterIsUndone(t *testing.T) {
+	unstarted := func(t *testing.T, s *setup, turns int, act func()) {
+		t.Helper()
+		claude := s.m.opts.Claude
+		s.m.opts.Claude = func() (string, error) { return "", os.ErrNotExist }
+		act()
+		entries := s.turned(turns)
+		if e := entries[len(entries)-1]; why(e) != notInstalled {
+			t.Fatalf("the turn: %+v", e)
+		}
+		s.m.opts.Claude = claude
+	}
+	begin := func(t *testing.T) *setup {
+		s := newRepo(t).remembers(AgentClaude)
+		s.starts(AgentClaude, true, "do write a.txt one")
+		s.turned(1)
+		s.says("do write a.txt two")
+		s.turned(2)
+		s.says("do write a.txt three")
+		s.turned(3)
+		return s
+	}
+	returns := func(t *testing.T, s *setup, turns, to int) {
+		t.Helper()
+		entries := s.turned(turns)
+		if got := kinds(entries[len(entries)-3:]); got != "prompt,rewind,turn" {
+			t.Fatalf("entries: %s", kinds(entries))
+		}
+		if e := entries[len(entries)-2]; !e.Undo || e.To != to || e.Files != FilesRestored || e.Error != nil {
+			t.Errorf("it undid %+v, want %d", e, to)
+		}
+		if e := entries[len(entries)-1]; why(e) != noCopy || e.Back != "" {
+			t.Errorf("the turn: %+v", e)
+		}
+	}
+	whole := func(t *testing.T, s *setup, turns int) {
+		t.Helper()
+		if got := treeOfFiles(t, s.tree()); !strings.Contains(got, "a.txt=three") {
+			t.Errorf("files: %s", got)
+		}
+		t.Setenv("MIMA_FAKE_CLAUDE_NOCOPY", "")
+		s.says("do know FIG")
+		if got := knows(s.turned(turns)); got != "do write a.txt one|do write a.txt two|do write a.txt three|do know FIG" {
+			t.Errorf("it remembers %q", got)
+		}
+	}
+
+	t.Run("by the next message", func(t *testing.T) {
+		s := begin(t)
+		unstarted(t, s, 4, func() { s.goBack(3, true, "do write a.txt four") })
+		// Another message came: the member can't undo it any more.
+		unstarted(t, s, 5, func() { s.says("do know ELM") })
+		s.undoes(9)
+		s.quiet(id)
+		entries := s.turned(5)
+		if e := entries[len(entries)-1]; why(e) != backTooLate {
+			t.Errorf("the undo says %+v", e)
+		}
+		t.Setenv("MIMA_FAKE_CLAUDE_NOCOPY", "1")
+		s.says("do know OAK")
+		returns(t, s, 6, 9)
+		whole(t, s, 7)
+	})
+	t.Run("after going back twice", func(t *testing.T) {
+		s := begin(t)
+		unstarted(t, s, 4, func() { s.goBack(6, true, "do write a.txt four") })
+		t.Setenv("MIMA_FAKE_CLAUDE_NOCOPY", "1")
+		s.goBack(3, true, "do write a.txt five")
+		returns(t, s, 5, 12)
+		s.says("do know OAK")
+		returns(t, s, 6, 9)
+		whole(t, s, 7)
+	})
+	t.Run("stopped before its first line", func(t *testing.T) {
+		s := begin(t)
+		t.Setenv("MIMA_FAKE_CLAUDE_HANGS", "1")
+		s.goBack(3, true, "do write a.txt four")
+		s.runs()
+		s.m.Stop(id)
+		entries := s.turned(4)
+		if got := kinds(entries[9:]); got != "rewind,prompt,rewind,turn" || entries[12].Status != StatusStopped {
+			t.Errorf("entries: %s: %+v", got, entries[len(entries)-1])
+		}
+		t.Setenv("MIMA_FAKE_CLAUDE_HANGS", "")
+		whole(t, s, 5)
+	})
+	t.Run("with a message waiting", func(t *testing.T) {
+		s := begin(t)
+		t.Setenv("MIMA_FAKE_CLAUDE_HANGS", "1")
+		t.Setenv("MIMA_FAKE_CLAUDE_NOCOPY", "1")
+		s.goBack(3, true, "do write a.txt four")
+		s.runs()
+		t.Setenv("MIMA_FAKE_CLAUDE_HANGS", "")
+		t.Setenv("MIMA_FAKE_CLAUDE_NOCOPY", "")
+		s.says("do know FIG")
+		s.put(filepath.Join(s.home, "go"), "")
+		if got := knows(s.turned(5)); got != "do write a.txt one|do write a.txt two|do write a.txt three|do know FIG" {
+			t.Errorf("it remembers %q", got)
+		}
+	})
 }

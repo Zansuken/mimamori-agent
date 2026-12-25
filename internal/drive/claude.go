@@ -133,7 +133,7 @@ func (d claude) turn(t *thread, msg message, dir string) (string, string) {
 			// A copy exists once a line names it: what Claude Code says of one it could not make names another.
 			if !seen && (!copies || sessionNamed(line) == session) {
 				seen = true
-				t.state.Started, t.state.Fork = true, nil
+				t.state.Started, t.state.Fork, t.rewinding = true, nil, false
 				m.save(t)
 			}
 			for _, entry := range entries {
