@@ -133,6 +133,10 @@ func (m *Manager) setUp(t *thread) (trouble string, ok bool) {
 		case s.skip:
 			m.putRun(t, m.newRun(t, order, RunSkipped, ""))
 			return "", m.settled(t)
+		case m.leadChanged(t) && (t.state.Lead == "" || m.agreed(m.agreementTo(t.state, KeySetup, order.Texts.here()))):
+			m.opts.Log("thread %s: started without its setup: its lead may have changed the files", t.id)
+			m.putRun(t, m.newRun(t, order, RunSkipped, whyLeadChanged))
+			return "", m.settled(t)
 		case m.agreed(m.agreementTo(t.state, KeySetup, order.Texts.here())):
 			m.launchRun(t, m.newRun(t, order, RunRunning, ""))
 			if t.lives[KeySetup] == nil {
@@ -165,6 +169,25 @@ func (m *Manager) setUp(t *thread) (trouble string, ok bool) {
 			return "", m.settled(t)
 		}
 	}
+}
+
+// leadChanged says whether t is a helper whose files its lead may have written, where the lead could not run a command by
+// itself: nobody clicked for this setup, and a line such as an install runs what those files say. It is not so when the
+// worktree is the one made at the very commit the lead's was, as this daemon wrote both down before an agent was in them,
+// or while the lead works in Accept everything. A helper is told by its commit: its lead may be deleted meanwhile. Called
+// with the lock held.
+func (m *Manager) leadChanged(t *thread) bool {
+	if t.state.Commit == "" {
+		return false
+	}
+	lead := m.lead(t)
+	if lead == nil {
+		return true
+	}
+	if lead.busy && lead.mode == "accept-all" && lead.picked == "" {
+		return false
+	}
+	return t.state.Made == "" || t.state.Made != t.state.Commit || t.state.Made != lead.state.Made
 }
 
 // settled says nothing is owed any more. Called with the lock held.

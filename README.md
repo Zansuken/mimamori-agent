@@ -189,7 +189,9 @@ one only after you agreed, in Mimamori, to its exact text for this project's fol
 `~/.mimamori/commands/agreed.json` and checks it itself: one character of difference, a missing entry or a file it can't
 read, and it runs nothing and asks. Delete an entry, or the file, to be asked again. The setup runs once in each new
 worktree before the agent, 15 minutes at most, never in the project folder; if it fails, the agent gets the end of its
-output with your message, masked and marked as data. The others run when you start them, 8 hours at most, and end with the
+output with your message, masked and marked as data. A helper gets the setup only if you agreed to it, and if the agent
+that started it has committed nothing since its own worktree was made or works in "Accept everything": what an install
+command runs is in those files. The others run when you start them, 8 hours at most, and end with the
 thread, its worktree, driving or `mima serve`. Ending one ends every process it started: a job object on Windows, the
 session and the processes seen under it on macOS and Linux, where a program that detaches itself on purpose can get away.
 After a crash, the next `mima serve` ends what the last one had started, by process number and start time. A command gets

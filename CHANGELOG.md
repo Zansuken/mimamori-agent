@@ -22,6 +22,8 @@ What each `mima` release changes in what leaves the machine, and how it behaves.
   says. A changed text asks again.
   - The setup runs once in each new worktree, before the agent, 15 minutes at most, never in the project folder. If it
     fails, the agent starts with the end of the masked output in its message.
+  - A helper gets it only if you agreed to it, and if the agent that started it has committed nothing since its own worktree
+    was made or works in "Accept everything". Else it starts without, and its thread says why.
   - The others start from a thread, by its owner, 8 hours at most. They end when you stop them, when the thread is archived
     or deleted, before its worktree is cleaned up, when driving is turned off and when `mima serve` stops. Ending one ends
     everything it started. After a crash, the next `mima serve` ends what was left.

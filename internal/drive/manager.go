@@ -98,6 +98,9 @@ type state struct {
 	Rules *Rules `json:"rules,omitempty"`
 	// SetupOwed says its worktree was made and the project's setup has not ended in it (setup.go).
 	SetupOwed bool `json:"setupOwed,omitempty"`
+	// Made is the commit its worktree was made at, written down before any agent was in it; "" for one made again, or by
+	// a mima before this one (setup.go, leadChanged).
+	Made string `json:"made,omitempty"`
 	// Lost is a thread this machine did not know when a message came for it.
 	Lost bool `json:"lost,omitempty"`
 	// Handled are the ids of the last messages and stops taken (decision 0086): one that comes again runs nothing. A
@@ -1028,12 +1031,18 @@ func (m *Manager) ready(t *thread, st state) (string, string) {
 	defer t.tree.Unlock()
 	dir := st.Dir
 	if dir == "" {
-		var failure string
+		var failure, made string
+		_, err := os.Stat(m.treeOf(t.id))
 		if dir, failure = m.prepare(t.id, st); failure != "" {
 			return "", failure
 		}
+		if st.Worktree && errors.Is(err, os.ErrNotExist) {
+			ctx, cancel := context.WithTimeout(m.ctx, gitTime)
+			made = changes.Head(ctx, dir)
+			cancel()
+		}
 		m.mu.Lock()
-		t.state.Dir, t.state.SetupOwed = dir, st.Worktree
+		t.state.Dir, t.state.SetupOwed, t.state.Made = dir, st.Worktree, made
 		t.beginning = true
 		m.save(t)
 		m.mu.Unlock()
@@ -1042,7 +1051,7 @@ func (m *Manager) ready(t *thread, st state) (string, string) {
 			return "", failure
 		}
 		m.mu.Lock()
-		t.state.SetupOwed = true
+		t.state.SetupOwed, t.state.Made = true, ""
 		m.save(t)
 		m.mu.Unlock()
 	}
@@ -1114,6 +1123,8 @@ func (m *Manager) prepare(id string, st state) (string, string) {
 		}
 		defer done()
 		args = append(args, changes.HooksIn(empty)...)
+		// Nor does another commit stand for the one its lead was on.
+		args = append(args, "--no-replace-objects")
 	}
 	args = append(args, "worktree", "add", "-b", treeBranch(id), tree)
 	if st.Continued {

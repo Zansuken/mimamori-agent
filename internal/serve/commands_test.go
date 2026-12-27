@@ -46,6 +46,9 @@ func TestCommandMessagesMatchTheContract(t *testing.T) {
 			r.Output = "Lockfile is out of date\nERR_PNPM_OUTDATED_LOCKFILE"
 		}), server(func(r *drive.CommandRun) { r.Output = "ready on http://localhost:3000" })),
 		"thread-runs-asking": runs(setup(func(r *drive.CommandRun) { r.State, r.StartedAt = drive.RunAsking, nil })),
+		"thread-runs-lead-changed": runs(setup(func(r *drive.CommandRun) {
+			r.State, r.Why, r.StartedAt = drive.RunSkipped, to("lead-changed"), nil
+		})),
 		"thread-runs-no-answer": runs(setup(func(r *drive.CommandRun) {
 			r.State, r.Why, r.Text, r.StartedAt = drive.RunSkipped, to("no-answer"), nil, nil
 		})),

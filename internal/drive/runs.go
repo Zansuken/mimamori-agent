@@ -49,16 +49,17 @@ const (
 
 // Why it did not end by itself, or did not run (packages/protocol RunWhy).
 const (
-	whyTimeout    = "timeout"
-	whyHours      = "hours"
-	whyNotStarted = "not-started"
-	whyDaemon     = "daemon"
-	whyRest       = "rest"
-	whyDrivingOff = "driving-off"
-	whyNotAgreed  = "not-agreed"
-	whyNoAnswer   = "no-answer"
-	whyNoFolder   = "no-folder"
-	whySetupFirst = "setup-first"
+	whyTimeout     = "timeout"
+	whyHours       = "hours"
+	whyNotStarted  = "not-started"
+	whyDaemon      = "daemon"
+	whyRest        = "rest"
+	whyDrivingOff  = "driving-off"
+	whyNotAgreed   = "not-agreed"
+	whyLeadChanged = "lead-changed"
+	whyNoAnswer    = "no-answer"
+	whyNoFolder    = "no-folder"
+	whySetupFirst  = "setup-first"
 )
 
 // CommandRun is packages/protocol CommandRun.

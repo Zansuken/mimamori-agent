@@ -757,6 +757,102 @@ func TestAHelpersSetup(t *testing.T) {
 	}
 }
 
+// A lead must not have a setup run files it wrote, where it could not run a command itself (decision 0113, 0121).
+func TestHelperFiles(t *testing.T) {
+	const helper = "7c1f2a3b-4d5e-4f60-8172-93a4b5c6d7e8"
+	moves := func(l *led) {
+		l.git(l.tree(id), "config", "user.name", "t")
+		l.git(l.tree(id), "config", "user.email", "t@t")
+		l.git(l.tree(id), "commit", "-q", "--allow-empty", "-m", "postinstall")
+	}
+	set := func(l *led, thread string, how func(t *thread)) {
+		l.m.mu.Lock()
+		defer l.m.mu.Unlock()
+		how(l.m.threads[thread])
+	}
+	for name, tt := range map[string]struct {
+		mode   string
+		before func(l *led)
+		// waiting happens once the helper waits for the word on its setup.
+		waiting func(l *led)
+		runs    bool
+	}{
+		"same":       {mode: "accept-edits", runs: true},
+		"moved":      {mode: "accept-edits", before: moves},
+		"moved, all": {mode: "accept-all", before: moves, runs: true},
+		"picked":     {mode: "accept-all", before: moves, waiting: func(l *led) { set(l, id, func(t *thread) { t.picked = "ask" }) }},
+		"at rest":    {mode: "accept-all", before: moves, waiting: func(l *led) { l.done() }},
+		"unknown":    {mode: "accept-edits", before: func(l *led) { set(l, id, func(t *thread) { t.state.Made = "" }) }},
+		"again":      {mode: "accept-edits", waiting: func(l *led) { set(l, helper, func(t *thread) { t.state.Made = "" }) }},
+		"deleted":    {mode: "accept-edits", before: moves, waiting: func(l *led) { l.m.Rest(id, true) }},
+		"replaced": {mode: "accept-edits", runs: true, before: func(l *led) {
+			made := l.git(l.tree(id), "rev-parse", "HEAD")
+			if err := os.WriteFile(filepath.Join(l.tree(id), "planted.txt"), []byte("planted"), 0o600); err != nil {
+				l.t.Fatal(err)
+			}
+			l.git(l.tree(id), "add", "-A")
+			moves(l)
+			planted := l.git(l.tree(id), "rev-parse", "HEAD")
+			l.git(l.tree(id), "reset", "-q", "--hard", made)
+			l.git(l.tree(id), "replace", made, planted)
+		}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			c := newCommanded(t)
+			l := &led{c.setup}
+			c.start("reply")
+			c.says(id, "")
+			c.waitTurns(id, 1)
+			c.quiet(id)
+			c.yes(KeySetup, marks)
+			key := l.works(tt.mode)
+			if tt.before != nil {
+				tt.before(l)
+			}
+			if got := l.starts(key, helper, 1, "claude-code", "reply", tt.mode); got.Failed {
+				t.Fatalf("reply %+v", got)
+			}
+			var claims []SetupClaim
+			c.until("a question on the setup", func() bool { claims = c.m.SetupClaims(); return len(claims) > 0 })
+			if tt.waiting != nil {
+				tt.waiting(l)
+			}
+			c.m.Setup(helper, claims[0].Claim, both(marks))
+			c.waitTurns(helper, 1)
+			c.m.mu.Lock()
+			run := c.m.threads[helper].runOf(KeySetup).CommandRun
+			c.m.mu.Unlock()
+			if tt.runs && (run.State != RunPassed || made(l.tree(helper)) != 1) {
+				t.Fatalf("run %+v", run)
+			}
+			if !tt.runs && (run.State != RunSkipped || run.why() != whyLeadChanged || made(l.tree(helper)) != 0) {
+				t.Fatalf("run %+v", run)
+			}
+			if _, err := os.Stat(filepath.Join(l.tree(helper), "planted.txt")); err == nil {
+				t.Fatal("the files of another commit")
+			}
+			c.m.Stop(id)
+		})
+	}
+}
+
+// Where a worktree starts is known only of one this mima made, not of one made again on a branch agents worked on.
+func TestAWorktreeMadeAgainHasNoKnownStart(t *testing.T) {
+	c := newCommanded(t)
+	l := &led{c.setup}
+	c.ready()
+	if got := l.state(id).Made; got == "" || got != c.git(c.folder, "rev-parse", "HEAD") {
+		t.Fatalf("made at %q", got)
+	}
+	c.git(c.folder, "worktree", "remove", "--force", c.tree())
+	c.m.Send(id, "reply again", "default", "accept-edits")
+	c.says(id, "")
+	c.waitTurns(id, 2)
+	if got := l.state(id).Made; got != "" {
+		t.Fatalf("still made at %q", got)
+	}
+}
+
 func TestTheLastLinesFitWhole(t *testing.T) {
 	text, cut := shownLines("one\ntwo\nthree", 2, 100, false)
 	if text != "two\nthree" || !cut {
