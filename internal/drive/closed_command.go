@@ -34,15 +34,14 @@ var (
 	// moves say where the commands after them run, and backs go where one was before.
 	moves = []string{"cd", "chdir", "pushd", "set-location", "sl", "push-location"}
 	backs = []string{"popd", "pop-location"}
+	// ours are the moves each shell surely knows: elsewhere they fail, and what follows runs where it was.
+	ours = map[shell][]string{unixShell: {"cd"}, cmdShell: {"cd", "chdir", "pushd"}, powerShell: moves}
+	// renames give a command's name to something else.
+	renames = []string{"function", "alias", "set-alias", "new-alias", "sal", "nal", "doskey", "hash"}
 	// loops are what may run a command more than once, or not at all.
 	loops = []string{
 		"if", "while", "until", "for", "foreach", "foreach-object", "%", "case", "select", "function", "trap", "alias", "set-alias",
 		"doskey", "switch", "try", "do", "coproc",
-	}
-	// starts say where one command runs: sure for the tools that are known to read them so.
-	starts = []string{"-C", "--directory", "--cwd", "--prefix", "-WorkingDirectory", "--chdir"}
-	sure   = []string{
-		"git", "make", "gmake", "tar", "bsdtar", "npm", "npx", "pnpm", "yarn", "bun", "ninja", "env", "go", "cargo", "just", "cmake", "ctest", "uv",
 	}
 	wrappers = []string{
 		"sudo", "doas", "xargs", "time", "command", "env", "nohup", "exec", "builtin", "timeout", "nice", "then", "do", "else", "elif", "if",
@@ -107,6 +106,8 @@ type run struct {
 	lenient bool
 	// ends are the folders a command may be left in.
 	ends []string
+	// source is, for each word of the command that is judged, which one of its text it comes from.
+	source []int
 }
 
 // command says whether a command's text names the closed part, or searches from above it.
@@ -175,9 +176,17 @@ func (r *run) judge(cut script, from []string, how shell) bool {
 	r.loose = cut.blocks
 	for at, one := range cut.steps {
 		r.assigns(one)
-		r.loose = r.loose || len(one.words) > 0 && slices.Contains(loops, programOf(one.words[0].text())) ||
-			// A function, as sh writes it.
-			one.op == "(" && len(one.words) > 0 && at+1 < len(cut.steps) && cut.steps[at+1].op == ")" && len(cut.steps[at+1].words) == 0
+		if len(one.words) == 0 {
+			continue
+		}
+		name := programOf(one.words[0].text())
+		// A function, as sh writes it.
+		renamed := slices.Contains(renames, name) ||
+			one.op == "(" && at+1 < len(cut.steps) && cut.steps[at+1].op == ")" && len(cut.steps[at+1].words) == 0
+		r.loose = r.loose || renamed || slices.Contains(loops, name)
+		if renamed && r.look != nil {
+			r.look.renamed = true
+		}
 	}
 	type outer struct {
 		now, begun, failed []string
@@ -272,8 +281,9 @@ func (r *run) step(cut script, at int, folder string, seen []string, how shell) 
 		}
 	}
 	var words []string
+	var source []int
 	to := false
-	for _, w := range one.words {
+	for nth, w := range one.words {
 		for _, reading := range r.readings(w, folder) {
 			if w.target {
 				to = to || !strings.EqualFold(reading, "/dev/null") && !strings.EqualFold(reading, "$null") && !strings.EqualFold(reading, "nul")
@@ -282,12 +292,13 @@ func (r *run) step(cut script, at int, folder string, seen []string, how shell) 
 				}
 				continue
 			}
-			words = append(words, reading)
+			words, source = append(words, reading), append(source, nth)
 		}
 	}
 	if len(words) == 0 {
 		return nil, false, false
 	}
+	r.source = source
 	first := slices.IndexFunc(words, func(word string) bool {
 		return !slices.Contains(wrappers, strings.ToLower(word)) && !strings.HasPrefix(word, "-") && !assigned.MatchString(word)
 	})
@@ -299,8 +310,11 @@ func (r *run) step(cut script, at int, folder string, seen []string, how shell) 
 		return union(seen, nil), false, false
 	}
 	if slices.Contains(moves, name) {
-		went, certain, closed := r.moves(words[first+1:], folder, seen)
-		return went, certain && !to && first == 0, closed
+		went, certain, closed := r.moves(words[first+1:], folder, seen, how)
+		known := slices.ContainsFunc(ours[how], func(one string) bool {
+			return words[first] == one || how != unixShell && strings.EqualFold(words[first], one)
+		})
+		return went, certain && known && !to && first == 0, closed
 	}
 	if slices.ContainsFunc(words, func(word string) bool { return slices.Contains(fed, programOf(word)) }) ||
 		at > 0 && cut.steps[at-1].op == "|" && (strings.Contains(name, "-") || slices.Contains(native, name)) {
@@ -341,14 +355,15 @@ func (r *run) namesAbove(steps []step, folder string) bool {
 }
 
 // moves is where a `cd` goes.
-func (r *run) moves(words []string, folder string, seen []string) ([]string, bool, bool) {
+func (r *run) moves(words []string, folder string, seen []string, how shell) ([]string, bool, bool) {
 	certain := !r.loose && os.Getenv("CDPATH") == "" && !strings.Contains(r.text, "CDPATH")
 	var to []string
 	for _, word := range words {
 		switch lower := strings.ToLower(word); {
 		case word == "-":
 			return union(seen, []string{string(gap)}), false, false
-		case word == "--" || word == "-P" || word == "-L" || lower == "/d" || lower == "-path" || lower == "-literalpath":
+		case how == unixShell && (word == "--" || word == "-P" || word == "-L"), how == cmdShell && lower == "/d",
+			how == powerShell && (lower == "-path" || lower == "-literalpath"):
 		case strings.HasPrefix(word, "-") && len(word) > 1:
 			certain = false
 			if _, value, ok := strings.Cut(word, ":"); ok {
@@ -405,44 +420,46 @@ func (r *run) texts(text, folder string) bool {
 // plain judges a command that goes nowhere.
 func (r *run) plain(words []string, first int, folder string, how shell) bool {
 	name := programOf(words[first])
-	cwds := []string{folder}
-	for at, word := range words {
-		option, value, ok := strings.Cut(word, "=")
-		if !ok && at+1 < len(words) {
-			value, ok = words[at+1], true
-		}
-		if ok && slices.Contains(starts, option) {
-			if there := r.from(value, folder); slices.Contains(sure, name) {
-				cwds = []string{there}
-			} else {
-				cwds = union(cwds, []string{there})
+	places, ok := r.places(words, first, folder)
+	if !ok {
+		return true
+	}
+	for _, one := range places {
+		cwds := one.cwds
+		if slices.Contains(words, "-execdir") || slices.Contains(words, "-okdir") {
+			// From the folder that holds each file, the one above for the first.
+			for _, cwd := range one.cwds {
+				cwds = union(cwds, []string{r.from("..", cwd)})
 			}
-			// From there on, the next one counts from this one.
-			folder = cwds[len(cwds)-1]
 		}
-	}
-	if slices.Contains(words, "-execdir") || slices.Contains(words, "-okdir") {
-		// From the folder that holds each file, the one above for the first.
-		cwds = union(cwds, []string{r.from("..", folder)})
-	}
-	for _, cwd := range cwds {
-		if r.wordsReach(words, name, cwd) || r.goes(words, first, name, cwd, how) {
-			return true
+		for _, cwd := range cwds {
+			if one.files {
+				if r.wordsReach(one.words, name, cwd) || slices.ContainsFunc(one.words, func(word string) bool { return r.above(word, cwd) }) {
+					return true
+				}
+			} else if r.wordsReach(words, name, cwd) || r.goes(words, first, name, cwd, how) {
+				return true
+			}
 		}
 	}
 	return false
 }
 
+// above says whether a word names a folder that is above the closed part, or in it.
+func (r *run) above(word, cwd string) bool {
+	return slices.ContainsFunc(pieces(word), func(part string) bool { return r.search(part, cwd) })
+}
+
 func (r *run) wordsReach(words []string, name, cwd string) bool {
 	runs := false
 	for at, word := range words {
-		if r.look.over() || r.reaches(word, cwd) {
+		if r.look.over() || slices.ContainsFunc(namesOf(name, word), func(part string) bool { return r.path(part, cwd) }) {
 			return true
 		}
 		if at > 0 {
 			before := programOf(words[at-1])
 			runs = runs || slices.Contains(scripted, before)
-			if _, searches := flags[name]; !searches && slices.Contains(carriers, before) && r.runs(word, cwd) {
+			if _, searches := searchers[name]; !searches && slices.Contains(carriers, before) && r.runs(word, cwd) {
 				return true
 			}
 		}
@@ -457,7 +474,9 @@ func (r *run) wordsReach(words []string, name, cwd string) bool {
 					return true
 				}
 			case ok && (strings.HasPrefix(value, "!") || assigned.MatchString(word)):
-				if r.runs(strings.TrimPrefix(value, "!"), cwd) {
+				if r.runs(strings.TrimPrefix(value, "!"), cwd) ||
+					// Git runs an alias from the top of the repository, wherever it is itself.
+					strings.HasPrefix(value, "!") && !startsUnknown(cwd) && r.runs(value[1:], r.look.repository(cwd)) {
 					return true
 				}
 			}
@@ -471,6 +490,15 @@ func (r *run) wordsReach(words []string, name, cwd string) bool {
 		}
 	}
 	return false
+}
+
+// namesOf are the pieces of a word given to a program. For docker, `-v a:b` is two names and never one.
+func namesOf(program, word string) []string {
+	names := pieces(word)
+	if len(names) > 1 && slices.Contains(boxes, program) && word[0] != '-' && strings.Contains(word, ":") {
+		return names[1:]
+	}
+	return names
 }
 
 // runs judges a word that is run as commands.
@@ -517,21 +545,20 @@ func recurses(words []string, name string) bool {
 // goes judges what a command goes through, or gives another name to.
 func (r *run) goes(words []string, first int, name, cwd string, how shell) bool {
 	if at := slices.IndexFunc(words, func(word string) bool { return programOf(word) == "git" }); at >= 0 && at+1 < len(words) {
-		if r.gitSweeps(words[at+1:], cwd) {
+		if r.gitSweeps(words, at, cwd) {
 			return true
 		}
-		if at <= first {
+		if at == first && r.genuine(words, first) {
 			return false
 		}
 	}
-	above := func(word string) bool {
-		return slices.ContainsFunc(pieces(word), func(part string) bool { return r.search(part, cwd) })
-	}
+	above := func(word string) bool { return r.above(word, cwd) }
 	if slices.Contains(aliased, name) && slices.ContainsFunc(words[first+1:], above) {
 		return true
 	}
 	if slices.Contains(boxes, name) && slices.ContainsFunc(words[first+1:], func(word string) bool {
-		return strings.ContainsAny(word, `/\~`+string(gap)) && strings.ContainsAny(word, ":=") && above(word)
+		return strings.ContainsAny(word, `/\~`+string(gap)) && strings.ContainsAny(word, ":=") &&
+			slices.ContainsFunc(namesOf(name, word), func(part string) bool { return r.search(part, cwd) })
 	}) {
 		return true
 	}
@@ -547,7 +574,7 @@ func (r *run) goes(words []string, first int, name, cwd string, how shell) bool 
 	if slices.Contains(deepTools, name) || !recurses(words[first:], name) {
 		return false
 	}
-	if tool := slices.IndexFunc(words, func(word string) bool { _, ok := flags[programOf(word)]; return ok }); tool >= first {
+	if tool := slices.IndexFunc(words, func(word string) bool { _, ok := searchers[programOf(word)]; return ok }); tool >= first {
 		// Behind a program that runs it.
 		first, name = tool, programOf(words[tool])
 	}
@@ -880,177 +907,104 @@ func programOf(word string) string {
 	return strings.TrimSuffix(word[strings.LastIndex(word, "/")+1:], ".exe")
 }
 
+// sweeping are the subcommands of Git that may go through what the repository does not hold.
+var sweeping = []string{"add", "stage", "stash", "clean", "grep", "diff", "difftool"}
+
 // gitSweeps says whether a Git command goes through what the repository does not hold, from above the closed part: Git
-// would put the files in the repository, or search them.
-func (c closure) gitSweeps(words []string, cwd string) bool {
-	at := slices.IndexFunc(words, func(word string) bool {
-		return slices.Contains([]string{"add", "stage", "stash", "clean", "grep", "diff"}, word)
-	})
-	if at < 0 {
-		return false
-	}
-	for before, word := range words[:at] {
-		if folder, ok := strings.CutPrefix(word, "--work-tree="); ok {
-			cwd = c.from(folder, cwd)
-		} else if word == "--work-tree" {
-			cwd = c.from(words[before+1], cwd)
+// would put the files in the repository, or search them. git is where its name is.
+func (r *run) gitSweeps(words []string, git int, cwd string) bool {
+	trees := []string{cwd}
+	for at, word := range words {
+		option, value, _ := strings.Cut(word, "=")
+		switch lower := strings.ToLower(option); {
+		case word == "--work-tree":
+			for _, value := range r.wordsAfter(words, at) {
+				trees = append(trees, r.from(value, cwd))
+			}
+		case option == "--work-tree", strings.HasSuffix(option, "GIT_WORK_TREE"):
+			trees = append(trees, r.from(value, cwd))
+		case lower == "core.worktree":
+			// From the `.git` folder.
+			trees = append(trees, r.from(value, filepath.Join(r.look.repository(cwd), ".git")), r.from(value, cwd))
+		case strings.HasPrefix(lower, "alias.") && !strings.HasPrefix(value, "!"):
+			if parts := strings.Fields(value); len(parts) > 0 && r.gitGoes(parts[0], append(parts[1:], words[at+1:]...), trees) {
+				return true
+			}
 		}
 	}
-	name, words := words[at], words[at+1:]
-	has := func(options ...string) bool {
-		return slices.ContainsFunc(words, func(word string) bool { return slices.Contains(options, word) })
+	if _, command := r.sureStarts(words, git); command >= 0 {
+		return r.gitGoes(words[command], words[command+1:], trees)
 	}
-	switch {
-	case has("--no-index"):
-		if name == "grep" {
-			return c.sweeps("git grep", words, cwd)
+	for at := git + 1; at < len(words); at++ {
+		if r.gitGoes(words[at], words[at+1:], trees) {
+			return true
 		}
-		return c.sweeps(name, words, cwd)
-	case name == "grep" && has("--untracked"), name == "clean",
-		name == "stash" && (has("--include-untracked", "--all") || slices.ContainsFunc(words, func(word string) bool { return shortOf(word, "ua") })),
-		(name == "add" || name == "stage") && (has("--all", "--no-ignore-removal", ":/", ":") || slices.ContainsFunc(words, func(word string) bool { return shortOf(word, "A") })):
-		return c.search(c.look.repository(cwd), cwd)
-	case name == "add" || name == "stage":
-		return slices.ContainsFunc(words, func(word string) bool { return !strings.HasPrefix(word, "-") && c.search(word, cwd) })
 	}
 	return false
+}
+
+// gitGoes judges one subcommand of Git, with the folders its files may be in. The first is the one it runs in.
+func (r *run) gitGoes(name string, words, trees []string) bool {
+	if !slices.Contains(sweeping, name) {
+		return false
+	}
+	has := func(options ...string) bool {
+		return slices.ContainsFunc(words, func(word string) bool {
+			return slices.Contains(options, word) ||
+				// Shortened, as Git takes it.
+				len(word) > 4 && slices.ContainsFunc(options, func(option string) bool { return strings.HasPrefix(option, word) })
+		})
+	}
+	short := func(letters string) bool {
+		return slices.ContainsFunc(words, func(word string) bool { return shortOf(word, letters) })
+	}
+	cwd := trees[0]
+	all := false
+	switch name {
+	case "grep":
+		if has("--no-index") {
+			return r.sweeps("git grep", words, cwd)
+		}
+		all = has("--untracked")
+	case "diff", "difftool":
+		if has("--no-index") {
+			return r.sweeps(name, words, cwd)
+		}
+		return r.gitCompares(words, cwd)
+	case "clean":
+		all = true
+	case "stash":
+		all = has("--include-untracked", "--all") || short("ua")
+	default:
+		all = has("--all", "--no-ignore-removal", ":/", ":") || short("A")
+	}
+	return slices.ContainsFunc(trees, func(tree string) bool {
+		return all && r.search(r.look.repository(tree), tree) || (name == "add" || name == "stage") &&
+			slices.ContainsFunc(words, func(word string) bool { return !strings.HasPrefix(word, "-") && r.search(word, tree) })
+	})
+}
+
+// gitCompares says whether a `git diff` of two names is one of two folders, one above the closed part: when one of them is
+// outside the repository, Git compares them as `--no-index` does.
+func (r *run) gitCompares(words []string, cwd string) bool {
+	top := r.look.repository(cwd)
+	_, err := r.look.lstat(filepath.Join(top, ".git"))
+	outside, names, reaches := err != nil, 0, false
+	for _, word := range words {
+		if strings.HasPrefix(word, "-") {
+			continue
+		}
+		names++
+		reaches = reaches || r.search(word, cwd)
+		at := r.from(word, cwd)
+		outside = outside || !slices.ContainsFunc(lineage(at), func(one string) bool { return sameName(one, textual(top)) })
+	}
+	return names > 1 && outside && reaches
 }
 
 // shortOf says whether a word is short options, one of letters among them.
 func shortOf(word, letters string) bool {
 	return len(word) > 1 && word[0] == '-' && word[1] != '-' && strings.ContainsAny(word, letters)
-}
-
-// sweeps says whether what goes through whole folders starts above the closed part: from a folder it names, or from
-// the one it runs in when it names none.
-func (c closure) sweeps(name string, words []string, cwd string) bool {
-	pattern, starts := folders(name, words)
-	itself := strings.Contains(name, "-") || slices.Contains(native, name)
-	given := false
-	for at, word := range words {
-		if at == pattern {
-			continue
-		}
-		for _, part := range pieces(word) {
-			if (starts[at] || !startsUnknown(part)) && c.search(part, cwd) {
-				return true
-			}
-			// What reads a pattern itself looks for it in every folder under the pattern's own.
-			if at := strings.LastIndexAny(part, `/\`); itself && at >= 0 && strings.ContainsAny(part[at:], "*?[") && c.search(part[:at+1], cwd) {
-				return true
-			}
-		}
-		if starts[at] && startsUnknown(word) {
-			given = true
-		} else if starts[at] {
-			from, ok := absolute(c.expand(word, cwd), cwd)
-			if ok && !startsUnknown(from) && !c.far(from) {
-				_, err := c.look.lstat(from)
-				given = given || err == nil
-			}
-		}
-	}
-	return !given && c.search(".", cwd)
-}
-
-var (
-	// flags are the options that take no value, by tool: the letters that may stand together, then the long ones. What
-	// isn't here is taken to have one.
-	flags = map[string]string{
-		"rg": "inlLcvwoHhaFPxsSuUNzpIb0", "ripgrep": "inlLcvwoHhaFPxsSuUNzpIb0", "ag": "inlLcvwHhaQsS", "ack": "inlLcvwoHhsrR",
-		"grep": "inlLcvwoHhaFPxsrREbqzTyIUZG", "egrep": "inlLcvwoHhaFPxsrREbqzTyIUZG", "fgrep": "inlLcvwoHhaFPxsrREbqzTyIUZG",
-		"git grep": "inlLcvwhHFPEIWpqaGz", "fd": "ilLaFpHsugI01", "fdfind": "ilLaFpHsugI01",
-	}
-	// valued are the letters and the options whose value is the next word.
-	valued = map[string]string{
-		"rg": "gtTABCmjMErd", "ripgrep": "gtTABCmjMErd", "ag": "ABCm", "ack": "ABCm", "grep": "ABCmdD", "egrep": "ABCmdD", "fgrep": "ABCmdD",
-		"git grep": "ABCm", "fd": "etdjS", "fdfind": "etdjS",
-	}
-	longValued = []string{
-		"--glob", "--iglob", "--type", "--type-not", "--max-count", "--context", "--after-context", "--before-context", "--threads",
-		"--max-depth", "--include", "--exclude", "--exclude-dir", "--sort", "--extension",
-	}
-	longFlags = []string{
-		"--hidden", "--no-ignore", "--follow", "--line-number", "--no-line-number", "--ignore-case", "--case-sensitive", "--smart-case",
-		"--files-with-matches", "--files-without-match", "--count", "--fixed-strings", "--word-regexp", "--line-regexp", "--recursive",
-		"--dereference-recursive", "--invert-match", "--only-matching", "--no-heading", "--heading", "--multiline", "--pcre2",
-		"--extended-regexp", "--perl-regexp", "--basic-regexp", "--no-messages", "--with-filename", "--no-filename", "--json", "--vimgrep",
-		"--text", "--quiet", "--silent", "--null", "--stats", "--trim", "--column", "--no-index", "--untracked", "--unrestricted", "--color",
-	}
-	// followable are the options of any other tool that a folder may follow.
-	followable = regexp.MustCompile(`^-[aAcfhHlqrRsvxz1]+$|(?i)^-(path|literalpath|recurse|force|file|directory|hidden)$|^--(recursive|force|all|verbose)$|^--$`)
-)
-
-// folders reads the words after a tool that goes through whole folders: which one is only the text it looks for, or -1
-// when that can't be told, and which may be where it starts.
-func folders(name string, words []string) (pattern int, starts map[int]bool) {
-	pattern, starts = -1, map[int]bool{}
-	letters, searches := flags[name]
-	if name == "find" {
-		// Its tests come after the folders.
-		for at, word := range words {
-			if strings.HasPrefix(word, "-") && !slices.Contains([]string{"-H", "-L", "-P"}, word) {
-				break
-			}
-			starts[at] = true
-		}
-		return pattern, starts
-	}
-	if !searches {
-		for at, word := range words {
-			starts[at] = !strings.HasPrefix(word, "-") && (at == 0 || !strings.HasPrefix(words[at-1], "-") || followable.MatchString(words[at-1]))
-		}
-		return pattern, starts
-	}
-	flag := func(word string) bool {
-		if strings.HasPrefix(word, "--") {
-			return strings.Contains(word, "=") || slices.Contains(longFlags, word)
-		}
-		return strings.Trim(word[1:], letters) == ""
-	}
-	takes := func(word string) bool {
-		if strings.HasPrefix(word, "--") {
-			return slices.Contains(longValued, word)
-		}
-		last := len(word) - 1
-		return strings.ContainsAny(word[last:], valued[name]) && strings.Trim(word[1:last], letters) == ""
-	}
-	ended, texts, values, value := false, 0, 0, false
-	for at, word := range words {
-		switch {
-		case value:
-			value = false
-		case word == "--" && !ended:
-			ended = true
-		case !ended && len(word) > 1 && word[0] == '-':
-			if takes(word) {
-				value = true
-			} else if !flag(word) {
-				values++
-			}
-			if !strings.HasPrefix(name, "fd") && givesPattern(word) {
-				// The text comes with an option: every other word may be a folder.
-				pattern, texts = -1, len(words)
-			}
-		default:
-			if texts == 0 && values == 0 {
-				pattern = at
-			}
-			// As many words as there are options with a value may be theirs, and one more is the text.
-			starts[at] = texts > values
-			texts++
-		}
-	}
-	return pattern, starts
-}
-
-// givesPattern says whether an option of a search tool brings what to look for, or has it look for nothing.
-func givesPattern(word string) bool {
-	if strings.HasPrefix(word, "--") {
-		return (strings.HasPrefix(word, "--reg") || strings.HasPrefix(word, "--fil")) && !strings.HasPrefix(word, "--files-with") ||
-			word == "--type-list"
-	}
-	return strings.ContainsAny(word, "ef")
 }
 
 // from is the folder a command goes to.

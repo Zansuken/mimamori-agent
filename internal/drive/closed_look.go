@@ -30,6 +30,8 @@ type look struct {
 	judged map[judged]zone
 	// scripts are the texts judged as commands, each by where it would run.
 	scripts map[string][]string
+	// renamed: the call gives a command's name to something else.
+	renamed bool
 	// asked counts what the disk was asked.
 	asked int
 }

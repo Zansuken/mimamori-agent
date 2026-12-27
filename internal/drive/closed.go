@@ -321,6 +321,10 @@ func (c closure) forms(name, cwd string) []string {
 	add(strings.TrimSpace(name))
 	add(strings.TrimPrefix(strings.TrimSpace(name), "@"))
 	add(spaces.Replace(name))
+	if !windows {
+		// PowerShell reads both slashes there too.
+		add(strings.ReplaceAll(name, `\`, "/"))
+	}
 	for _, form := range slices.Clone(forms) {
 		add(c.expand(form, cwd))
 	}

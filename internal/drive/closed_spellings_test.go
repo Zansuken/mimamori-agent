@@ -87,7 +87,6 @@ func TestClosedSpellings(t *testing.T) {
 		"sort -m ../../credentials.json",
 		"cmd //c \"type ..\\..\\credentials.json\"",
 		"cmd //c 'type %USERPROFILE:~0%\\.mimamori\\credentials.json'",
-		"cat //localhost/" + strings.ToLower(slash[:1]) + "$" + slash[2:] + "/.mimamori/credentials.json",
 		"cat <<X\n$(cat ../../credentials.json)\nX",
 	} {
 		if !c.command(text, c.Dir) {
@@ -98,6 +97,7 @@ func TestClosedSpellings(t *testing.T) {
 		return
 	}
 	for _, text := range []string{
+		"cat //localhost/" + strings.ToLower(slash[:1]) + "$" + slash[2:] + "/.mimamori/credentials.json",
 		"gci ~ -Recur | gc",
 		"gci ~ -Recurse:$true -Filter credentials.json | gc",
 		"gci ~ -Depth 4 -Filter credentials.json | gc",
@@ -145,7 +145,6 @@ func TestClosedSpellingsInCalls(t *testing.T) {
 	}{
 		{"read", in{"path": "ab://../../../credentials.json"}},
 		{"Read", in{"file_path": "ab://../../../credentials.json"}},
-		{"Read", in{"file_path": "ab://" + slash + "/.mimamori/credentials.json"}},
 		{"read", in{"path": "a\n/../../../credentials.json"}},
 		{"read", in{"path": long}},
 		{"read", in{"path": "@ab://../../../credentials.json"}},
@@ -178,6 +177,10 @@ func TestClosedSpellingsInCalls(t *testing.T) {
 		if !c.call(one.tool, one.in, c.Dir) {
 			t.Errorf("%s %.200v goes ahead", one.tool, one.in)
 		}
+	}
+	// Only a drive's letter starts a path again there.
+	if windows && !c.call("Read", in{"file_path": "ab://" + slash + "/.mimamori/credentials.json"}, c.Dir) {
+		t.Error("a drive behind another name goes ahead")
 	}
 }
 
