@@ -12,6 +12,9 @@ What each `mima` release changes in what leaves the machine, and how it behaves.
   - Claude Code and OpenCode are allowed to read that folder of the thread without asking, and nothing else: writing
     there still asks. Codex and Pi read it as they read any folder. Antigravity and Grok Build were not tried: they ask
     as they do to read outside the project.
+  - On Windows, that folder keeps the rights of `~/.mimamori`, so that Codex's sandbox can read it. If those rights let
+    Everyone, Users, Authenticated Users, Guests or Anonymous in, `mima` closes the folder to them, and Codex may not be
+    able to read a file there.
   - Nothing new leaves your machine.
 
 ## 0.1.31 (2026-12-25)
