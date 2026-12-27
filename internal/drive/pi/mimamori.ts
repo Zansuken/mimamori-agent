@@ -10,6 +10,9 @@ export default function (pi: any) {
 		pi.registerMcpServer(name, { ...server, exposure: "direct" })
 	}
 	pi.on("tool_call", async (event: any, ctx: any) => {
+		// A subagent runs in a process this isn't in: only the `subagent` tool that gives it mima's gate may start one.
+		if (event.toolName === "subagent" && !(globalThis as any).__mimaGates)
+			return { block: true, reason: "Mimamori can't check what this subagent would do, so it doesn't run." }
 		const ask = JSON.stringify({ tool: event.toolName, call: event.toolCallId, input: event.input })
 		const answer = await ctx.ui.select(`mimamori:approval ${ask}`, ["allow", "deny"])
 		if (String(answer).startsWith("closed:")) return { block: true, reason: String(answer).slice(7) }

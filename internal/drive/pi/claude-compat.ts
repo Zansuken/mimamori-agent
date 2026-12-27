@@ -29,6 +29,17 @@ const CLAUDE_NAMES: Record<string, string> = {
 const PI_NAMES: Record<string, string> = Object.fromEntries(
 	Object.entries(CLAUDE_NAMES).map(([pi, claude]) => [claude.toLowerCase(), pi]),
 )
+/** What keeps a subagent out of mima's own files (decision 0121): given by mima, and none outside a driven thread. */
+const GATE = readGate()
+
+function readGate(): { extension: string } | null {
+	try {
+		return JSON.parse(process.env.MIMA_PI_GATE ?? "null")
+	} catch {
+		return null
+	}
+}
+
 /** What a subagent may use when its definition lists no tools: reading only. */
 const READ_ONLY = ["read", "grep", "find", "ls"]
 const HOOK_TIMEOUT_MS = 60_000
@@ -224,6 +235,7 @@ function runAgent(agent: Agent, task: string, cwd: string, model: string | undef
 	const args = ["--mode", "json", "-p", "--no-session", "--tools", agent.tools.join(",")]
 	const chosen = agent.model ?? model
 	if (chosen) args.push("--model", chosen)
+	if (GATE) args.push("--extension", GATE.extension)
 	args.push("--append-system-prompt", promptPath, `Task: ${task}`)
 	return new Promise<{ text: string; failed: boolean }>((resolve) => {
 		const child = spawn(process.env.PI_BIN || "pi", args, { cwd, stdio: ["ignore", "pipe", "pipe"] })
@@ -275,9 +287,11 @@ const text = (value: string) => ({ content: [{ type: "text", text: value }], det
 
 export default function (pi: any) {
 	// Loaded twice (from ~/.pi/agent/extensions and by mima), it registers its tools once.
-	const loaded = globalThis as { __claudeCompat?: boolean }
+	const loaded = globalThis as { __claudeCompat?: boolean; __mimaGates?: boolean }
 	if (loaded.__claudeCompat) return
 	loaded.__claudeCompat = true
+	// The `subagent` tool below is the one that gives its process the gate.
+	loaded.__mimaGates = GATE !== null
 	let root = projectRoot(process.cwd())
 	let sessionContext = ""
 	const servers: string[] = []

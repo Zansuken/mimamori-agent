@@ -108,6 +108,9 @@ func TestCodexsOwnFolders(t *testing.T) {
 // What leads back into the folder is not given, and what the member lets their sandbox do is kept.
 func TestWhatCodexIsGiven(t *testing.T) {
 	c, home := closedHome(t)
+	for _, name := range []string{"TMPDIR", "TMP", "TEMP"} {
+		t.Setenv(name, filepath.Join(home, "outside"))
+	}
 	linked(t, filepath.Join(home, "back"), filepath.Join(home, ".mimamori"))
 	linked(t, filepath.Join(home, "up"), filepath.Dir(home))
 	linked(t, filepath.Join(home, "aside"), filepath.Join(home, "outside"))
@@ -137,6 +140,38 @@ func TestWhatCodexIsGiven(t *testing.T) {
 	}
 	if profile["network"] != nil {
 		t.Error("the network is on")
+	}
+}
+
+// A project that holds the folder, as a home folder kept in Git does, is given piece by piece.
+func TestCodexInAProjectThatHoldsTheFolder(t *testing.T) {
+	c, home := closedHome(t)
+	for _, name := range []string{".git", ".codex", "notes"} {
+		if err := os.MkdirAll(filepath.Join(home, name), 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// The folder of temporary files holds this home: it is not given either.
+	c.Dir, c.Own = home, c.Own[1:]
+	for name, profile := range map[string]map[string]any{
+		"grants": c.codexGrants(true, codexMember{}), "read": c.codexGrants(false, codexMember{}), "denies": c.codexDenies(true, codexMember{}),
+	} {
+		files := profile["filesystem"].(map[string]any)
+		if files[home] != nil || files[":workspace_roots"] != nil || files[":tmpdir"] != nil {
+			t.Errorf("%s: the folder comes with the project: %v", name, files)
+		}
+		for path, access := range files {
+			if !strings.HasPrefix(path, ":") && access != "deny" && c.search(path, home) {
+				t.Errorf("%s: %s is given: %v", name, path, access)
+			}
+		}
+		write := "write"
+		if name == "read" {
+			write = "read"
+		}
+		if files[filepath.Join(home, "code")] != write || files[filepath.Join(home, "notes")] != write || files[filepath.Join(home, ".git")] == "write" {
+			t.Errorf("%s: the project's own folders: %v", name, files)
+		}
 	}
 }
 
@@ -195,13 +230,15 @@ func TestCodexWithoutTheSandboxForIt(t *testing.T) {
 		return got[1]
 	}
 	if windows {
-		// No sandbox set: Codex asks for each command by itself.
-		if got := second(t, "", "ask"); got.Policy != "on-request" || got.Sandbox != "read-only" || got.Reviewer != "user" || got.Profile != "" {
-			t.Errorf("none set: %+v", got)
+		// Whether an older one is on can't be told from what Codex says: a feature flag turns one on too.
+		for _, config := range []string{"", `{"windows":null,"features":{"experimental_windows_sandbox":true}}`} {
+			if got := second(t, config, "ask"); got.Policy != "untrusted" || got.Sandbox != "read-only" || got.Reviewer != "user" || got.Profile != "" {
+				t.Errorf("%s: %+v", config, got)
+			}
 		}
 		// It then goes down to reading only: the edits of the project are let go by mima.
 		t.Setenv("MIMA_FAKE_CODEX_LOWERS", "1")
-		if got := second(t, "", "accept-edits"); got.Policy != "on-request" || got.Sandbox != "workspace-write" {
+		if got := second(t, "", "accept-edits"); got.Policy != "untrusted" || got.Sandbox != "workspace-write" {
 			t.Errorf("none set, edits accepted: %+v", got)
 		}
 		t.Setenv("MIMA_FAKE_CODEX_LOWERS", "")
@@ -272,5 +309,16 @@ func TestCodexIsRefusedTheFolderWithoutAsking(t *testing.T) {
 	entries := s.waitTurns(id, 1)
 	if got := texts(entries); got != `4 {"decision":"decline"} 5 {"decision":"decline"}` || strings.Contains(kinds(entries), KindApproval) {
 		t.Errorf("codex heard %s, %s", got, kinds(entries))
+	}
+}
+
+// Codex asks no hook about what is typed into a command that already runs: where only the hook stands, none can be.
+func TestNothingIsTypedIntoARunningCommand(t *testing.T) {
+	s := newCodexSetup(t)
+	s.startCodex("hello", "accept-all")
+	s.waitTurns(id, 1)
+	got := s.asks("thread/start")
+	if len(got) != 1 || got[0].Sandbox != "danger-full-access" || got[0].Config["features.unified_exec_tty"] != false {
+		t.Errorf("asked %+v", got)
 	}
 }

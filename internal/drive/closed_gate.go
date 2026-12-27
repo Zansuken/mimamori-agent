@@ -46,16 +46,32 @@ func ClosedGate(what string, in io.Reader, out, why io.Writer) int {
 		_, _ = fmt.Fprintln(why, closedNoRead)
 		return 2
 	}
-	if !c.refuses(call.Tool, call.Input, call.Dir) {
+	refused := c.why(call.Tool, call.Input, call.Dir)
+	if refused == "" {
 		return 0
 	}
 	err := json.NewEncoder(out).Encode(map[string]any{"hookSpecificOutput": map[string]string{
-		"hookEventName": "PreToolUse", "permissionDecision": "deny", "permissionDecisionReason": closedWhy,
+		"hookEventName": "PreToolUse", "permissionDecision": "deny", "permissionDecisionReason": refused,
 	}})
 	if err != nil {
 		return 2
 	}
 	return 0
+}
+
+// why is what an agent is told of a call that doesn't run, or "" for one the folder doesn't concern. It always answers
+// in time: an agent that waits too long for a hook may go on without it.
+func (c closure) why(tool string, input json.RawMessage, cwd string) string {
+	return inTime(judgeLimit, func() string {
+		c := c.looking()
+		switch {
+		case !c.refuses(tool, input, cwd):
+			return ""
+		case c.look.late.Load():
+			return closedTooLong
+		}
+		return closedWhy
+	})
 }
 
 // refuses judges a call as an agent sent it, its input an object or one text.

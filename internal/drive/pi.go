@@ -34,6 +34,11 @@ const (
 //go:embed pi/mimamori.ts
 var piExtension []byte
 
+// piClosedExtension keeps a subagent's own process out of `mima`'s files (decision 0121).
+//
+//go:embed pi/closed.ts
+var piClosedExtension []byte
+
 // piCompat lets Pi use the repository's .claude/ setup: skills, hooks, agents, questions (decision 0081).
 //
 //go:embed pi/claude-compat.ts
@@ -150,6 +155,20 @@ func (m *Manager) piExtensionPaths() ([]string, error) {
 	return []string{compat, path}, writeAtomic(dir, path, piExtension)
 }
 
+// piGateEnv tells the `subagent` tool what its own process is kept out of `mima`'s files with (decision 0121).
+const piGateEnv = "MIMA_PI_GATE"
+
+// piGate writes the extension a subagent's process loads, and returns what the environment says of it.
+func (c closure) piGate(dir string) (string, error) {
+	program, err := os.Executable()
+	if err != nil {
+		return "", err
+	}
+	path := filepath.Join(dir, "closed.ts")
+	raw, _ := json.Marshal(map[string]string{"extension": path, "program": program, "word": c.word()})
+	return piGateEnv + "=" + string(raw), writeAtomic(dir, path, piClosedExtension)
+}
+
 func (d pi) turn(t *thread, msg message, dir string) (string, string) {
 	m := d.m
 	path, err := m.opts.Pi()
@@ -161,7 +180,11 @@ func (d pi) turn(t *thread, msg message, dir string) (string, string) {
 	}
 	extensions, err := m.piExtensionPaths()
 	if err != nil {
-		return StatusFailed, "could not start Pi: " + err.Error()
+		return StatusFailed, "could not start Pi: " + bare(err).Error()
+	}
+	gate, err := m.closure(t, dir).piGate(filepath.Dir(extensions[0]))
+	if err != nil {
+		return StatusFailed, "could not start Pi: " + bare(err).Error()
 	}
 	images, err := m.download(t, msg)
 	if err != nil {
@@ -180,7 +203,7 @@ func (d pi) turn(t *thread, msg message, dir string) (string, string) {
 	prompt := piPrompt("prompt", "prompt", m.told(t.id, msg), images)
 	cmd := exec.Command(path, args...)
 	cmd.Dir = dir
-	cmd.Env = append(os.Environ(), ThreadEnv+"="+t.id)
+	cmd.Env = append(os.Environ(), ThreadEnv+"="+t.id, gate)
 	play := &piTurn{m: m, t: t, dir: dir, calls: map[string]*piCall{}}
 	if msg.tools != nil {
 		server := msg.tools.config()
@@ -371,6 +394,10 @@ func (p *piTurn) line(raw []byte) bool {
 		return false
 	}
 	m, t := p.m, p.t
+	closed := ""
+	if r.Type == "extension_ui_request" {
+		closed = p.closes(r)
+	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	switch r.Type {
@@ -408,7 +435,7 @@ func (p *piTurn) line(raw []byte) bool {
 	case "tool_execution_end":
 		p.end(r)
 	case "extension_ui_request":
-		p.dialog(r)
+		p.dialog(r, closed)
 	case "agent_settled":
 		p.settled, p.aborted = true, r.Aborted
 		// What it did not deliver by now it never will, whatever its answer to `steer` said (seen with 1.11.0).
@@ -594,9 +621,34 @@ func (p *piTurn) end(r piRecord) {
 	p.m.emit(p.t, Entry{Kind: KindToolResult, At: stamp(p.m.opts.Now()), ID: r.Call, Output: cutMarked(masker.Text(output), MaxOutput), IsError: r.IsError})
 }
 
+// piCallAsked is the call our extension asks about.
+type piCallAsked struct {
+	Tool  string          `json:"tool"`
+	Call  string          `json:"call"`
+	Input json.RawMessage `json:"input"`
+}
+
+func (r piRecord) asked() (call piCallAsked, ours, ok bool) {
+	mine, ours := strings.CutPrefix(r.Title, piAsk)
+	if !ours || r.Method != "select" {
+		return call, false, false
+	}
+	return call, true, json.Unmarshal([]byte(mine), &call) == nil && call.Tool != "" && len(call.Tool) <= maxToolName
+}
+
+// closes is why a call Pi asks about is refused in every mode, or "" (decision 0121). Called without the lock: a long
+// command, or a slow disk, would hold every thread.
+func (p *piTurn) closes(r piRecord) string {
+	call, _, ok := r.asked()
+	if !ok || slices.Contains(p.tools, call.Tool) {
+		return ""
+	}
+	return p.m.closure(p.t, p.dir).why(call.Tool, call.Input, p.dir)
+}
+
 // dialog is an extension asking: ours about a call, which the mode may answer, or another's, which becomes a question.
-// Called with the lock held.
-func (p *piTurn) dialog(r piRecord) {
+// closed is why the call is refused, if it is. Called with the lock held.
+func (p *piTurn) dialog(r piRecord, closed string) {
 	if len(r.ID) == 0 || !oneOf(r.Method, []string{"select", "confirm", "input", "editor"}) {
 		// Fire-and-forget: a notification, a status, a title.
 		return
@@ -607,23 +659,17 @@ func (p *piTurn) dialog(r piRecord) {
 		t.stdin.send(piCancel(a.rpc))
 		return
 	}
-	if mine, ok := strings.CutPrefix(r.Title, piAsk); ok && r.Method == "select" {
-		var call struct {
-			Tool  string          `json:"tool"`
-			Call  string          `json:"call"`
-			Input json.RawMessage `json:"input"`
-		}
-		if json.Unmarshal([]byte(mine), &call) != nil || call.Tool == "" || len(call.Tool) > maxToolName {
+	if call, ours, ok := r.asked(); ours {
+		if !ok {
 			t.stdin.send(piCancel(a.rpc))
 			return
 		}
-		ours := slices.Contains(p.tools, call.Tool)
-		if !ours && p.m.closure(t, p.dir).refuses(call.Tool, call.Input, p.dir) {
-			// Before the mode, in every one (decision 0121).
-			t.stdin.send(piLine(map[string]any{"type": "extension_ui_response", "id": json.RawMessage(a.rpc), "value": piClosed + closedWhy}))
+		if closed != "" {
+			// Before the mode.
+			t.stdin.send(piLine(map[string]any{"type": "extension_ui_response", "id": json.RawMessage(a.rpc), "value": piClosed + closed}))
 			return
 		}
-		if ours || piGoesAhead(t.mode, call.Tool, piArgPath(call.Input), p.dir, p.m.opts.Home) {
+		if slices.Contains(p.tools, call.Tool) || piGoesAhead(t.mode, call.Tool, piArgPath(call.Input), p.dir, p.m.opts.Home) {
 			t.stdin.send(piLine(map[string]any{"type": "extension_ui_response", "id": json.RawMessage(a.rpc), "value": piAllow}))
 			return
 		}

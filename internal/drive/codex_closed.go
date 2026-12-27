@@ -10,6 +10,7 @@ import (
 	"runtime"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/Zansuken/mimamori-agent/internal/acp"
 	"github.com/Zansuken/mimamori-agent/internal/credentials"
@@ -37,10 +38,7 @@ type codexWay struct {
 // codexMember is what of the member's own settings the thread's must carry on.
 type codexMember struct {
 	Projects map[string]json.RawMessage `json:"projects"`
-	Windows  *struct {
-		Sandbox string `json:"sandbox"`
-	} `json:"windows"`
-	Write *struct {
+	Write    *struct {
 		Roots   []string `json:"writable_roots"`
 		Network bool     `json:"network_access"`
 		NoTemp  bool     `json:"exclude_tmpdir_env_var"`
@@ -157,14 +155,11 @@ func (p *codexTurn) ways(mode string, member codexMember) []codexWay {
 		}
 	}
 	// Windows' own sandbox, whatever the member set: the older ones can't keep a folder closed. Where there is none, Codex
-	// asks for each command and edit of a machine with no sandbox set; with an older one, it is told to ask for all but
-	// plain reads, which the hook checks. An edit of the project then goes ahead by `mima` where the mode says so.
-	last := legacyWay(policy, sandbox)
-	if member.Windows != nil && member.Windows.Sandbox != "" {
-		last = legacyWay("untrusted", sandbox)
-		last.checked = true
-	}
-	last.edits = write
+	// is told to ask for all but plain reads, which the hook checks. An older sandbox may be on without `config/read`
+	// saying so (a feature flag turns one on), and would run commands unasked: so that is never left to it. An edit of the
+	// project then goes ahead by `mima` where the mode says so.
+	last := legacyWay("untrusted", sandbox)
+	last.checked, last.edits = true, write
 	return []codexWay{profiled(name, grants, map[string]any{"windows.sandbox": "mxc"}), last}
 }
 
@@ -196,6 +191,10 @@ func (p *codexTurn) open(ctx context.Context, method string, params map[string]a
 				}
 				asked[key] = value
 			}
+		}
+		if way.checked {
+			// Codex asks no hook about what is typed into a command that already runs: there, none can be typed into.
+			config["features.unified_exec_tty"] = false
 		}
 		if trusted != nil {
 			config["hooks.state"] = trusted
@@ -270,17 +269,39 @@ func codexProjects(ctx context.Context, dir, mode string, member codexMember) ma
 	return projects
 }
 
-// codexWrites adds to a profile what the mode, and the member's own settings of it, let a command write.
-func (c closure) codexWrites(files map[string]any, write bool, member codexMember) map[string]any {
+// codexKept is what Codex keeps from being written at the top of a project.
+var codexKept = []string{".git", ".codex", ".agents"}
+
+// codexWrites adds to a profile what the mode, and the member's own settings of it, let a command write. beside is what
+// is next to the way to `mima`'s folder.
+func (c closure) codexWrites(files map[string]any, beside []string, write bool, member codexMember) map[string]any {
 	profile := map[string]any{"filesystem": files}
+	// A project that holds the folder, as a home folder kept in Git does, is given piece by piece: given whole, the
+	// folder would come with it.
+	holds := c.search(c.Dir, c.Dir)
 	if !write {
-		files[c.Dir] = "read"
+		if !holds {
+			files[c.Dir] = "read"
+		}
 		return profile
 	}
-	// The project but its `.git` and what else Codex protects there.
-	files[":workspace_roots"] = map[string]string{".": "write"}
+	if holds {
+		top := c.Dir
+		if real, ok := lands(top); ok {
+			top = real
+		}
+		for _, path := range beside {
+			if slices.ContainsFunc(lineage(path)[1:], func(at string) bool { return sameName(at, top) }) &&
+				!slices.ContainsFunc(codexKept, func(name string) bool { return strings.EqualFold(name, filepath.Base(path)) }) {
+				files[path] = "write"
+			}
+		}
+	} else {
+		// The project but its `.git` and what else Codex protects there.
+		files[":workspace_roots"] = map[string]string{".": "write"}
+	}
 	theirs := member.Write
-	if theirs == nil || !theirs.NoTemp {
+	if (theirs == nil || !theirs.NoTemp) && !c.search(os.TempDir(), c.Dir) {
 		files[":tmpdir"] = "write"
 	}
 	if theirs == nil || !theirs.NoSlash {
@@ -303,8 +324,8 @@ func (c closure) codexWrites(files map[string]any, write bool, member codexMembe
 // folder and the thread's own. A profile that denies the folder would break Node in the thread's own worktree, and keep
 // in the sandbox each command the member accepts.
 func (c closure) codexGrants(write bool, member codexMember) map[string]any {
-	files := map[string]any{":minimal": "read"}
-	for _, path := range c.beside() {
+	files, beside := map[string]any{":minimal": "read"}, c.beside()
+	for _, path := range beside {
 		files[path] = "read"
 	}
 	for _, dir := range c.Own {
@@ -312,7 +333,7 @@ func (c closure) codexGrants(write bool, member codexMember) map[string]any {
 			files[dir] = "read"
 		}
 	}
-	return c.codexWrites(files, write, member)
+	return c.codexWrites(files, beside, write, member)
 }
 
 // codexDenies is the profile for a system where the other doesn't open: all is read but the folder, the thread's own
@@ -325,7 +346,7 @@ func (c closure) codexDenies(write bool, member codexMember) map[string]any {
 	if write && slices.ContainsFunc(c.Own, func(dir string) bool { return sameName(dir, c.Dir) }) {
 		files[c.Dir] = "write"
 	}
-	return c.codexWrites(files, write, member)
+	return c.codexWrites(files, c.beside(), write, member)
 }
 
 // levels are the folders on the way to `mima`'s, from it up. The tests stop below the folder of temporary files.
@@ -335,6 +356,7 @@ var levels = lineage
 // What leads back to the folder is left out, and so is a file that can't be opened: Windows refuses a whole sandbox for
 // one another program holds.
 func (c closure) beside() []string {
+	c.look = newLook(time.Hour)
 	folder := c.knows()
 	var all []string
 	add := func(path string) {
@@ -410,11 +432,17 @@ func readable(path string, folder known) bool {
 	return err == nil && !folder.linked(info)
 }
 
-// reaches says whether what Codex asks the member for touches the closed part: it is refused without them.
+// reaches says whether what Codex asks the member for touches the closed part: it is refused without them. Called
+// without the lock: a long command, or a slow disk, would hold every thread.
 func (p *codexTurn) reaches(command, cwd string, files []string) bool {
 	if cwd == "" {
 		cwd = p.dir
 	}
-	return command != "" && p.closed.command(command, cwd) ||
-		slices.ContainsFunc(files, func(file string) bool { return p.closed.path(file, p.dir) })
+	return inTime(judgeLimit, func() string {
+		c := p.closed.looking()
+		if command != "" && c.command(command, cwd) || slices.ContainsFunc(files, func(file string) bool { return c.path(file, p.dir) }) {
+			return closedWhy
+		}
+		return ""
+	}) != ""
 }

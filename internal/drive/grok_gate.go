@@ -73,6 +73,10 @@ func GrokGate(env string, in io.Reader, out io.Writer) int {
 			"hookEventName": "PreToolUse", "permissionDecision": decision, "permissionDecisionReason": reason,
 		}})
 	}
+	refused := ""
+	if call.Event == "PreToolUse" && len(call.Input) > 0 {
+		refused = gate.Closed.why(call.Tool, call.Input, call.Dir)
+	}
 	switch call.Event {
 	case "UserPromptSubmit":
 		if gate.Word != "" && strings.HasPrefix(call.Prompt, grokCheck+gate.Word) {
@@ -85,8 +89,8 @@ func GrokGate(env string, in io.Reader, out io.Writer) int {
 			return decide("deny", grokNoHere)
 		case len(call.Input) == 0:
 			return decide("deny", closedNoRead)
-		case gate.Closed.refuses(call.Tool, call.Input, call.Dir):
-			return decide("deny", closedWhy)
+		case refused != "":
+			return decide("deny", refused)
 		case slices.Contains(grokFree, call.Tool):
 			return 0
 		case gate.Mode == "plan":

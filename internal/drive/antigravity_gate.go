@@ -63,8 +63,8 @@ var agyWriters = []string{
 	"write", "edit", "create", "delete", "remove", "move", "rename", "replace", "patch", "save", "append", "copy",
 }
 
-// agyAddress starts a page's address. A drive's letter is one character, so it is none.
-var agyAddress = regexp.MustCompile(`^[a-zA-Z][a-zA-Z0-9+.-]+://`)
+// agyAddress starts a page's address. Any other word before `://` may be a folder's name.
+var agyAddress = regexp.MustCompile(`^(?i:https?)://`)
 
 const (
 	agyAsks   = "Mimamori asks before this."
@@ -191,8 +191,11 @@ func AntigravityGate(env, event string, in io.Reader, out io.Writer) int {
 		switch {
 		case !read || input.Call.Name == "":
 			return say(map[string]string{"decision": "deny", "reason": agyNoRead})
-		case gate.Closed.call(input.Call.Name, input.Call.Args, gate.Dir):
-			return say(map[string]string{"decision": "deny", "reason": closedWhy})
+		}
+		args, _ := json.Marshal(input.Call.Args)
+		switch refused := gate.Closed.why(input.Call.Name, args, gate.Dir); {
+		case refused != "":
+			return say(map[string]string{"decision": "deny", "reason": refused})
 		case agyGuarded(input.Call.Name, input.Call.Args, gate.Dir):
 			return say(map[string]string{"decision": "force_ask", "reason": agyAsks})
 		}

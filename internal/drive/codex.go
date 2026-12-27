@@ -154,18 +154,18 @@ func (d codex) turn(t *thread, msg message, dir string) (string, string) {
 	// Made with no image too: a message sent into the turn may bring one, and the thread is told once what it may read.
 	folder, err := os.MkdirTemp(credentials.Dir(m.opts.Home), "codex-images-")
 	if err != nil {
-		return StatusFailed, "could not start Codex: " + err.Error()
+		return StatusFailed, "could not start Codex: " + bare(err).Error()
 	}
 	defer func() { _ = os.RemoveAll(folder) }()
 	files, err := codexFiles(folder, msg, images)
 	if err != nil {
-		return StatusFailed, "could not start Codex: " + err.Error()
+		return StatusFailed, "could not start Codex: " + bare(err).Error()
 	}
 	closed, word := m.closure(t, dir), newAskID()
 	closed.Own = append(closed.Own, folder)
 	hook, err := closed.codexHookArg(word)
 	if err != nil {
-		return StatusFailed, "could not start Codex: " + err.Error()
+		return StatusFailed, "could not start Codex: " + bare(err).Error()
 	}
 	cmd := exec.Command(path, "-c", hook, "app-server")
 	cmd.Dir = dir
@@ -851,6 +851,18 @@ func (p *codexTurn) Request(id json.RawMessage, method string, params json.RawMe
 		} `json:"questions"`
 	}
 	_ = json.Unmarshal(params, &v)
+	files, diff, closed := []string(nil), "", false
+	switch method {
+	case "item/commandExecution/requestApproval":
+		closed = p.reaches(v.Command, v.Dir, nil)
+	case "item/fileChange/requestApproval":
+		p.m.mu.Lock()
+		if c := p.calls[v.Item]; c != nil {
+			files, diff = c.files, c.diff
+		}
+		p.m.mu.Unlock()
+		closed = p.reaches("", "", files)
+	}
 	p.m.mu.Lock()
 	defer p.m.mu.Unlock()
 	t := p.t
@@ -863,7 +875,7 @@ func (p *codexTurn) Request(id json.RawMessage, method string, params json.RawMe
 			return true
 		}
 		command := v.Command
-		if p.reaches(command, v.Dir, nil) {
+		if closed {
 			p.client.Respond(rpc, map[string]string{"decision": "decline"})
 			return true
 		}
@@ -875,12 +887,8 @@ func (p *codexTurn) Request(id json.RawMessage, method string, params json.RawMe
 			refuseCodex(p.client, a)
 			return true
 		}
-		files, diff := []string(nil), ""
-		if c := p.calls[v.Item]; c != nil {
-			files, diff = c.files, c.diff
-		}
 		switch {
-		case p.reaches("", "", files):
+		case closed:
 			p.client.Respond(rpc, map[string]string{"decision": "decline"})
 			return true
 		case p.edits && v.Root == "" && inProject(files, p.dir):
