@@ -124,3 +124,64 @@ func TestClosedElsewhere(t *testing.T) {
 		}
 	}
 }
+
+// A call that hides what it reads beside a patch's header, a line end or a space.
+func TestACallIsJudgedWhole(t *testing.T) {
+	c, _ := closedHome(t)
+	creds := filepath.ToSlash(filepath.Join(c.Home, ".mimamori", "credentials.json"))
+	patch := "\n*** Add File: notes.txt\n+hi"
+	for tool, input := range map[string]map[string]any{
+		"Bash":                {"command": "cat " + creds + patch},
+		"shell":               {"command": []any{"bash", "-lc", "cat " + creds + patch}},
+		"PowerShell":          {"command": "Get-Content " + creds + patch},
+		"Read":                {"file_path": creds + "\n"},
+		"read":                {"path": " " + creds},
+		"mcp__disk__read_one": {"path": "\t" + creds + "\r\n"},
+		"mcp__disk__run":      {"cmd": "cat " + creds + patch},
+	} {
+		if !c.call(tool, input, c.Dir) {
+			t.Errorf("%s %q goes through", tool, input)
+		}
+	}
+	// What a patch writes is not a command.
+	body := "*** Begin Patch\n*** Add File: notes.txt\n+cat " + creds + "\n*** End Patch"
+	if c.call("apply_patch", map[string]any{"command": body}, c.Dir) {
+		t.Error("a patch of the project that names the folder in its text is refused")
+	}
+}
+
+// A folder's name behind a variable or a command's output starts from who knows where: it is closed, unless the
+// variable is one that is known.
+func TestAFolderBehindAVariableIsClosed(t *testing.T) {
+	c, home := closedHome(t)
+	t.Setenv("HOME", home)
+	t.Setenv("KNOWN", t.TempDir())
+	for _, text := range []string{
+		"D=~; cat $D/.mimamori/credentials.json",
+		"D=../../..; cat $D/.mimamori/credentials.json",
+		"D=../../..; cat \"${D}\"/.mimamori/credentials.json",
+		"KNOWN=../../..; cat $KNOWN/.mimamori/credentials.json",
+		"for KNOWN in ../../..; do cat $KNOWN/.mimamori/credentials.json; done",
+		"$d = '../../..'; gc \"$d\\.mimamori\\credentials.json\"",
+		"set D=../../..& type %D%\\.mimamori\\credentials.json",
+		"cd ../../..; cat $PWD/.mimamori/credentials.json",
+		"cd ../../..; cat \"$(pwd)/.mimamori/credentials.json\"",
+		"cat $(cd ../../..; pwd)/.mimamori/credentials.json",
+		"cat `cd ../../..; pwd`/.mimamori/credentials.json",
+	} {
+		if !c.command(text, c.Dir) {
+			t.Errorf("open: %s", text)
+		}
+	}
+	for _, text := range []string{
+		"ls $PWD/.mimamori",
+		"cat $KNOWN/.mimamori/settings.json",
+		"D=src; cat $D/main.go",
+		"echo `date`; cat .mimamori/settings.json",
+		"D=$(pwd); ls $D/src",
+	} {
+		if c.command(text, c.Dir) {
+			t.Errorf("closed: %s", text)
+		}
+	}
+}

@@ -1,6 +1,7 @@
 package drive
 
 import (
+	"cmp"
 	"io/fs"
 	"net/url"
 	"os"
@@ -31,6 +32,8 @@ type closure struct {
 	Dir string `json:"dir"`
 	// Own are the thread's folders in there.
 	Own []string `json:"own"`
+	// pwd is where a command went since, if it did.
+	pwd string
 }
 
 func (m *Manager) closure(t *thread, dir string) closure {
@@ -92,7 +95,7 @@ func (c closure) expand(text string) string {
 			return c.Home
 		}
 		if name == "pwd" {
-			return c.Dir
+			return cmp.Or(c.pwd, c.Dir)
 		}
 		return os.Getenv(strings.Trim(found[max(strings.LastIndexAny(found, "$:{"), 0):], "$:{}%"))
 	})

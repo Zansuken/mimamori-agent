@@ -20,7 +20,9 @@ var (
 	homely = regexp.MustCompile(`(?i)~|\bhome\b|userprofile|homepath|homedir|homedirectory|expanduser|getfolderpath`)
 	// ownFolder is the folder's name as a whole part of a path.
 	ownFolder = regexp.MustCompile(`(?i)\.mimamori([^\w.-]|$)`)
-	slashes   = regexp.MustCompile(`([^\s'"=(,;|&<>])/{2,}`)
+	// ticked is a command whose output is put in its place, as sh also writes it.
+	ticked  = regexp.MustCompile("`([^`]+)`")
+	slashes = regexp.MustCompile(`([^\s'"=(,;|&<>])/{2,}`)
 	// moves and starts say where a command runs.
 	moves     = []string{"cd", "chdir", "pushd", "set-location", "sl", "push-location"}
 	starts    = []string{"-C", "--directory", "--cwd", "--prefix", "-WorkingDirectory"}
@@ -39,7 +41,7 @@ func (c closure) command(text, cwd string) bool { return c.script(text, cwd, 0) 
 
 func (c closure) script(text, cwd string, depth int) bool {
 	// Quotes cut a word in a program's source, and join its parts in a command.
-	if c.named(text, "", cwd) || c.named(text, " ", cwd) {
+	if c.named(text, "", cwd) || c.named(text, " ", cwd) || c.named(ticked.ReplaceAllString(text, "($1)"), "", cwd) {
 		return true
 	}
 	for _, literal := range []bool{false, true} {
@@ -88,12 +90,33 @@ func (c closure) named(text, quotes, cwd string) bool {
 		if at := strings.Index(word[len(before):], ":"); at >= 0 {
 			word = word[:len(before)+at]
 		}
-		rooted := before != "" && before != "/" && (strings.ContainsAny(before[:1], "/~$%") || drive.MatchString(before))
+		if unsure(flat, before) || before != "" && start > 0 && flat[start-1] == ')' {
+			return true
+		}
+		rooted := before != "" && before != "/" && (strings.ContainsAny(before[:1], "/~") || drive.MatchString(before))
 		if c.path(word, cwd) || !rooted && homely.MatchString(flat[:start]+" "+flat[end:]) {
 			return true
 		}
 	}
 	return false
+}
+
+// unsure says whether a name starts with a variable whose value can't be told: not set here, or given in the text.
+func unsure(text, name string) bool {
+	at := variable.FindStringIndex(name)
+	if at == nil || at[0] != 0 {
+		return false
+	}
+	found := strings.Trim(name[:at[1]], "${}%")
+	found = found[strings.LastIndex(found, ":")+1:]
+	if regexp.MustCompile(`(?i)\b` + found + `\b\}?\s*(\+?=|in\b)|\bread\b.*\b` + found + `\b`).MatchString(text) {
+		return true
+	}
+	if slices.Contains([]string{"home", "userprofile", "pwd"}, strings.ToLower(found)) {
+		return false
+	}
+	_, set := os.LookupEnv(found)
+	return !set
 }
 
 // segments cuts a command line into its commands and their words. With literal, a backslash is a path's, as in cmd and
@@ -156,6 +179,7 @@ func programOf(word string) string {
 
 // segment judges one command, and returns the folder the next one starts from.
 func (c closure) segment(words []string, cwd string, depth int) (string, bool) {
+	c.pwd = cwd
 	first := slices.IndexFunc(words, func(word string) bool {
 		return !slices.Contains(wrappers, strings.ToLower(word)) && !strings.HasPrefix(word, "-") && !strings.Contains(word, "=")
 	})
@@ -326,7 +350,8 @@ func (c closure) call(tool string, input map[string]any, cwd string) bool {
 	}
 	started, pattern := "", ""
 	name := func(value string) bool {
-		if len(value) > 1<<15 || strings.ContainsAny(value, "\n\r") {
+		// Some tools trim the name they are given.
+		if value = strings.TrimSpace(value); len(value) > 1<<15 || strings.ContainsAny(value, "\n\r") {
 			return false
 		}
 		return c.path(value, cwd) || deep && c.search(value, cwd)
@@ -337,7 +362,11 @@ func (c closure) call(tool string, input map[string]any, cwd string) bool {
 		switch value := value.(type) {
 		case string:
 			if files := patched.FindAllStringSubmatch(value, -1); files != nil && !slices.Contains(wordKeys, key) {
-				return slices.ContainsFunc(files, func(file []string) bool { return c.path(file[1], cwd) })
+				closed := slices.ContainsFunc(files, func(file []string) bool { return c.path(file[1], cwd) })
+				// A patch's own text is not a command, unless the tool would run it.
+				if closed || !slices.Contains(commandKeys, key) || tool == "apply_patch" || tool == "patch" {
+					return closed
+				}
 			}
 			switch {
 			case slices.Contains(commandKeys, key):
