@@ -41,7 +41,9 @@ func TestMain(m *testing.M) {
 	if dir := os.Getenv("MIMA_FAKE_GH"); dir != "" && len(os.Args) > 1 && (os.Args[1] == "pr" || os.Args[1] == "api") {
 		os.Exit(fakegh.Play(dir))
 	}
-	if hold := os.Getenv("MIMA_FAKE_HOLD"); hold != "" && len(os.Args) > 1 && oneOf(os.Args[1], []string{"app-server", "acp", "agent"}) {
+	if hold := os.Getenv("MIMA_FAKE_HOLD"); hold != "" && slices.ContainsFunc(os.Args[1:], func(arg string) bool {
+		return oneOf(arg, []string{"app-server", "acp", "agent"})
+	}) {
 		holdHere(hold)
 	}
 	if record := os.Getenv("MIMA_FAKE_CODEX"); record != "" {
@@ -70,6 +72,10 @@ func TestMain(m *testing.M) {
 	}
 	if record := os.Getenv("MIMA_FAKE_CLAUDE"); record != "" {
 		os.Exit(fakeClaude(record))
+	}
+	temp, _ := lands(os.TempDir())
+	levels = func(name string) []string {
+		return slices.DeleteFunc(lineage(name), func(at string) bool { return !under(temp, at) || sameName(at, temp) })
 	}
 	os.Exit(m.Run())
 }

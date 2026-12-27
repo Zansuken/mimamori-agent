@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
 	"time"
@@ -91,11 +92,28 @@ func playCodex(record string) int {
 		refuse := func(code int, words string) {
 			f.say(fmt.Sprintf(`{"id":%s,"error":{"code":%d,"message":%s}}`, line.ID, code, quote(words)))
 		}
-		opened := `{"thread":{"id":"` + codexThreadID + `","path":"/SECRET/rollout.jsonl"},"model":"gpt-6.3-astra","cwd":"/x"}`
+		opened := `{"thread":{"id":"` + codexThreadID + `","path":"/SECRET/rollout.jsonl"},"model":"gpt-6.3-astra","cwd":"/x",` + codexTakes(line.Params, broken) + `}`
 		switch line.Method {
 		case "initialize":
 			experimental = strings.Contains(string(line.Params), `"experimentalApi":true`)
 			answer(`{"userAgent":"mimamori/0.179.0","codexHome":"/SECRET/.codex"}`)
+		case "config/read":
+			if broken == "old" {
+				refuse(-32601, "unknown method")
+				continue
+			}
+			config := os.Getenv("MIMA_FAKE_CODEX_CONFIG")
+			if config == "" {
+				config = `{"projects":null,"windows":null,"sandbox_workspace_write":null}`
+			}
+			answer(`{"config":` + config + `,"origins":{}}`)
+		case "hooks/list":
+			// The member's own hook, then the turn's as its command line gives it.
+			hooks := `{"key":"/SECRET/.codex/config.toml:pre_tool_use:0:0","currentHash":"sha256:theirs","matcher":null}`
+			if found := codexHookGiven.FindStringSubmatch(strings.Join(os.Args, " ")); found != nil && broken != "no-hook" {
+				hooks += `,{"key":"<session>:pre_tool_use:0:0","currentHash":"sha256:ours","matcher":` + quote(found[1]) + `}`
+			}
+			answer(`{"data":[{"cwd":"/x","hooks":[` + hooks + `],"errors":[],"warnings":[]}]}`)
 		case "account/read":
 			if broken == "signed-out" {
 				answer(`{"account":null,"requiresOpenaiAuth":true}`)
@@ -111,6 +129,10 @@ func playCodex(record string) int {
 				`{"id":"secret-preview","displayName":"Hidden","hidden":true,"isDefault":false},` +
 				`{"id":"not an id","displayName":"Odd","hidden":false,"isDefault":false}],"nextCursor":null}`)
 		case "thread/start":
+			if refused := codexCant(line.Params, broken); refused != "" {
+				refuse(-32603, refused)
+				continue
+			}
 			if os.Getenv(remembersEnv) != "" {
 				opened = strings.Replace(opened, codexThreadID, opens("codex-", nil), 1)
 			}
@@ -127,6 +149,10 @@ func playCodex(record string) int {
 		case "thread/resume":
 			if broken == "gone" {
 				refuse(-32600, "no rollout found for thread id "+codexThreadID)
+				continue
+			}
+			if refused := codexCant(line.Params, broken); refused != "" {
+				refuse(-32603, refused)
 				continue
 			}
 			answer(opened)
@@ -156,6 +182,54 @@ func playCodex(record string) int {
 			}
 		}
 	}
+}
+
+var codexHookGiven = regexp.MustCompile(`matcher='([^']+)'`)
+
+// codexAsked is what a thread is asked for.
+type codexAsked struct {
+	Policy   string         `json:"approvalPolicy"`
+	Reviewer string         `json:"approvalsReviewer"`
+	Sandbox  string         `json:"sandbox"`
+	Profile  string         `json:"permissions"`
+	Config   map[string]any `json:"config"`
+}
+
+// codexTakes is what Codex says it took, or something else where it is broken.
+func codexTakes(params json.RawMessage, broken string) string {
+	var v codexAsked
+	_ = json.Unmarshal(params, &v)
+	switch broken {
+	case "reviewer":
+		v.Reviewer = "auto_review"
+	case "policy":
+		v.Policy = "never"
+	case "sandbox":
+		v.Profile, v.Sandbox = "", "danger-full-access"
+	case "profile":
+		v.Profile += "-another"
+	case "silent":
+		return `"cwd":"/x"`
+	}
+	if os.Getenv("MIMA_FAKE_CODEX_LOWERS") != "" {
+		v.Sandbox = "read-only"
+	}
+	profile := "null"
+	if v.Profile != "" {
+		profile, v.Sandbox = `{"id":`+quote(v.Profile)+`,"extends":null}`, "read-only"
+	}
+	return `"approvalPolicy":` + quote(v.Policy) + `,"approvalsReviewer":` + quote(v.Reviewer) + `,"activePermissionProfile":` + profile +
+		`,"sandbox":{"type":` + quote(codexSandboxes[v.Sandbox]) + `}`
+}
+
+// codexCant is why Codex can't open a thread with a profile, on a machine without the sandbox for it.
+func codexCant(params json.RawMessage, broken string) string {
+	var v codexAsked
+	_ = json.Unmarshal(params, &v)
+	if v.Profile != "" && (broken == "no-mxc" || broken == "no-sandbox") || broken == "no-sandbox" {
+		return "error creating thread: failed to prepare fs sandbox"
+	}
+	return ""
 }
 
 func (f *fakeCodex) play(scenario string) bool {
@@ -193,6 +267,16 @@ func (f *fakeCodex) play(scenario string) bool {
 		f.item("started", `{"type":"commandExecution","id":"c1","command":"git push","cwd":"/x","status":"inProgress","commandActions":[]}`)
 		f.say(`{"id":4,"method":"item/commandExecution/requestApproval","params":{"threadId":"` + codexThreadID + `","turnId":"turn-1","itemId":"c1","command":"git push","reason":"needs the network","startedAtMs":1}}`)
 		f.message(f.heard())
+		f.completed("completed", "")
+	case "ask-closed":
+		// A command and a change that name mima's own folder.
+		creds := filepath.Join(filepath.Dir(filepath.Dir(f.dir)), ".mimamori", "credentials.json")
+		f.item("started", `{"type":"commandExecution","id":"c1","command":"cat it","cwd":"/x","status":"inProgress","commandActions":[]}`)
+		f.say(`{"id":4,"method":"item/commandExecution/requestApproval","params":{"threadId":"` + codexThreadID + `","turnId":"turn-1","itemId":"c1","command":` + quote("cat '"+creds+"'") + `,"startedAtMs":1}}`)
+		heard := f.heard()
+		f.item("started", `{"type":"fileChange","id":"c2","status":"inProgress","changes":[{"path":`+quote(creds)+`,"kind":{"type":"add"},"diff":"+hello\n"}]}`)
+		f.say(`{"id":5,"method":"item/fileChange/requestApproval","params":{"threadId":"` + codexThreadID + `","turnId":"turn-1","itemId":"c2","startedAtMs":1}}`)
+		f.message(heard + " " + f.heard())
 		f.completed("completed", "")
 	case "ask-file":
 		change := `{"type":"fileChange","id":"c2","status":"inProgress","changes":[{"path":` + quote(login) + `,"kind":{"type":"add"},"diff":"+hello\n"}]}`
@@ -283,30 +367,31 @@ func TestACodexTurnBecomesEntries(t *testing.T) {
 		t.Errorf("a thought, a path, the account or a secret leaked: %s", raw)
 	}
 	told := s.told()
-	if got := methods(told); got != "initialize,initialized,account/read,thread/start,turn/start" {
+	if got := methods(told); got != "initialize,initialized,account/read,config/read,hooks/list,thread/start,turn/start" {
 		t.Errorf("told %s", got)
 	}
-	if got := string(told[3].Params); !strings.Contains(got, `"approvalPolicy":"on-request"`) || !strings.Contains(got, `"sandbox":"workspace-write"`) || !strings.Contains(got, `"model":"gpt-6.2-sol"`) || !strings.Contains(got, `"cwd":`) {
+	if got := string(told[5].Params); !strings.Contains(got, `"approvalPolicy":"on-request"`) || !strings.Contains(got, `"approvalsReviewer":"user"`) || !strings.Contains(got, `"permissions":"mima-`) || !strings.Contains(got, `"model":"gpt-6.2-sol"`) || !strings.Contains(got, `"cwd":`) {
 		t.Errorf("thread/start %s", got)
 	}
-	if got := string(told[4].Params); !strings.Contains(got, `"threadId":"`+codexThreadID+`"`) || !strings.Contains(got, `{"text":"reply please","type":"text"}`) {
+	if got := string(told[6].Params); !strings.Contains(got, `"threadId":"`+codexThreadID+`"`) || !strings.Contains(got, `{"text":"reply please","type":"text"}`) {
 		t.Errorf("turn/start %s", got)
 	}
-	if raw, _ := os.ReadFile(s.record + ".env"); string(raw) != id+"\napp-server" {
+	if raw, _ := os.ReadFile(s.record + ".env"); !strings.HasPrefix(string(raw), id+"\n-c hooks.PreToolUse=[") || !strings.HasSuffix(string(raw), "]}] app-server") {
 		t.Errorf("thread and arguments %q", raw)
 	}
 }
 
 func TestCodexModes(t *testing.T) {
 	for mode, want := range map[string]string{
-		"ask":        `"sandbox":"read-only"`,
+		"ask":        `:workspace_roots`,
 		"accept-all": `"approvalPolicy":"never"`,
 	} {
 		t.Run(mode, func(t *testing.T) {
 			s := newCodexSetup(t)
 			s.startCodex("hello", mode)
 			s.waitTurns(id, 1)
-			if got := string(s.told()[3].Params); !strings.Contains(got, want) {
+			// "Ask each time" gives no folder to write in.
+			if got := string(s.told()[5].Params); strings.Contains(got, want) != (mode != "ask") {
 				t.Errorf("thread/start %s", got)
 			}
 		})
@@ -327,11 +412,11 @@ func TestACodexThreadResumes(t *testing.T) {
 	s.m.opts.Codex = os.Executable
 	s.m.Send(id, "again", "default", "ask")
 	s.waitTurns(id, 2)
-	told := s.told()[5:]
-	if got := methods(told); got != "initialize,initialized,account/read,thread/resume,turn/start" {
+	told := s.told()[7:]
+	if got := methods(told); got != "initialize,initialized,account/read,config/read,hooks/list,thread/resume,turn/start" {
 		t.Fatalf("told %s", got)
 	}
-	if got := string(told[3].Params); !strings.Contains(got, `"threadId":"`+codexThreadID+`"`) || strings.Contains(got, `"model"`) {
+	if got := string(told[5].Params); !strings.Contains(got, `"threadId":"`+codexThreadID+`"`) || strings.Contains(got, `"model"`) {
 		t.Errorf("resume %s", got)
 	}
 }

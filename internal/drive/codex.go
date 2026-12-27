@@ -143,8 +143,7 @@ func (d codex) turn(t *thread, msg message, dir string) (string, string) {
 	if err != nil {
 		return StatusFailed, codexMissing
 	}
-	approval, sandbox := codexPolicy(msg.mode)
-	if approval == "" {
+	if approval, _ := codexPolicy(msg.mode); approval == "" {
 		return StatusFailed, codexNoMode
 	}
 	images, err := m.download(t, msg)
@@ -152,15 +151,26 @@ func (d codex) turn(t *thread, msg message, dir string) (string, string) {
 		m.opts.Log("thread %s: an image was not downloaded: %v", t.id, err)
 		return StatusFailed, noImage
 	}
-	folder, files, err := m.codexFiles(msg, images)
-	defer func() { _ = os.RemoveAll(folder) }()
+	// Made with no image too: a message sent into the turn may bring one, and the thread is told once what it may read.
+	folder, err := os.MkdirTemp(credentials.Dir(m.opts.Home), "codex-images-")
 	if err != nil {
 		return StatusFailed, "could not start Codex: " + err.Error()
 	}
-	cmd := exec.Command(path, "app-server")
+	defer func() { _ = os.RemoveAll(folder) }()
+	files, err := codexFiles(folder, msg, images)
+	if err != nil {
+		return StatusFailed, "could not start Codex: " + err.Error()
+	}
+	closed, word := m.closure(t, dir), newAskID()
+	closed.Own = append(closed.Own, folder)
+	hook, err := closed.codexHookArg(word)
+	if err != nil {
+		return StatusFailed, "could not start Codex: " + err.Error()
+	}
+	cmd := exec.Command(path, "-c", hook, "app-server")
 	cmd.Dir = dir
 	cmd.Env = append(os.Environ(), ThreadEnv+"="+t.id)
-	play := &codexTurn{m: m, t: t, dir: dir, model: msg.model, calls: map[string]*codexCall{}, ended: make(chan codexEnd, 1)}
+	play := &codexTurn{m: m, t: t, dir: dir, closed: closed, word: word, images: folder, model: msg.model, calls: map[string]*codexCall{}, ended: make(chan codexEnd, 1)}
 	out, exited, status, failure := m.launch(t, msg.mode, cmd, "Codex", func() {
 		play.client = acp.New(t.stdin.send, play)
 		t.acp = play.client
@@ -183,16 +193,13 @@ func (d codex) turn(t *thread, msg message, dir string) (string, string) {
 		}
 	}()
 
-	end, failed := play.converse(dir, approval, sandbox, msg, files)
+	end, failed := play.converse(msg, files)
 
 	m.mu.Lock()
 	t.port = nil
 	m.mu.Unlock()
 	// Before stdin closes: an answer still on its way to a message sent into the turn is heard.
 	play.gives.wait()
-	for _, folder := range play.folders {
-		_ = os.RemoveAll(folder)
-	}
 
 	m.mu.Lock()
 	t.prompting = false
@@ -250,22 +257,20 @@ func (d codex) turn(t *thread, msg message, dir string) (string, string) {
 	return StatusFailed, codexNoResult
 }
 
-// codexFiles writes a message's images where Codex reads them, in a folder of mima's own, "" with none.
-func (m *Manager) codexFiles(msg message, images [][]byte) (folder string, files []string, err error) {
-	if len(images) == 0 {
-		return "", nil, nil
-	}
-	if folder, err = os.MkdirTemp(credentials.Dir(m.opts.Home), "codex-images-"); err != nil {
-		return "", nil, err
-	}
+// codexFiles writes a message's images where Codex reads them, in the turn's folder.
+func codexFiles(folder string, msg message, images [][]byte) (files []string, err error) {
 	for i, raw := range images {
-		file := filepath.Join(folder, fmt.Sprintf("%d%s", i, imageExtension(msg.images[i].Type)))
-		if err := os.WriteFile(file, raw, 0o600); err != nil {
-			return folder, nil, err
+		file, err := os.CreateTemp(folder, fmt.Sprintf("%d-*%s", i, imageExtension(msg.images[i].Type)))
+		if err != nil {
+			return nil, err
 		}
-		files = append(files, file)
+		_, err = file.Write(raw)
+		if err := errors.Join(err, file.Close()); err != nil {
+			return nil, err
+		}
+		files = append(files, file.Name())
 	}
-	return folder, files, nil
+	return files, nil
 }
 
 // codexInput is a message as Codex takes it: its images' files, then its text.
@@ -286,9 +291,7 @@ func (p *codexTurn) steer(session, turn string, s *steering) {
 		images, err := p.m.download(p.t, s.msg)
 		var files []string
 		if err == nil {
-			var folder string
-			folder, files, err = p.m.codexFiles(s.msg, images)
-			p.folders = append(p.folders, folder)
+			files, err = codexFiles(p.images, s.msg, images)
 		}
 		answer := make(chan error, 1)
 		p.m.mu.Lock()
@@ -387,9 +390,14 @@ type codexTurn struct {
 	model, session string
 	calls          map[string]*codexCall
 	ended          chan codexEnd
-	// gives are the messages sent into the turn, and folders where their images are.
-	gives   lane
-	folders []string
+	// gives are the messages sent into the turn, and images the folder of the images of all of them.
+	gives  lane
+	images string
+	// closed is what the turn may not reach, and word its hook's and its profile's own name.
+	closed closure
+	word   string
+	// edits: Codex asks for each edit, and those of the project go ahead.
+	edits bool
 	// windows are read by the turn once ended has told: Codex sends them before.
 	windows codexWindows
 }
@@ -406,14 +414,6 @@ func (p *codexTurn) end(e codexEnd) {
 	case p.ended <- e:
 	default:
 	}
-}
-
-// codexOpened is Codex's answer to thread/start and thread/resume. Its path and the rest are not read.
-type codexOpened struct {
-	Thread struct {
-		ID string `json:"id"`
-	} `json:"thread"`
-	Model string `json:"model"`
 }
 
 // openCodex says hello to a `codex app-server` just started.
@@ -452,9 +452,10 @@ func codexAccount(ctx context.Context, client *acp.Client) (*bool, error) {
 }
 
 // converse opens the thread and plays the prompt until Codex ends the turn.
-func (p *codexTurn) converse(dir, approval, sandbox string, msg message, files []string) (codexEnd, error) {
+func (p *codexTurn) converse(msg message, files []string) (codexEnd, error) {
 	ctx := context.Background()
-	if err := openCodex(ctx, p.client); err != nil {
+	// A thread's own permissions are refused without it.
+	if err := openCodexWith(ctx, p.client, map[string]any{"experimentalApi": true}); err != nil {
 		return codexEnd{}, err
 	}
 	if signedIn, err := codexAccount(ctx, p.client); err != nil {
@@ -465,7 +466,7 @@ func (p *codexTurn) converse(dir, approval, sandbox string, msg message, files [
 	p.m.mu.Lock()
 	session := p.t.state.Session
 	p.m.mu.Unlock()
-	params := map[string]any{"cwd": dir, "approvalPolicy": approval, "sandbox": sandbox}
+	params := map[string]any{"cwd": p.dir}
 	if msg.model != "default" {
 		params["model"] = msg.model
 	}
@@ -484,7 +485,8 @@ func (p *codexTurn) converse(dir, approval, sandbox string, msg message, files [
 	var opened codexOpened
 	resumed := session != ""
 	if !resumed {
-		if err := setupCall(ctx, p.client, "thread/start", params, &opened); err != nil {
+		var err error
+		if opened, err = p.open(ctx, "thread/start", params, msg.mode); err != nil {
 			return codexEnd{}, err
 		}
 		if opened.Thread.ID == "" {
@@ -494,7 +496,8 @@ func (p *codexTurn) converse(dir, approval, sandbox string, msg message, files [
 	} else {
 		// Its conversation may be gone from the machine: the thread says so, and never goes on as if it were a new one.
 		params["threadId"] = session
-		if err := setupCall(ctx, p.client, "thread/resume", params, &opened); err != nil {
+		var err error
+		if opened, err = p.open(ctx, "thread/resume", params, msg.mode); err != nil {
 			return codexEnd{}, err
 		}
 	}
@@ -572,6 +575,8 @@ type codexItem struct {
 		Path string `json:"path"`
 		Kind struct {
 			Type string `json:"type"`
+			// Where an update also moves the file.
+			Moved string `json:"move_path"`
 		} `json:"kind"`
 		Diff string `json:"diff"`
 	} `json:"changes"`
@@ -788,8 +793,11 @@ func codexDiff(item codexItem) ([]string, string) {
 			continue
 		}
 		files = append(files, change.Path)
+		if change.Kind.Moved != "" {
+			files = append(files, change.Kind.Moved)
+		}
 		diff := change.Diff
-		if isEnvFile(change.Path) {
+		if isEnvFile(change.Path) || isEnvFile(change.Kind.Moved) {
 			diff = "(what changes in a .env file is not shown)"
 		}
 		diffs = append(diffs, change.Path+"\n"+strings.TrimRight(diff, "\n"))
@@ -827,7 +835,9 @@ func (p *codexTurn) Request(id json.RawMessage, method string, params json.RawMe
 	var v struct {
 		Item      string `json:"itemId"`
 		Command   string `json:"command"`
+		Dir       string `json:"cwd"`
 		Reason    string `json:"reason"`
+		Root      string `json:"grantRoot"`
 		Questions []struct {
 			ID       string `json:"id"`
 			Header   string `json:"header"`
@@ -853,6 +863,10 @@ func (p *codexTurn) Request(id json.RawMessage, method string, params json.RawMe
 			return true
 		}
 		command := v.Command
+		if p.reaches(command, v.Dir, nil) {
+			p.client.Respond(rpc, map[string]string{"decision": "decline"})
+			return true
+		}
 		a.tool = "Bash"
 		a.input, _ = json.Marshal(map[string]string{"command": command})
 		a.request = func(*mask.Masker) string { return command }
@@ -864,6 +878,14 @@ func (p *codexTurn) Request(id json.RawMessage, method string, params json.RawMe
 		files, diff := []string(nil), ""
 		if c := p.calls[v.Item]; c != nil {
 			files, diff = c.files, c.diff
+		}
+		switch {
+		case p.reaches("", "", files):
+			p.client.Respond(rpc, map[string]string{"decision": "decline"})
+			return true
+		case p.edits && v.Root == "" && inProject(files, p.dir):
+			p.client.Respond(rpc, map[string]string{"decision": "accept"})
+			return true
 		}
 		a.tool = "Edit"
 		a.input, _ = json.Marshal(map[string]any{"file_path": strings.Join(files, ", ")})

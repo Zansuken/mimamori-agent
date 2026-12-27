@@ -34,30 +34,42 @@ func TestCodexGetsTheTools(t *testing.T) {
 		}
 		seen = append(seen, line.Method)
 		var v struct {
-			Config map[string]struct {
-				Command string            `json:"command"`
-				Args    []string          `json:"args"`
-				Env     map[string]string `json:"env"`
-				Mode    string            `json:"default_tools_approval_mode"`
-				Enabled []string          `json:"enabled_tools"`
-				Tools   map[string]struct {
-					Mode string `json:"approval_mode"`
-				} `json:"tools"`
-			} `json:"config"`
+			Config map[string]json.RawMessage `json:"config"`
+		}
+		type given struct {
+			Command string            `json:"command"`
+			Args    []string          `json:"args"`
+			Env     map[string]string `json:"env"`
+			Mode    string            `json:"default_tools_approval_mode"`
+			Enabled []string          `json:"enabled_tools"`
+			Tools   map[string]struct {
+				Mode string `json:"approval_mode"`
+			} `json:"tools"`
 		}
 		if err := json.Unmarshal(line.Params, &v); err != nil {
 			t.Fatal(err)
 		}
+		servers := map[string]given{}
+		for name, raw := range v.Config {
+			if !strings.HasPrefix(name, "mcp_servers") {
+				continue
+			}
+			var server given
+			if err := json.Unmarshal(raw, &server); err != nil {
+				t.Fatal(err)
+			}
+			servers[name] = server
+		}
 		if line.Method == "thread/start" {
-			if v.Config != nil {
-				t.Errorf("a turn without the switch got %+v", v.Config)
+			if len(servers) != 0 {
+				t.Errorf("a turn without the switch got %+v", servers)
 			}
 			continue
 		}
-		if len(v.Config) != 1 {
+		if len(servers) != 1 {
 			t.Fatalf("config %s", line.Params)
 		}
-		for name, server := range v.Config {
+		for name, server := range servers {
 			if name != "mcp_servers."+ourServer.FindString(name) || server.Args[0] != "helpers" || server.Env[HelpersKeyEnv] == "" {
 				t.Errorf("%s %+v", name, server)
 			}

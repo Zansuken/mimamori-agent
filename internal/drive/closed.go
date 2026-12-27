@@ -296,7 +296,35 @@ func (c closure) far(name string) bool {
 }
 
 // whole judges an absolute name by its text and by where it goes, its patterns too.
-func (c closure) whole(name string) zone {
+func (c closure) whole(name string) zone { return c.wholeIn(name, c.knows()) }
+
+// known is what is on the disk of the folder: itself, the thread's own in it, and the files at its top.
+type known struct {
+	root  spot
+	own   []spot
+	files []fs.FileInfo
+}
+
+// knows looks at the folder once, for as many names as there are.
+func (c closure) knows() known {
+	folder := known{root: spotOf(credentials.Dir(c.Home))}
+	for _, dir := range c.Own {
+		// Something else put in its place is not the thread's.
+		if info, err := os.Lstat(dir); err == nil && info.Mode().Type() != fs.ModeDir {
+			continue
+		}
+		folder.own = append(folder.own, spotOf(dir))
+	}
+	entries, _ := os.ReadDir(credentials.Dir(c.Home))
+	for _, entry := range entries {
+		if info, err := entry.Info(); err == nil && info.Mode().IsRegular() {
+			folder.files = append(folder.files, info)
+		}
+	}
+	return folder
+}
+
+func (c closure) wholeIn(name string, folder known) zone {
 	if c.far(name) {
 		_, rest := parts(name)
 		if slices.ContainsFunc(rest, func(part string) bool { return strings.EqualFold(part, ".mimamori") }) {
@@ -304,28 +332,19 @@ func (c closure) whole(name string) zone {
 		}
 		return elsewhere
 	}
-	root := spotOf(credentials.Dir(c.Home))
-	var own []spot
-	for _, dir := range c.Own {
-		// Something else put in its place is not the thread's.
-		if info, err := os.Lstat(dir); err == nil && info.Mode().Type() != fs.ModeDir {
-			continue
-		}
-		own = append(own, spotOf(dir))
-	}
 	worst := elsewhere
 	text := textual(name)
 	for _, at := range []string{text, name} {
 		if real, ok := lands(at); !ok {
 			return inside
 		} else if real != text {
-			worst = max(worst, c.at(real, root, own))
+			worst = max(worst, folder.at(real))
 		}
 	}
-	return max(worst, c.at(text, root, own))
+	return max(worst, folder.at(text))
 }
 
-func (c closure) at(name string, root spot, own []spot) zone {
+func (k known) at(name string) zone {
 	top, rest := parts(name)
 	pattern := slices.IndexFunc(rest, func(part string) bool { return strings.ContainsAny(part, "*?[{") })
 	if pattern >= 0 {
@@ -338,21 +357,21 @@ func (c closure) at(name string, root spot, own []spot) zone {
 		name = filepath.Join(append([]string{top}, rest[:pattern]...)...)
 	}
 	info, _ := os.Stat(name)
-	if info != nil && info.Mode().IsRegular() && c.linked(info) {
+	if info != nil && info.Mode().IsRegular() && k.linked(info) {
 		return inside
 	}
 	for _, at := range lineage(name) {
 		info, _ := os.Stat(at)
-		if slices.ContainsFunc(own, func(one spot) bool { return one.is(at, info) }) {
+		if slices.ContainsFunc(k.own, func(one spot) bool { return one.is(at, info) }) {
 			return elsewhere
 		}
-		if root.is(at, info) {
+		if k.root.is(at, info) {
 			return inside
 		}
 	}
 	here := spot{names: []string{name}, info: info}
-	for _, known := range root.names {
-		line := lineage(known)
+	for _, way := range k.root.names {
+		line := lineage(way)
 		for at, folder := range line {
 			info, _ := os.Stat(folder)
 			if at == 0 || !here.is(folder, info) {
@@ -373,12 +392,8 @@ func (c closure) at(name string, root spot, own []spot) zone {
 }
 
 // linked says whether a file is another name of one of those at the top of the folder, the tokens' first.
-func (c closure) linked(file fs.FileInfo) bool {
-	entries, _ := os.ReadDir(credentials.Dir(c.Home))
-	return slices.ContainsFunc(entries, func(entry fs.DirEntry) bool {
-		info, err := entry.Info()
-		return err == nil && info.Mode().IsRegular() && os.SameFile(info, file)
-	})
+func (k known) linked(file fs.FileInfo) bool {
+	return slices.ContainsFunc(k.files, func(one fs.FileInfo) bool { return os.SameFile(one, file) })
 }
 
 var braces = regexp.MustCompile(`\{[^{}]*\}`)

@@ -10,6 +10,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"net/http"
 	"net/url"
 	"os"
@@ -148,10 +149,15 @@ func (d codex) fork(ctx context.Context, _ *thread, dir string, p place) (string
 	if err := openCodexWith(ctx, client, map[string]any{"experimentalApi": true}); err != nil {
 		return "", true, err
 	}
-	// The next turn sets the policy, the sandbox and the model of its own.
+	// The next turn sets the policy, the permissions and the model of its own (decision 0121): nothing runs here.
 	var made codexOpened
-	err = setupCall(ctx, client, "thread/fork", map[string]any{"threadId": p.Session, "beforeTurnId": p.At, "cwd": dir,
-		"approvalPolicy": "on-request", "sandbox": "read-only"}, &made)
+	way := legacyWay("on-request", "read-only")
+	params := map[string]any{"threadId": p.Session, "beforeTurnId": p.At, "cwd": dir}
+	maps.Copy(params, way.params)
+	err = setupCall(ctx, client, "thread/fork", params, &made)
+	if err == nil && !way.took(made) {
+		err = shownError(codexLoose)
+	}
 	if err == nil && (made.Thread.ID == "" || made.Thread.ID == p.Session) {
 		err = errNoPlace
 	}

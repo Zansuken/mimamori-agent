@@ -245,6 +245,19 @@ func repositoryOf(ctx context.Context, dir string) repository {
 	return repository{top: resolve(strings.TrimSpace(lines[0])), common: resolve(strings.TrimSpace(lines[1]))}
 }
 
+// gitRoots are the top of the worktree a folder is in and that of its repository's main one, if any.
+func gitRoots(ctx context.Context, dir string) []string {
+	at := repositoryOf(ctx, dir)
+	if at.top == "" {
+		return nil
+	}
+	roots := []string{at.top}
+	if filepath.Base(at.common) == ".git" {
+		roots = append(roots, filepath.Dir(at.common))
+	}
+	return roots
+}
+
 // resolve is the folder with its symlinks followed, or as given when it can't be.
 func resolve(path string) string {
 	if real, err := filepath.EvalSymlinks(path); err == nil {

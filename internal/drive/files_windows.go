@@ -129,3 +129,24 @@ func allowedIn(sddl string) []string {
 	}
 	return who
 }
+
+var getDriveType = kernel32.NewProc("GetDriveTypeW")
+
+// otherDisks are the roots of the machine's own disks but that of path. A network one may not answer: it is left out.
+func otherDisks(path string) []string {
+	var all []string
+	for letter := 'A'; letter <= 'Z'; letter++ {
+		root := string(letter) + `:\`
+		name, err := syscall.UTF16PtrFromString(root)
+		if err != nil || strings.EqualFold(filepath.VolumeName(path)+`\`, root) {
+			continue
+		}
+		// DRIVE_REMOVABLE, DRIVE_FIXED and DRIVE_RAMDISK.
+		if kind, _, _ := getDriveType.Call(uintptr(unsafe.Pointer(name))); kind == 2 || kind == 3 || kind == 6 {
+			if _, err := os.Stat(root); err == nil {
+				all = append(all, root)
+			}
+		}
+	}
+	return all
+}

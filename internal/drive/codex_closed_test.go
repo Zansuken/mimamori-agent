@@ -1,0 +1,276 @@
+package drive
+
+import (
+	"encoding/json"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+
+	"github.com/Zansuken/mimamori-agent/internal/credentials"
+)
+
+// asks are the requests Codex got for a method, in order.
+func (s *setup) asks(method string) []codexAsked {
+	var all []codexAsked
+	for _, line := range s.told() {
+		if line.Method == method {
+			var v codexAsked
+			_ = json.Unmarshal(line.Params, &v)
+			all = append(all, v)
+		}
+	}
+	return all
+}
+
+func profileOf(t *testing.T, v codexAsked) (files map[string]any, network any) {
+	t.Helper()
+	profile, _ := v.Config["permissions."+v.Profile].(map[string]any)
+	files, _ = profile["filesystem"].(map[string]any)
+	if v.Profile == "" || files == nil {
+		t.Fatalf("no profile: %+v", v)
+	}
+	return files, profile["network"]
+}
+
+func TestACodexThreadIsKeptOutOfTheTokens(t *testing.T) {
+	for _, mode := range []string{"ask", "accept-edits"} {
+		t.Run(mode, func(t *testing.T) {
+			s := newCodexSetup(t)
+			s.secrets()
+			if err := os.WriteFile(filepath.Join(s.home, ".gitconfig"), nil, 0o600); err != nil {
+				t.Fatal(err)
+			}
+			s.startCodex("hello", mode)
+			s.waitTurns(id, 1)
+			got := s.asks("thread/start")
+			if len(got) != 1 || got[0].Policy != "on-request" || got[0].Reviewer != "user" || got[0].Sandbox != "" {
+				t.Fatalf("asked %+v", got)
+			}
+			files, network := profileOf(t, got[0])
+			root := credentials.Dir(s.home)
+			c := closure{Home: s.home, Dir: s.folder, Own: []string{s.m.treeOf(id), s.m.filesDir(id)}}
+			for path, access := range files {
+				if strings.HasPrefix(path, ":") || strings.HasPrefix(filepath.Base(path), "codex-images-") {
+					continue
+				}
+				// Nothing is closed by name, and nothing given holds the folder or is in it.
+				if access == "deny" || c.search(path, s.folder) {
+					t.Errorf("%s: %v", path, access)
+				}
+			}
+			real, _ := lands(s.home)
+			for _, path := range []string{filepath.Join(real, ".gitconfig"), filepath.Join(real, "code"), s.m.filesDir(id), ":minimal"} {
+				if files[path] != "read" {
+					t.Errorf("%s: %v", path, files[path])
+				}
+			}
+			if files[root] != nil || files[":root"] != nil || network != nil {
+				t.Errorf("more is given: %v %v", files[root], files[":root"])
+			}
+			writes := files[":workspace_roots"] != nil
+			if writes != (mode == "accept-edits") || (files[s.folder] == "read") == writes {
+				t.Errorf("%s: the project is %v, %v", mode, files[":workspace_roots"], files[s.folder])
+			}
+			if windows && got[0].Config["windows.sandbox"] != "mxc" {
+				t.Errorf("sandbox %v", got[0].Config["windows.sandbox"])
+			}
+			// The project's trust is given for the thread, and the turn's own hook is the only one trusted.
+			projects, _ := json.Marshal(got[0].Config["projects"])
+			if !strings.Contains(string(projects), "untrusted") {
+				t.Errorf("projects %s", projects)
+			}
+			if state, _ := json.Marshal(got[0].Config["hooks.state"]); string(state) != `{"\u003csession\u003e:pre_tool_use:0:0":{"trusted_hash":"sha256:ours"}}` {
+				t.Errorf("hooks %s", state)
+			}
+		})
+	}
+}
+
+// The thread's own worktree and the images of a message stay open, the rest of the folder closed.
+func TestCodexsOwnFolders(t *testing.T) {
+	c, home := closedHome(t)
+	files := c.codexGrants(true, codexMember{})["filesystem"].(map[string]any)
+	if files[c.Own[1]] != "read" || files[c.Dir] != nil || files[":workspace_roots"] == nil {
+		t.Errorf("files %v", files)
+	}
+	files = c.codexDenies(true, codexMember{})["filesystem"].(map[string]any)
+	if files[filepath.Join(home, ".mimamori")] != "deny" || files[c.Dir] != "write" || files[c.Own[1]] != "read" || files[":root"] != "read" {
+		t.Errorf("denies %v", files)
+	}
+	files = c.codexDenies(false, codexMember{})["filesystem"].(map[string]any)
+	if files[c.Dir] != "read" || files[":workspace_roots"] != nil {
+		t.Errorf("denies %v", files)
+	}
+}
+
+// What leads back into the folder is not given, and what the member lets their sandbox do is kept.
+func TestWhatCodexIsGiven(t *testing.T) {
+	c, home := closedHome(t)
+	linked(t, filepath.Join(home, "back"), filepath.Join(home, ".mimamori"))
+	linked(t, filepath.Join(home, "up"), filepath.Dir(home))
+	linked(t, filepath.Join(home, "aside"), filepath.Join(home, "outside"))
+	var member codexMember
+	raw, _ := json.Marshal(map[string]any{"sandbox_workspace_write": map[string]any{
+		"writable_roots": []string{filepath.Join(home, "outside"), filepath.Join(home, ".mimamori"), home}, "network_access": true, "exclude_slash_tmp": true,
+	}})
+	if err := json.Unmarshal(raw, &member); err != nil {
+		t.Fatal(err)
+	}
+	profile := c.codexGrants(true, member)
+	files := profile["filesystem"].(map[string]any)
+	for _, name := range []string{"back", "up", ".mimamori", ""} {
+		if got := files[filepath.Join(home, name)]; got != nil {
+			t.Errorf("%q is given: %v", name, got)
+		}
+	}
+	if files[filepath.Join(home, "outside")] != "write" || files[":slash_tmp"] != nil || files[":tmpdir"] != "write" || profile["network"] == nil {
+		t.Errorf("the member's own settings are lost: %v", files)
+	}
+	// In "Ask each time" nothing is written, whatever they set.
+	profile = c.codexGrants(false, member)
+	for path, access := range profile["filesystem"].(map[string]any) {
+		if access != "read" {
+			t.Errorf("%s: %v", path, access)
+		}
+	}
+	if profile["network"] != nil {
+		t.Error("the network is on")
+	}
+}
+
+// Codex says what it took: a turn never runs on anything else, on a new thread or one that goes on.
+func TestACodexThatTookOtherPermissionsRunsNothing(t *testing.T) {
+	for _, mode := range []string{"ask", "accept-edits", "accept-all"} {
+		for _, broken := range []string{"reviewer", "policy", "sandbox", "profile", "silent", "old"} {
+			if mode == "accept-all" && (broken == "policy" || broken == "sandbox" || broken == "profile") {
+				// What it is asked for there already.
+				continue
+			}
+			t.Run(mode+" "+broken, func(t *testing.T) {
+				s := newCodexSetup(t)
+				t.Setenv("MIMA_FAKE_CODEX_BROKEN", broken)
+				s.startCodex("hello", mode)
+				if last := lastOf(s.waitTurns(id, 1)); last.Status != StatusFailed || last.Error == nil || *last.Error != codexLoose {
+					t.Errorf("turn %+v", last)
+				}
+				if strings.Contains(methods(s.told()), "turn/start") {
+					t.Error("the turn ran")
+				}
+			})
+		}
+	}
+	s := newCodexSetup(t)
+	s.startCodex("hello", "accept-edits")
+	s.waitTurns(id, 1)
+	t.Setenv("MIMA_FAKE_CODEX_BROKEN", "reviewer")
+	s.m.Send(id, "again", "default", "accept-edits")
+	if last := lastOf(s.waitTurns(id, 2)); last.Error == nil || *last.Error != codexLoose {
+		t.Errorf("a resumed thread: %+v", last)
+	}
+	if got := s.asks("thread/resume"); len(got) != 1 || got[0].Reviewer != "user" || got[0].Profile == s.asks("thread/start")[0].Profile {
+		t.Errorf("resumed %+v", got)
+	}
+}
+
+func TestCodexWithoutTheSandboxForIt(t *testing.T) {
+	second := func(t *testing.T, config, mode string) codexAsked {
+		t.Helper()
+		s := newCodexSetup(t)
+		t.Setenv("MIMA_FAKE_CODEX_BROKEN", "no-mxc")
+		t.Setenv("MIMA_FAKE_CODEX_CONFIG", config)
+		s.startCodex("ask-file", mode)
+		if mode == "ask" || !windows {
+			s.m.Answer(id, s.waitEntry(KindApproval, 1).ID, true, false)
+		}
+		entries := s.waitTurns(id, 1)
+		if texts(entries) != `5 {"decision":"accept"}` {
+			t.Errorf("entries %+v", entries)
+		}
+		got := s.asks("thread/start")
+		if len(got) != 2 {
+			t.Fatalf("asked %+v", got)
+		}
+		return got[1]
+	}
+	if windows {
+		// No sandbox set: Codex asks for each command by itself.
+		if got := second(t, "", "ask"); got.Policy != "on-request" || got.Sandbox != "read-only" || got.Reviewer != "user" || got.Profile != "" {
+			t.Errorf("none set: %+v", got)
+		}
+		// It then goes down to reading only: the edits of the project are let go by mima.
+		t.Setenv("MIMA_FAKE_CODEX_LOWERS", "1")
+		if got := second(t, "", "accept-edits"); got.Policy != "on-request" || got.Sandbox != "workspace-write" {
+			t.Errorf("none set, edits accepted: %+v", got)
+		}
+		t.Setenv("MIMA_FAKE_CODEX_LOWERS", "")
+		// An older one: Codex is told to ask, and an edit of the project still goes ahead where edits are accepted.
+		old := `{"windows":{"sandbox":"unelevated"}}`
+		if got := second(t, old, "accept-edits"); got.Policy != "untrusted" || got.Sandbox != "workspace-write" || got.Reviewer != "user" {
+			t.Errorf("an older one: %+v", got)
+		}
+		if got := second(t, old, "ask"); got.Policy != "untrusted" || got.Sandbox != "read-only" {
+			t.Errorf("an older one: %+v", got)
+		}
+	}
+	s := newCodexSetup(t)
+	t.Setenv("MIMA_FAKE_CODEX_BROKEN", "no-sandbox")
+	s.startCodex("hello", "ask")
+	if last := lastOf(s.waitTurns(id, 1)); last.Error == nil || *last.Error != codexOpen {
+		t.Errorf("no sandbox at all: %+v", last)
+	}
+}
+
+// A change that also moves the file is judged by where it lands too, and nothing goes ahead for a whole folder.
+func TestAnEditIsJudgedByWhereItMovesTheFile(t *testing.T) {
+	var item codexItem
+	if err := json.Unmarshal([]byte(`{"type":"fileChange","changes":[{"path":"a.txt","kind":{"type":"update","move_path":"../.env"},"diff":"SECRET"}]}`), &item); err != nil {
+		t.Fatal(err)
+	}
+	files, diff := codexDiff(item)
+	if !slices.Equal(files, []string{"a.txt", "../.env"}) || strings.Contains(diff, "SECRET") {
+		t.Errorf("files %q, diff %q", files, diff)
+	}
+	if inProject(files, t.TempDir()) {
+		t.Error("a file moved out of the project counts as the project's")
+	}
+}
+
+// With no sandbox, only the hook is left: without it nothing runs.
+func TestCodexWithoutItsHook(t *testing.T) {
+	s := newCodexSetup(t)
+	t.Setenv("MIMA_FAKE_CODEX_BROKEN", "no-hook")
+	s.startCodex("hello", "accept-all")
+	if last := lastOf(s.waitTurns(id, 1)); last.Error == nil || *last.Error != codexNoTry {
+		t.Errorf("accept-all: %+v", last)
+	}
+	s.m.Send(id, "hello", "default", "ask")
+	if last := lastOf(s.waitTurns(id, 2)); last.Status != StatusDone {
+		t.Errorf("the sandbox holds by itself: %+v", last)
+	}
+}
+
+func TestTheMembersTrustOfAProjectIsKept(t *testing.T) {
+	s := newCodexSetup(t)
+	raw, _ := json.Marshal(map[string]any{"projects": map[string]any{strings.ToLower(s.folder): map[string]string{"trust_level": "trusted"}}})
+	if !folded {
+		raw, _ = json.Marshal(map[string]any{"projects": map[string]any{s.folder: map[string]string{"trust_level": "trusted"}}})
+	}
+	t.Setenv("MIMA_FAKE_CODEX_CONFIG", string(raw))
+	s.startCodex("hello", "ask")
+	s.waitTurns(id, 1)
+	if got := s.asks("thread/start")[0].Config["projects"]; got != nil {
+		t.Errorf("projects %v", got)
+	}
+}
+
+// Codex asks about a command or a change that names the folder: it is declined, and the member sees no request.
+func TestCodexIsRefusedTheFolderWithoutAsking(t *testing.T) {
+	s := newCodexSetup(t)
+	s.startCodex("ask-closed", "ask")
+	entries := s.waitTurns(id, 1)
+	if got := texts(entries); got != `4 {"decision":"decline"} 5 {"decision":"decline"}` || strings.Contains(kinds(entries), KindApproval) {
+		t.Errorf("codex heard %s, %s", got, kinds(entries))
+	}
+}

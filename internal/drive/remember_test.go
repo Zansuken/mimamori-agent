@@ -230,7 +230,7 @@ func (f *fakeCodex) forks(line agyLine, experimental bool, answer func(string), 
 	case i < 0:
 		refuse(-32600, "turn not found")
 	default:
-		answer(`{"thread":{"id":"` + opens("codex-", held[:i]) + `"},"model":"gpt-6.3-astra"}`)
+		answer(`{"thread":{"id":"` + opens("codex-", held[:i]) + `"},"model":"gpt-6.3-astra",` + codexTakes(line.Params, os.Getenv("MIMA_FAKE_CODEX_BROKEN")) + `}`)
 	}
 }
 
