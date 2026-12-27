@@ -332,6 +332,23 @@ as they count a terminal one: while your team's Usage is on, its model and token
 session id (decision 0046). A teammate can read a shared thread but not act on it, as xAI's terms keep your
 account to you. Tried on Windows with Grok Build 2.0.25.
 
+A driven agent is kept out of `~/.mimamori`, which holds this machine's tokens and your other threads, in every mode
+(decision 0121). Only its thread's own worktree and attached files are open. It is refused, you are not asked, and the
+turn goes on. A path is judged by where it really goes, links and short names included, and a search that starts above
+the folder counts as reading it. Claude Code, Codex and OpenCode ask `mima closed-gate` before each call; `mima serve`
+answers for Pi, and the gates of Grok and Antigravity refuse by themselves. Nothing is written in your agents' settings.
+
+Each Codex thread also opens with permissions of its own, so its sandbox keeps that folder closed whatever a command
+says, and with you as the one who approves: Codex could approve by itself before. `mima serve` compares what Codex
+reports with what it asked for, and runs nothing if they differ. On Windows that takes the sandbox of an up-to-date
+Windows 11 24H2 or newer; without it Codex asks before nearly every command, and `mima` lets the project's edits go ahead where the
+mode says so.
+
+What this doesn't stop: a command is judged by its text, so one that puts the path together by itself, or runs a script
+that does, gets through wherever nobody is asked and no sandbox holds it. That is "Accept everything" for every agent,
+Claude Code's Plan mode, and a command your own rules always allow. Tried on Windows with Claude Code, Codex, OpenCode
+and Pi; not on macOS or Linux, nor with Antigravity and Grok.
+
 A prompt may carry up to five images (decision 0073). `mima serve` downloads them from Mimamori with the runner token,
 which reads the images of this machine's own threads only, and gives them to the agent on its standard input. `mima`
 keeps them in memory and writes none to disk; the agent keeps them in its own session, as it does the rest of the
