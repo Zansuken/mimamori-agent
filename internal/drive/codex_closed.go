@@ -269,8 +269,30 @@ func codexProjects(ctx context.Context, dir, mode string, member codexMember) ma
 	return projects
 }
 
+// slashTemp is what Codex's `:slash_tmp` stands for.
+var slashTemp = "/tmp"
+
 // codexKept is what Codex keeps from being written at the top of a project.
 var codexKept = []string{".git", ".codex", ".agents"}
+
+// give adds a grant, unless what it opens holds `mima`'s folder or is in it: with no deny beside it, the folder would
+// come with it. Every path a profile grants goes through here.
+func (c closure) give(files map[string]any, path, access string) {
+	if c.whole(path) == elsewhere {
+		files[path] = access
+	}
+}
+
+// temps are the folders Codex's `:tmpdir` may stand for: it reads the environment by itself.
+func temps() []string {
+	all := []string{os.TempDir()}
+	for _, name := range []string{"TMPDIR", "TMP", "TEMP"} {
+		if dir := os.Getenv(name); dir != "" {
+			all = append(all, dir)
+		}
+	}
+	return all
+}
 
 // codexWrites adds to a profile what the mode, and the member's own settings of it, let a command write. beside is what
 // is next to the way to `mima`'s folder.
@@ -281,7 +303,7 @@ func (c closure) codexWrites(files map[string]any, beside []string, write bool, 
 	holds := c.search(c.Dir, c.Dir)
 	if !write {
 		if !holds {
-			files[c.Dir] = "read"
+			c.give(files, c.Dir, "read")
 		}
 		return profile
 	}
@@ -293,7 +315,7 @@ func (c closure) codexWrites(files map[string]any, beside []string, write bool, 
 		for _, path := range beside {
 			if slices.ContainsFunc(lineage(path)[1:], func(at string) bool { return sameName(at, top) }) &&
 				!slices.ContainsFunc(codexKept, func(name string) bool { return strings.EqualFold(name, filepath.Base(path)) }) {
-				files[path] = "write"
+				c.give(files, path, "write")
 			}
 		}
 	} else {
@@ -301,16 +323,17 @@ func (c closure) codexWrites(files map[string]any, beside []string, write bool, 
 		files[":workspace_roots"] = map[string]string{".": "write"}
 	}
 	theirs := member.Write
-	if (theirs == nil || !theirs.NoTemp) && !c.search(os.TempDir(), c.Dir) {
+	reaches := func(dir string) bool { return c.search(dir, c.Dir) }
+	if (theirs == nil || !theirs.NoTemp) && !slices.ContainsFunc(temps(), reaches) {
 		files[":tmpdir"] = "write"
 	}
-	if theirs == nil || !theirs.NoSlash {
+	if (theirs == nil || !theirs.NoSlash) && !reaches(slashTemp) {
 		files[":slash_tmp"] = "write"
 	}
 	if theirs != nil {
 		for _, root := range theirs.Roots {
-			if !c.search(root, c.Dir) {
-				files[root] = "write"
+			if !reaches(root) {
+				c.give(files, root, "write")
 			}
 		}
 		if theirs.Network {
@@ -322,15 +345,16 @@ func (c closure) codexWrites(files map[string]any, beside []string, write bool, 
 
 // codexGrants is a profile that closes nothing by name: it lists what may be read, each entry beside the way to `mima`'s
 // folder and the thread's own. A profile that denies the folder would break Node in the thread's own worktree, and keep
-// in the sandbox each command the member accepts.
+// in the sandbox each command the member accepts. `:minimal` is the system's own folders, by Codex's list.
 func (c closure) codexGrants(write bool, member codexMember) map[string]any {
+	c.look = newLook(time.Hour)
 	files, beside := map[string]any{":minimal": "read"}, c.beside()
 	for _, path := range beside {
-		files[path] = "read"
+		c.give(files, path, "read")
 	}
 	for _, dir := range c.Own {
 		if !sameName(dir, c.Dir) {
-			files[dir] = "read"
+			c.give(files, dir, "read")
 		}
 	}
 	return c.codexWrites(files, beside, write, member)
@@ -339,12 +363,13 @@ func (c closure) codexGrants(write bool, member codexMember) map[string]any {
 // codexDenies is the profile for a system where the other doesn't open: all is read but the folder, the thread's own
 // apart.
 func (c closure) codexDenies(write bool, member codexMember) map[string]any {
+	c.look = newLook(time.Hour)
 	files := map[string]any{":root": "read", credentials.Dir(c.Home): "deny"}
 	for _, dir := range c.Own {
-		files[dir] = "read"
+		c.give(files, dir, "read")
 	}
 	if write && slices.ContainsFunc(c.Own, func(dir string) bool { return sameName(dir, c.Dir) }) {
-		files[c.Dir] = "write"
+		c.give(files, c.Dir, "write")
 	}
 	return c.codexWrites(files, c.beside(), write, member)
 }
@@ -356,7 +381,9 @@ var levels = lineage
 // What leads back to the folder is left out, and so is a file that can't be opened: Windows refuses a whole sandbox for
 // one another program holds.
 func (c closure) beside() []string {
-	c.look = newLook(time.Hour)
+	if c.look == nil {
+		c.look = newLook(time.Hour)
+	}
 	folder := c.knows()
 	var all []string
 	add := func(path string) {

@@ -175,6 +175,74 @@ func TestCodexInAProjectThatHoldsTheFolder(t *testing.T) {
 	}
 }
 
+// Whatever a grant is named by, one that holds the folder is left out: a home under `/tmp`, or a temporary folder above it.
+func TestNoGrantHoldsTheFolder(t *testing.T) {
+	c, home := closedHome(t)
+	c.Dir = filepath.Join(home, "code")
+	outside, up := filepath.Join(home, "outside"), filepath.Dir(home)
+	was := slashTemp
+	t.Cleanup(func() { slashTemp = was })
+	temps := []string{"TMPDIR", "TMP", "TEMP"}
+	profiles := func() map[string]map[string]any {
+		all := map[string]map[string]any{}
+		for name, profile := range map[string]map[string]any{
+			"grants": c.codexGrants(true, codexMember{}), "read": c.codexGrants(false, codexMember{}),
+			"denies": c.codexDenies(true, codexMember{}), "denies, read": c.codexDenies(false, codexMember{}),
+		} {
+			all[name] = profile["filesystem"].(map[string]any)
+		}
+		return all
+	}
+	set := func(folder string) {
+		for _, name := range temps {
+			t.Setenv(name, folder)
+		}
+	}
+	set(outside)
+	slashTemp = outside
+	for name, files := range profiles() {
+		if writes := !strings.HasSuffix(name, "read"); (files[":slash_tmp"] == "write") != writes || (files[":tmpdir"] == "write") != writes {
+			t.Errorf("%s: a temporary folder apart: %v, %v", name, files[":slash_tmp"], files[":tmpdir"])
+		}
+	}
+	// linked is another name of the folder above.
+	link := filepath.Join(outside, "way")
+	linked(t, link, up)
+	for _, held := range []string{up, home, filepath.Join(home, ".mimamori"), filepath.Join(home, ".mimamori", "threads"), link} {
+		slashTemp = held
+		for name, files := range profiles() {
+			if files[":slash_tmp"] != nil {
+				t.Errorf("%s: `/tmp` as %s is given", name, held)
+			}
+		}
+		slashTemp = outside
+		// The system reads one of them, and Codex may read another.
+		for _, one := range temps {
+			t.Setenv(one, held)
+			for name, files := range profiles() {
+				if files[":tmpdir"] != nil {
+					t.Errorf("%s: %s as %s is given", name, one, held)
+				}
+			}
+			t.Setenv(one, outside)
+		}
+	}
+	// What is the thread's own by its name only is not given either.
+	fake := filepath.Join(home, ".mimamori", "files", "ffffffff")
+	linked(t, fake, filepath.Join(home, ".mimamori", "threads"))
+	c.Own = append(c.Own, fake)
+	for name, files := range profiles() {
+		if files[fake] != nil {
+			t.Errorf("%s: a link in the place of the thread's own is given", name)
+		}
+		for path, access := range files {
+			if !strings.HasPrefix(path, ":") && access != "deny" && c.whole(path) != elsewhere {
+				t.Errorf("%s: %s is given: %v", name, path, access)
+			}
+		}
+	}
+}
+
 // Codex says what it took: a turn never runs on anything else, on a new thread or one that goes on.
 func TestACodexThatTookOtherPermissionsRunsNothing(t *testing.T) {
 	for _, mode := range []string{"ask", "accept-edits", "accept-all"} {
