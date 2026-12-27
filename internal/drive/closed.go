@@ -35,12 +35,24 @@ type closure struct {
 	Dir string `json:"dir"`
 	// Own are the thread's folders in there.
 	Own []string `json:"own"`
+	// Moves is the argument the agent's command tool takes the folder to run in from, if it has one.
+	Moves string `json:"moves,omitempty"`
 	// look is what was read of the disk for this call.
 	look *look
 }
 
 func (m *Manager) closure(t *thread, dir string) closure {
 	return closure{Home: m.opts.Home, Dir: dir, Own: []string{m.treeOf(t.id), m.filesDir(t.id)}}
+}
+
+// movers are the agents whose command tool runs in a folder it is given. Codex tells its hook that folder as the call's
+// own; the others ignore such an argument or refuse it, and Grok Build's was not seen.
+var movers = map[string]string{AgentOpenCode: "workdir", AgentAntigravity: "Cwd"}
+
+// moving is the closure for an agent's gate.
+func (c closure) moving(agent string) closure {
+	c.Moves = movers[agent]
+	return c
 }
 
 // zone is where a path is, from the folder's side.

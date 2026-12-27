@@ -1137,9 +1137,24 @@ var (
 	// codeKeys hold what a tool that isn't known here may run.
 	codeKeys   = []string{"code", "expression", "javascript", "js", "python", "shell", "function", "program"}
 	folderKeys = []string{"cwd", "workdir", "workingdirectory", "workingdir"}
-	// searchTools read whole folders, the one the turn runs in when none is said.
-	searchTools = []string{"grep", "glob", "list", "ls", "find", "list_dir", "grep_search", "file_search", "find_by_name", "codebase_search"}
-	searching   = regexp.MustCompile(`(?i)search|find|list|tree|grep|glob`)
+	// movedTools are the command tools that run in the folder closure.Moves names.
+	movedTools = []string{"bash", "run_command"}
+	// searchTools read whole folders, the one the turn runs in when none is said. Each has the arguments it takes that
+	// folder from, spelt as the tool spells them: another spelling is one it doesn't know, and most ignore those.
+	searchTools = map[string][]string{
+		"grep": {"path"}, "glob": {"path"}, "find": {"path"}, "ls": {"path"}, "list": {"path"},
+		"list_dir": {"target_directory", "DirectoryPath"}, "glob_file_search": {"target_directory"},
+		"grep_search": {"SearchPath"}, "find_by_name": {"SearchDirectory"}, "codebase_search": {"TargetDirectories"}, "file_search": nil,
+	}
+	// nameTools look for names: what they look for is a path's pattern.
+	nameTools = []string{"glob", "find", "find_by_name", "glob_file_search", "file_search"}
+	// filterKeys narrow a search by names, and searchWords hold no name. Both as wordKeys are written.
+	filterKeys  = []string{"include", "includes", "glob", "globs"}
+	searchWords = []string{
+		"pattern", "query", "outputmode", "type", "sort", "sortby", "extensions", "exclude", "excludes", "description", "explanation",
+		"instruction", "toolaction", "toolsummary",
+	}
+	searching = regexp.MustCompile(`(?i)search|find|list|tree|grep|glob`)
 )
 
 func keyName(key string) string {
@@ -1149,19 +1164,108 @@ func keyName(key string) string {
 // call says whether a tool's call reaches the closed part, by the names its arguments hold.
 func (c closure) call(tool string, input map[string]any, cwd string) bool {
 	c = c.looking()
-	tool = strings.ToLower(tool)
-	known, searches := slices.Contains(ownTools, tool), slices.Contains(searchTools, tool)
-	deep := searches || !known && searching.MatchString(tool)
+	from := []string{cwd}
 	for key, value := range input {
-		if folder, ok := value.(string); ok && folder != "" && slices.Contains(folderKeys, keyName(key)) {
-			if c.path(folder, cwd) {
-				return true
+		folder, ok := value.(string)
+		if !ok || strings.TrimSpace(folder) == "" || !slices.Contains(folderKeys, keyName(key)) {
+			continue
+		}
+		if c.path(folder, cwd) {
+			return true
+		}
+		if key == c.Moves && slices.Contains(movedTools, strings.ToLower(tool)) {
+			from[0] = c.from(folder, cwd)
+			continue
+		}
+		// Most tools ignore an argument they don't know: the call is judged from both folders.
+		from = append(from, c.from(folder, cwd))
+	}
+	return slices.ContainsFunc(from, func(at string) bool { return c.callFrom(strings.ToLower(tool), input, at) })
+}
+
+func (c closure) callFrom(tool string, input map[string]any, cwd string) bool {
+	if own, ok := searchTools[tool]; ok {
+		return c.searchCall(tool, own, input, cwd)
+	}
+	return c.holds(tool, input, cwd, !slices.Contains(ownTools, tool) && searching.MatchString(tool))
+}
+
+// searchCall judges a search: where it starts, then what it looks for there. own are the arguments that say where. The
+// folder the call runs in is judged too when none says it, when several do, or when there is an argument that isn't
+// known here, which may be one.
+func (c closure) searchCall(tool string, own []string, input map[string]any, cwd string) bool {
+	var starts, filters []string
+	rest := map[string]any{}
+	for key, value := range input {
+		texts, plain := textsOf(value), keyName(key)
+		switch value.(type) {
+		case nil, bool, float64:
+			// How a search shows what it finds.
+			if !slices.Contains(own, key) {
+				continue
 			}
-			cwd = c.from(folder, cwd)
+		}
+		switch {
+		case slices.Contains(own, key) && texts != nil:
+			for _, text := range texts {
+				if strings.TrimSpace(text) != "" {
+					starts = append(starts, text)
+				}
+			}
+		case slices.Contains(filterKeys, plain) && texts != nil,
+			slices.Contains(nameTools, tool) && slices.Contains([]string{"pattern", "globpattern", "query"}, plain) && texts != nil:
+			for _, text := range texts {
+				if text = strings.TrimPrefix(text, "!"); text != "" {
+					filters = append(filters, text)
+				}
+			}
+		case !slices.Contains(searchWords, plain) || texts == nil:
+			rest[key] = value
 		}
 	}
-	started, pattern := "", ""
-	var filters []string
+	if len(rest) > 0 && c.holds(tool, rest, cwd, true) {
+		return true
+	}
+	from := make([]string, 0, len(starts)+1)
+	for _, start := range starts {
+		if trimmed := strings.TrimSpace(start); c.search(start, cwd) || c.search(trimmed, cwd) {
+			return true
+		}
+		from = append(from, c.from(start, cwd))
+	}
+	if len(starts) != 1 || len(rest) > 0 {
+		if c.search("", cwd) {
+			return true
+		}
+		from = append(from, cwd)
+	}
+	return slices.ContainsFunc(filters, func(filter string) bool {
+		return slices.ContainsFunc(from, func(at string) bool { return c.path(filter, at) })
+	})
+}
+
+// textsOf is an argument's text, or its list of them. Nil when it holds anything else.
+func textsOf(value any) []string {
+	switch value := value.(type) {
+	case string:
+		return []string{value}
+	case []any:
+		all := make([]string, 0, len(value))
+		for _, item := range value {
+			text, ok := item.(string)
+			if !ok {
+				return nil
+			}
+			all = append(all, text)
+		}
+		return all
+	}
+	return nil
+}
+
+// holds says whether an argument names the closed part, or is a command that reaches it. deep: a folder above it counts.
+func (c closure) holds(tool string, input map[string]any, cwd string, deep bool) bool {
+	known := slices.Contains(ownTools, tool)
 	name := func(value string) bool {
 		// Some tools trim the name they are given.
 		trimmed := strings.TrimSpace(value)
@@ -1174,8 +1278,8 @@ func (c closure) call(tool string, input map[string]any, cwd string) bool {
 		case string:
 			if files := patched.FindAllStringSubmatch(value, -1); files != nil && !slices.Contains(wordKeys, key) {
 				closed := slices.ContainsFunc(files, func(file []string) bool { return name(file[1]) })
-				// A patch's own text is not a command, unless the tool would run it.
-				if closed || !slices.Contains(commandKeys, key) || tool == "apply_patch" || tool == "patch" {
+				// Only what a patch tool is given is a patch. Elsewhere it may be a command, or a name that looks like one.
+				if closed || tool == "apply_patch" || tool == "patch" {
 					return closed
 				}
 			}
@@ -1188,16 +1292,6 @@ func (c closure) call(tool string, input map[string]any, cwd string) bool {
 				// An address may be this disk's.
 				at := strings.Index(strings.ToLower(value), "file:")
 				return key == "url" && at >= 0 && name(value[at:])
-			case searches && (key == "include" || key == "glob") && value != "":
-				filters = append(filters, strings.TrimPrefix(value, "!"))
-				return false
-			case searches && (key == "pattern" || key == "type"):
-				if key == "pattern" && (tool == "glob" || tool == "find" || tool == "find_by_name") {
-					pattern = value
-				}
-				return false
-			case searches && value != "":
-				started = value
 			}
 			return name(value)
 		case []any:
@@ -1225,22 +1319,7 @@ func (c closure) call(tool string, input map[string]any, cwd string) bool {
 		}
 		return false
 	}
-	if read("", input) {
-		return true
-	}
-	if !searches {
-		return false
-	}
-	if c.search(started, cwd) {
-		return true
-	}
-	if started != "" {
-		cwd = c.from(started, cwd)
-	}
-	if pattern != "" {
-		filters = append(filters, pattern)
-	}
-	return slices.ContainsFunc(filters, func(filter string) bool { return c.path(filter, cwd) })
+	return read("", input)
 }
 
 // words judges a command that is given as its words.

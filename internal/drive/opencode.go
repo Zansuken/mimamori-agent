@@ -220,7 +220,7 @@ func (d openCode) prepare(ctx context.Context, t *thread, path, dir string, msg 
 	if err != nil {
 		return failed("OPENCODE_CONFIG_CONTENT", errors.New("not JSON"))
 	}
-	gate, err := openCodeGateSettings(mode, mark, run.loaded, settings.mcpPrefixes(), msg.tools.openCodeTools(), m.closure(t, dir))
+	gate, err := openCodeGateSettings(mode, mark, run.loaded, settings.mcpPrefixes(), msg.tools.openCodeTools(), m.closure(t, dir).moving(AgentOpenCode))
 	if err != nil {
 		return failed("the gate", err)
 	}
