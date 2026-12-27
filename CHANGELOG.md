@@ -16,6 +16,19 @@ What each `mima` release changes in what leaves the machine, and how it behaves.
     Everyone, Users, Authenticated Users, Guests or Anonymous in, `mima` closes the folder to them, and Codex may not be
     able to read a file there.
   - Nothing new leaves your machine.
+- **A project's setup and other commands (MIM-166, decision 0123).** A project can have one setup command and up to five
+  others, written on its page in Mimamori. `mima serve` runs one only once you agreed to its exact text for that project on
+  this machine. It keeps your agreements in `~/.mimamori/commands/agreed.json` and checks them itself, whatever Mimamori
+  says. A changed text asks again.
+  - The setup runs once in each new worktree, before the agent, 15 minutes at most, never in the project folder. If it
+    fails, the agent starts with the end of the masked output in its message.
+  - The others start from a thread, by its owner, 8 hours at most. They end when you stop them, when the thread is archived
+    or deleted, before its worktree is cleaned up, when driving is turned off and when `mima serve` stops. Ending one ends
+    everything it started. After a crash, the next `mima serve` ends what was left.
+  - They get your environment without `mima`'s tokens or any `MIMAMORI_` variable, and the agent has no way to reach them.
+  - New on the wire, in a project with commands only: of each command's last run in a thread, its text, where it ran, how
+    it ended, when, its exit code and its last 200 lines, masked. An update of `mima` waits for a running command.
+  - Tried on Windows. Its tests also pass on Linux. Not tried on macOS.
 - **Driven agents are kept out of Mimamori's own folder (MIM-202, decision 0121).** `~/.mimamori` holds this machine's
   tokens and your other threads' files, and Codex and Pi could read it without asking, as could any agent in "Accept
   everything". A driven agent is now refused all of it but its thread's own worktree and attached files, in every mode,

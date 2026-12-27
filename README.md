@@ -184,6 +184,19 @@ under `refs/mimamori/` and never pushed. Once the thread is archived, deleted or
 removed, with the files Git ignores there, unless it holds uncommitted changes or commits that are neither on a remote,
 nor on the base, nor in a merged pull request. Its branch always stays.
 
+A project can have a setup command and up to five others, written on its page in Mimamori (decision 0123). `mima` runs
+one only after you agreed, in Mimamori, to its exact text for this project's folder on this machine. It keeps that in
+`~/.mimamori/commands/agreed.json` and checks it itself: one character of difference, a missing entry or a file it can't
+read, and it runs nothing and asks. Delete an entry, or the file, to be asked again. The setup runs once in each new
+worktree before the agent, 15 minutes at most, never in the project folder; if it fails, the agent gets the end of its
+output with your message, masked and marked as data. The others run when you start them, 8 hours at most, and end with the
+thread, its worktree, driving or `mima serve`. Ending one ends every process it started: a job object on Windows, the
+session and the processes seen under it on macOS and Linux, where a program that detaches itself on purpose can get away.
+After a crash, the next `mima serve` ends what the last one had started, by process number and start time. A command gets
+your environment without `mima`'s tokens or any `MIMAMORI_` variable. Mimamori receives the last run of each: its text,
+how it ended, when, and its last 200 lines, masked. The agent has no way to start, stop, change or read them. Not tried on
+macOS.
+
 On your order in Mimamori, `mima serve` ships a worktree: `git add -A` and a commit, a push of the thread's branch, then
 `gh pr create` when the remote is on GitHub. It runs your own `git` and `gh`, signed in as you, with the repository's
 hooks, and never asks for or sends a credential. It never forces a push and never pushes another branch. It stops at the
