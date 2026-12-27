@@ -63,7 +63,9 @@ func ruledAgents() []ruledAgent {
 						opened = string(line.Params)
 					}
 				}
-				return strings.Contains(opened, `"sandbox":"read-only"`)
+				// Permissions of its own, with nothing in them it may write (decision 0121).
+				return strings.Contains(opened, `"approvalPolicy":"on-request"`) && strings.Contains(opened, `"permissions":"mima-`) &&
+					!strings.Contains(opened, `"write"`)
 			}},
 		{AgentAntigravity, newAgySetup, func(o *Options) *func() (string, error) { return &o.Antigravity },
 			(*setup).start, true, "ask", "accept-edits", nil},
