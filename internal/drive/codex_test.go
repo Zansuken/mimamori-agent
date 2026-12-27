@@ -248,6 +248,8 @@ func (f *fakeCodex) play(scenario string) bool {
 		f.item("started", `{"type":"commandExecution","id":"c1","command":"sleep 6","cwd":"/x","status":"inProgress","commandActions":[]}`)
 		until(f.record + ".end")
 		f.completed("completed", "")
+	case "tokens":
+		f.tokens()
 	case "reply":
 		f.item("started", `{"type":"reasoning","id":"r1","summary":["SECRET-THOUGHT"],"content":[]}`)
 		f.message("Reading the config.")

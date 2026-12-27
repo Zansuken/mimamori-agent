@@ -258,6 +258,8 @@ func (f *fakeAgy) play(scenario string) string {
 		inside = "/" + inside
 	}
 	switch scenario {
+	case "tokens":
+		f.tokens()
 	case "reply":
 		f.update(`{"sessionUpdate":"agent_thought_chunk","content":{"type":"text","text":"SECRET-THOUGHT"}}`)
 		f.text("step-1", "Reading ")

@@ -229,6 +229,8 @@ func (f *fakeGrok) play(scenario string) string {
 		return said
 	}
 	switch scenario {
+	case "tokens":
+		f.tokens()
 	case "reply", "mimamori-check":
 		f.update(`{"sessionUpdate":"agent_thought_chunk","content":{"type":"text","text":"SECRET-THOUGHT"}}`)
 		f.text("Reading ")

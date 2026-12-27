@@ -179,6 +179,8 @@ func playClaude(dir, prompt string, stdin *bufio.Reader) int {
 		return playLate(prompt, stdin)
 	case "steered", "lastwords", "deaf", "drop", "waits", "limited-steered":
 		return playSteer(prompt, stdin)
+	case "tokens":
+		return claudeTokens()
 	case "reply":
 		say(`{"type":"system","subtype":"init","session_id":"x","tools":["Read"]}`)
 		say(`{"type":"system","subtype":"hook_response","output":"HOOK SAYS SECRET-HOOK"}`)

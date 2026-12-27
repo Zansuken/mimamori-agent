@@ -371,6 +371,8 @@ func (f *fakeOpenCode) play(scenario string) string {
 	}
 	env := filepath.Join(f.dir, ".env")
 	switch scenario {
+	case "tokens":
+		f.tokens()
 	case "reply":
 		f.update(`{"sessionUpdate":"agent_thought_chunk","messageId":"m1","content":{"type":"text","text":"SECRET-THOUGHT"}}`)
 		f.text("m1", "Reading ")

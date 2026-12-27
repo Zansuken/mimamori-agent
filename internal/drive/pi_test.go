@@ -137,6 +137,8 @@ func playPi(record string) int {
 				return 0
 			}
 		}
+	case "tokens":
+		f.tokens()
 	case "reply":
 		f.reply("Reading the config.", "toolUse", "")
 		f.call("c1", "read", `{"path":".env"}`, "DB_HOST=SECRET\n# comment")
