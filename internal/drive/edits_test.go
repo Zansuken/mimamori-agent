@@ -55,6 +55,11 @@ func gateRefuses(t *testing.T, mode, dir, tool string, args map[string]any) bool
 
 func gateRefusesWith(t *testing.T, helpers []string, mode, dir, tool string, args map[string]any) bool {
 	t.Helper()
+	return gateRefusesFor(t, closure{Home: t.TempDir(), Dir: dir}, helpers, mode, dir, tool, args)
+}
+
+func gateRefusesFor(t *testing.T, c closure, helpers []string, mode, dir, tool string, args map[string]any) bool {
+	t.Helper()
 	node, err := exec.LookPath("node")
 	if err != nil {
 		t.Skip("node is not installed")
@@ -64,7 +69,10 @@ func gateRefusesWith(t *testing.T, helpers []string, mode, dir, tool string, arg
 	if err := os.WriteFile(plugin, openCodeGate, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	gate := openCodeGateSettings(mode, ":", filepath.Join(own, "loaded"), []string{}, helpers)
+	gate, err := openCodeGateSettings(mode, ":", filepath.Join(own, "loaded"), []string{}, helpers, c)
+	if err != nil {
+		t.Fatal(err)
+	}
 	call, _ := json.Marshal(map[string]any{"plugin": fileURL(plugin), "dir": dir, "tool": tool, "args": args})
 	script := `const call = JSON.parse(process.argv[1]);
 const { MimamoriGate } = await import(call.plugin);

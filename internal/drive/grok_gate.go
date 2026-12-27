@@ -20,6 +20,8 @@ const grokCheck = "mimamori-check "
 type grokGate struct {
 	Mode string `json:"mode"`
 	Word string `json:"word"`
+	// Closed is what no mode opens (decision 0121).
+	Closed closure `json:"closed"`
 }
 
 // grokFree are the tools that only read or list, which Grok's own rules hold: by the names its hooks and its ACP
@@ -52,8 +54,11 @@ func GrokGate(env string, in io.Reader, out io.Writer) int {
 		Event  string `json:"hook_event_name"`
 		Prompt string `json:"prompt"`
 		Tool   string `json:"toolName"`
+		// Input and Dir are what the tool is called with, and from where.
+		Input json.RawMessage `json:"toolInput"`
+		Dir   string          `json:"cwd"`
 	}
-	if json.Unmarshal([]byte(env), &gate) != nil || !oneOf(gate.Mode, grokModes) ||
+	if json.Unmarshal([]byte(env), &gate) != nil || !oneOf(gate.Mode, grokModes) || gate.Closed.Home == "" ||
 		json.NewDecoder(io.LimitReader(in, 16<<20)).Decode(&call) != nil {
 		return 2
 	}
@@ -78,6 +83,10 @@ func GrokGate(env string, in io.Reader, out io.Writer) int {
 		switch {
 		case slices.Contains(grokRefused, call.Tool):
 			return decide("deny", grokNoHere)
+		case len(call.Input) == 0:
+			return decide("deny", closedNoRead)
+		case gate.Closed.refuses(call.Tool, call.Input, call.Dir):
+			return decide("deny", closedWhy)
 		case slices.Contains(grokFree, call.Tool):
 			return 0
 		case gate.Mode == "plan":

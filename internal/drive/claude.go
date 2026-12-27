@@ -41,7 +41,12 @@ func (d claude) turn(t *thread, msg message, dir string) (string, string) {
 		// to start with it as root.
 		args = append(args, "--allow-dangerously-skip-permissions")
 	}
-	args = append(args, m.claudeSettings(t.id, st.Path)...)
+	settings, err := m.claudeSettings(t.id, st.Path, m.closure(t, dir))
+	if err != nil {
+		m.opts.Log("thread %s: its settings were not written: %v", t.id, err)
+		return StatusFailed, notClosed
+	}
+	args = append(args, settings...)
 	if msg.tools != nil {
 		// Beside the member's own servers, for this process only. Its tools ask nobody (decision 0113).
 		args = append(args, "--mcp-config", msg.tools.file, "--allowedTools", strings.Join(msg.tools.mcpTools(), ","))

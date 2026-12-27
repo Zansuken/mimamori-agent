@@ -2,6 +2,7 @@ package drive
 
 import (
 	"encoding/json"
+	"path/filepath"
 	"strings"
 	"testing"
 )
@@ -16,7 +17,11 @@ func TestTheGrokGate(t *testing.T) {
 		raw, _ := json.Marshal(map[string]string{"hookEventName": "user_prompt_submit", "hook_event_name": "UserPromptSubmit", "prompt": text})
 		return string(raw)
 	}
-	gate := func(mode string) string { return `{"mode":"` + mode + `","word":"w0rd"}` }
+	home, _ := json.Marshal(filepath.Join(t.TempDir(), "home"))
+	dir, _ := json.Marshal(t.TempDir())
+	gate := func(mode string) string {
+		return `{"mode":"` + mode + `","word":"w0rd","closed":{"home":` + string(home) + `,"dir":` + string(dir) + `}}`
+	}
 	decision := func(out string) string {
 		var v struct {
 			Decision string `json:"decision"`

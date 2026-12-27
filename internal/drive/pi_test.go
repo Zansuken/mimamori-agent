@@ -142,6 +142,10 @@ func playPi(record string) int {
 		f.call("c1", "read", `{"path":".env"}`, "DB_HOST=SECRET\n# comment")
 		answer := f.call("c2", "bash", `{"command":"pnpm test\necho done"}`, "token "+ghToken+"\nok")
 		f.reply("Tests: "+answer+".", "stop", "")
+	case "reads":
+		// The file its prompt names.
+		_, file, _ := strings.Cut(text, " ")
+		f.reply("Read: "+f.call("c1", "read", `{"path":`+quote(file)+`}`, "SECRET"), "stop", "")
 	case "edit":
 		inside := f.call("c1", "write", `{"path":"src/a.ts","content":"x"}`, "written")
 		outside := f.call("c2", "edit", `{"path":"../other/b.ts","edits":[]}`, "edited")

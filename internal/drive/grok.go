@@ -183,7 +183,7 @@ func (d grok) turn(t *thread, msg message, dir string) (string, string) {
 	var raw [12]byte
 	_, _ = rand.Read(raw[:])
 	word := hex.EncodeToString(raw[:])
-	gate, _ := json.Marshal(grokGate{Mode: msg.mode, Word: word})
+	gate, _ := json.Marshal(grokGate{Mode: msg.mode, Word: word, Closed: m.closure(t, dir)})
 
 	cmd := exec.Command(path, "agent", "--no-leader", "--plugin-dir", plugin, "stdio")
 	cmd.Dir, cmd.Env = dir, grokEnv(GrokGateEnv+"="+string(gate), ThreadEnv+"="+t.id)

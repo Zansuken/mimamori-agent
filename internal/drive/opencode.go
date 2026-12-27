@@ -220,7 +220,10 @@ func (d openCode) prepare(ctx context.Context, t *thread, path, dir string, msg 
 	if err != nil {
 		return failed("OPENCODE_CONFIG_CONTENT", errors.New("not JSON"))
 	}
-	gate := openCodeGateSettings(mode, mark, run.loaded, settings.mcpPrefixes(), msg.tools.openCodeTools())
+	gate, err := openCodeGateSettings(mode, mark, run.loaded, settings.mcpPrefixes(), msg.tools.openCodeTools(), m.closure(t, dir))
+	if err != nil {
+		return failed("the gate", err)
+	}
 	run.env = openCodeEnv("OPENCODE_CONFIG_CONTENT="+content, "MIMA_OPENCODE_GATE="+string(gate), ThreadEnv+"="+t.id)
 
 	out, err = openCodeSays(ctx, path, dir, run.env, "debug", "agent", run.agent)
@@ -241,9 +244,15 @@ func (d openCode) prepare(ctx context.Context, t *thread, path, dir string, msg 
 }
 
 // openCodeGateSettings is MIMA_OPENCODE_GATE, what the plugin goes by.
-func openCodeGateSettings(mode, mark, loaded string, mcp, helpers []string) []byte {
-	raw, _ := json.Marshal(map[string]any{"mode": mode, "mark": mark, "loaded": loaded, "mcp": mcp, "helpers": helpers, "own": agentOwn})
-	return raw
+func openCodeGateSettings(mode, mark, loaded string, mcp, helpers []string, c closure) ([]byte, error) {
+	program, err := os.Executable()
+	if err != nil {
+		return nil, err
+	}
+	return json.Marshal(map[string]any{
+		"mode": mode, "mark": mark, "loaded": loaded, "mcp": mcp, "helpers": helpers, "own": agentOwn,
+		"closed": []string{program, "closed-gate", c.word()},
+	})
 }
 
 // holds says whether the rules OpenCode shows are no looser than the mode's, with what the member's own (theirs)

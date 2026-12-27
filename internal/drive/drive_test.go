@@ -23,6 +23,9 @@ import (
 // The test binary stands for `claude` when MIMA_FAKE_CLAUDE names a file: it records its arguments, folder and prompt
 // there, then plays the scenario its prompt's first word names.
 func TestMain(m *testing.M) {
+	if len(os.Args) == 3 && os.Args[1] == "closed-gate" {
+		os.Exit(ClosedGate(os.Args[2], os.Stdin, os.Stdout, os.Stderr))
+	}
 	switch os.Getenv("MIMA_FAKE_ROLE") {
 	case "middle":
 		// As Git Bash does: start the command, then leave it behind, so its parent is gone.

@@ -27,6 +27,8 @@ const (
 	// piAsk starts the title of the select our extension opens for a call.
 	piAsk   = "mimamori:approval "
 	piAllow = "allow"
+	// piClosed starts mima's own refusal, whose reason follows for the model.
+	piClosed = "closed:"
 )
 
 //go:embed pi/mimamori.ts
@@ -616,6 +618,11 @@ func (p *piTurn) dialog(r piRecord) {
 			return
 		}
 		ours := slices.Contains(p.tools, call.Tool)
+		if !ours && p.m.closure(t, p.dir).refuses(call.Tool, call.Input, p.dir) {
+			// Before the mode, in every one (decision 0121).
+			t.stdin.send(piLine(map[string]any{"type": "extension_ui_response", "id": json.RawMessage(a.rpc), "value": piClosed + closedWhy}))
+			return
+		}
 		if ours || piGoesAhead(t.mode, call.Tool, piArgPath(call.Input), p.dir, p.m.opts.Home) {
 			t.stdin.send(piLine(map[string]any{"type": "extension_ui_response", "id": json.RawMessage(a.rpc), "value": piAllow}))
 			return

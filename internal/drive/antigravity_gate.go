@@ -29,6 +29,8 @@ type agyGate struct {
 	Word string `json:"word"`
 	// Answer is what the gate ends the check with. The model is never told it, so it can't answer in the gate's place.
 	Answer string `json:"answer"`
+	// Closed is what no mode opens (decision 0121).
+	Closed closure `json:"closed"`
 }
 
 // AntigravityCheck is the start of the check a turn's prompt carries, from its environment, or "" outside one.
@@ -174,7 +176,7 @@ func AntigravityGate(env, event string, in io.Reader, out io.Writer) int {
 			Args map[string]any `json:"args"`
 		} `json:"toolCall"`
 	}
-	read := json.Unmarshal([]byte(env), &gate) == nil && gate.Dir != "" && gate.Word != "" &&
+	read := json.Unmarshal([]byte(env), &gate) == nil && gate.Dir != "" && gate.Word != "" && gate.Closed.Home != "" &&
 		json.NewDecoder(io.LimitReader(in, 16<<20)).Decode(&input) == nil
 	switch event {
 	case "PreInvocation":
@@ -189,6 +191,8 @@ func AntigravityGate(env, event string, in io.Reader, out io.Writer) int {
 		switch {
 		case !read || input.Call.Name == "":
 			return say(map[string]string{"decision": "deny", "reason": agyNoRead})
+		case gate.Closed.call(input.Call.Name, input.Call.Args, gate.Dir):
+			return say(map[string]string{"decision": "deny", "reason": closedWhy})
 		case agyGuarded(input.Call.Name, input.Call.Args, gate.Dir):
 			return say(map[string]string{"decision": "force_ask", "reason": agyAsks})
 		}

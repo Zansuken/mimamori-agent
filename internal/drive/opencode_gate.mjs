@@ -1,6 +1,8 @@
 // mimamori: loaded by the `opencode acp` that `mima serve` starts for a thread, and by no other (decision 0107).
 // OpenCode asks for a shell call only for what its parser takes for a command, and a tool of one's own asks nothing:
-// this adds a command that does nothing to every shell call, and refuses the tools nobody could be asked about.
+// this adds a command that does nothing to every shell call, and refuses the tools nobody could be asked about. It also
+// asks `mima` whether a call reaches Mimamori's own files, in every mode (decision 0121).
+import { spawnSync } from "node:child_process";
 import { lstatSync, realpathSync, writeFileSync } from "node:fs";
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 
@@ -80,9 +82,20 @@ export const MimamoriGate = async ({ directory, worktree } = {}) => {
 		return [...quiet, ...moved].some(astray);
 	};
 
+	// Why `mima` refuses a call, or nothing. A check that fails refuses.
+	const closed = (tool, args) => {
+		const [program, ...words] = gate.closed;
+		const call = JSON.stringify({ tool_name: tool, tool_input: args ?? {}, cwd: directory });
+		const said = spawnSync(program, words, { input: call, encoding: "utf8", timeout: 20000, windowsHide: true });
+		if (said.status !== 0) return "Mimamori couldn't check this call, so it doesn't run.";
+		return said.stdout ? JSON.parse(said.stdout).hookSpecificOutput.permissionDecisionReason : null;
+	};
+
 	return {
 		"tool.execute.before": async (input, output) => {
 			if (refused(input.tool)) throw new Error("Mimamori refuses this tool: it cannot ask anyone about it.");
+			const why = closed(input.tool, output.args);
+			if (why) throw new Error(why);
 			if (gate.mode === "accept-edits" && editing.includes(input.tool) && hidden(output.args))
 				throw new Error("Mimamori refuses this edit: its way leads somewhere the member must be asked about. Name the real file.");
 			if (input.tool !== "bash" || !asking) return;

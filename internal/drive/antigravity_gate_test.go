@@ -16,7 +16,7 @@ func agyGateRun(env, event, input string) (string, int) {
 }
 
 func agyGateEnv(dir string) string {
-	raw, _ := json.Marshal(agyGate{Dir: dir, Word: "w0rd", Answer: "4nsw3r"})
+	raw, _ := json.Marshal(agyGate{Dir: dir, Word: "w0rd", Answer: "4nsw3r", Closed: closure{Home: filepath.Join(dir, "home"), Dir: dir}})
 	return string(raw)
 }
 

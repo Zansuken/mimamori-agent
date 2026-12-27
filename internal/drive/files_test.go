@@ -438,8 +438,8 @@ func TestClaudeSettingsKeepWhatTheFolderHas(t *testing.T) {
 	if err := os.WriteFile(path, []byte(theirs), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	args := s.m.claudeSettings(id, "~/code/api")
-	if len(args) != 2 || args[1] == path {
+	args, err := s.m.claudeSettings(id, "~/code/api", closure{Home: s.m.opts.Home, Dir: s.m.opts.Home})
+	if err != nil || len(args) != 2 || args[1] == path {
 		t.Fatalf("args %q", args)
 	}
 	raw, err := os.ReadFile(args[1])
@@ -456,7 +456,7 @@ func TestClaudeSettingsKeepWhatTheFolderHas(t *testing.T) {
 	if err := json.Unmarshal(raw, &got); err != nil {
 		t.Fatal(err)
 	}
-	if got.Model != "sonnet" || len(got.Permissions.Deny) != 1 || got.Permissions.Allow[0] != "Bash(pnpm test *)" || len(got.Permissions.Allow) < 2 {
+	if got.Model != "sonnet" || len(got.Permissions.Deny) == 0 || got.Permissions.Deny[0] != "Read(//c/secret/**)" || got.Permissions.Allow[0] != "Bash(pnpm test *)" || len(got.Permissions.Allow) < 2 {
 		t.Errorf("settings %s", raw)
 	}
 	if after, _ := os.ReadFile(path); string(after) != theirs {
