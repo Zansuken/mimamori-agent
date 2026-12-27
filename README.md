@@ -137,9 +137,10 @@ token. `mima serve disable` stops and removes the service and the token. Turning
 revokes the token at once: the service deletes it and stops. Neither `mima install` nor an update ever enables it, and
 the hook neither knows nor waits on it.
 
-When Claude Code needs your go-ahead in a driven thread (a hook or a rule that asks, a command in Plan mode), the
-request shows in the thread with Approve and Deny, and waits: only your answer lets it go ahead (decision 0075). Its own
-questions and its plans wait there for your answer too (decision 0076).
+When Claude Code needs your go-ahead in a driven thread (a hook or a rule that asks), the request shows in the thread with
+Approve and Deny, and waits: only your answer lets it go ahead (decision 0075). Its own questions and its plans wait there
+for your answer too (decision 0076). In Plan mode, Claude Code may run a command without asking, even one that changes
+files, such as a build.
 
 On each connection, and when you open New thread, at most once a minute, the service tells Mimamori which agents this machine
 can drive (decision 0079): for Claude Code, Codex, Antigravity, Pi, OpenCode and Grok, whether it is installed, its version,
