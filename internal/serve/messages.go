@@ -120,6 +120,12 @@ type Command struct {
 	// Resume is a thread-resume's order, and ResumeGo the answer a thread-resume-go brings (decision 0115).
 	Resume   drive.ResumeOrder
 	ResumeGo drive.ResumeGo
+	// Setup is what a thread-setup says the project's is, empty for none, and Claim the question it answers. Run is a
+	// thread-run's order, and RunAnswer a thread-run-answer's (decision 0123).
+	Claim     string
+	Setup     drive.CommandTexts
+	Run       drive.RunOrder
+	RunAnswer drive.RunAnswer
 }
 
 // maxProjectID bounds a project's id, as the server does.
@@ -182,6 +188,14 @@ func ParseCommand(text string) (Command, error) {
 		return parseHelperAnswer(text)
 	case "thread-helper-go":
 		return parseHelperGo(text)
+	case "thread-setup":
+		return parseSetup(text)
+	case "thread-run":
+		return parseRun(text)
+	case "thread-run-answer":
+		return parseRunAnswer(text)
+	case "thread-runs-ack":
+		return parseRunsAck(text)
 	case "skills-list":
 		return parseSkillsCommand(text)
 	}

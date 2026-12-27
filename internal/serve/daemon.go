@@ -129,7 +129,8 @@ func Run(ctx context.Context, opts Options) error {
 			}
 			return paths
 		},
-		Log: opts.Log,
+		Project: func(path string) string { return projectAt(LoadLinks(home), path) },
+		Log:     opts.Log,
 	})
 	if err != nil {
 		return err
@@ -392,6 +393,7 @@ func session(ctx context.Context, opts Options, api, token string, threads *driv
 	}
 	// Then each thread's latest changes, and where its ship stands, that the room has not stored (decision 0088).
 	reported, shipped, watched, limited := map[string]int{}, map[string]int{}, map[string]int{}, map[string]int{}
+	ran := map[string]int{}
 	sendReports := func() error {
 		for _, r := range threads.Reports() {
 			if reported[r.Thread] == r.Rev {
@@ -435,6 +437,17 @@ func session(ctx context.Context, opts Options, api, token string, threads *driv
 			}
 			limited[r.Thread] = r.Rev
 		}
+		// The project's commands in each thread (decision 0123).
+		for _, r := range threads.Runs() {
+			if ran[r.Thread] == r.Rev {
+				continue
+			}
+			message, _ := json.Marshal(NewThreadRuns(r))
+			if err := conn.Write(ctx, string(message)); err != nil {
+				return err
+			}
+			ran[r.Thread] = r.Rev
+		}
 		return nil
 	}
 	// What a watched thread, or one to resume, asks to do, asked once: a connection lost asks again at a later look.
@@ -469,6 +482,16 @@ func session(ctx context.Context, opts Options, api, token string, threads *driv
 		}
 		return nil
 	}
+	// What the setup is of each thread whose worktree was just made (decision 0123): asked once a connection.
+	sendSetups := func() error {
+		for _, c := range threads.SetupClaims() {
+			message, _ := json.Marshal(NewSetupClaim(c))
+			if err := conn.Write(ctx, string(message)); err != nil {
+				return err
+			}
+		}
+		return nil
+	}
 	// Every watch is said again on a new connection: the room answers one it stopped while the machine was away.
 	threads.Reconnected()
 	if err := sendEntries(); err != nil {
@@ -478,6 +501,9 @@ func session(ctx context.Context, opts Options, api, token string, threads *driv
 		return err
 	}
 	if err := sendHelpers(); err != nil {
+		return err
+	}
+	if err := sendSetups(); err != nil {
 		return err
 	}
 
@@ -658,6 +684,9 @@ func session(ctx context.Context, opts Options, api, token string, threads *driv
 				return err
 			}
 			if err := sendHelpers(); err != nil {
+				return err
+			}
+			if err := sendSetups(); err != nil {
 				return err
 			}
 		case <-watch.C:
@@ -879,6 +908,16 @@ func runThreadCommand(opts Options, threads *drive.Manager, command Command) boo
 		threads.AllowResume(command.Thread, command.ResumeGo)
 	case "thread-limit-ack":
 		threads.AckLimit(command.Thread, command.Rev)
+	case "thread-setup":
+		threads.Setup(command.Thread, command.Claim, command.Setup)
+	case "thread-run":
+		opts.Log("thread %s: run a command", command.Thread)
+		threads.RunOnce(command.ID, command.Thread, command.Run)
+	case "thread-run-answer":
+		opts.Log("thread %s: answer to a command", command.Thread)
+		threads.AnswerRunOnce(command.ID, command.Thread, command.RunAnswer)
+	case "thread-runs-ack":
+		threads.AckRuns(command.Thread, command.Rev)
 	case "thread-look":
 		threads.Look(command.Thread)
 	case "thread-rest":

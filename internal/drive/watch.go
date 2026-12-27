@@ -229,6 +229,9 @@ func (m *Manager) Reconnected() {
 		t := m.threads[id]
 		m.reconnected(t)
 		t.claim = nil
+		if t.setting != nil {
+			t.setting.sent = false
+		}
 		t.resumeAsked, t.resumeNext = time.Time{}, time.Time{}
 		if w := t.state.Watch; w != nil && !t.state.WatchDue {
 			m.sayWatch(t, watchReport{Watch: w.ID})

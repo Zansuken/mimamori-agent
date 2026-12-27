@@ -1,0 +1,8 @@
+{
+	"type": "thread-run-answer",
+	"thread": "0b9d6c1e-2f4a-4f0e-9a51-7f3c2d1e8a90",
+	"command": "5e8f1a2b-3c4d-4e5f-8a6b-7c8d9e0f1a2b",
+	"run": "d6071829-3a4b-4c5d-9e6f-708192930415",
+	"do": "agree",
+	"text": "pnpm install"
+}

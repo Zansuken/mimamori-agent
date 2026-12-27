@@ -265,11 +265,22 @@ func (m *Manager) sweepFiles() {
 	}
 }
 
-// told is msg as its agent is given it: its text, then where each of its files is. A name is the sender's words: it
-// holds no line break and no quote, and the lines say what it is.
+// told is msg as its agent is given it: its text, then where each of its files is, then what a setup that failed right
+// before it says. A name is the sender's words: it holds no line break and no quote, and the lines say what it is.
 func (m *Manager) told(thread string, msg message) message {
+	msg.text = m.toldFiles(thread, msg)
+	if msg.trouble != "" {
+		if msg.text != "" {
+			msg.text += "\n\n"
+		}
+		msg.text += msg.trouble
+	}
+	return msg
+}
+
+func (m *Manager) toldFiles(thread string, msg message) string {
 	if len(msg.files) == 0 {
-		return msg
+		return msg.text
 	}
 	lines := []string{"Files attached to this message, saved on this computer:"}
 	for _, file := range msg.files {
@@ -279,8 +290,7 @@ func (m *Manager) told(thread string, msg message) message {
 	if msg.text != "" {
 		msg.text += "\n\n"
 	}
-	msg.text += strings.Join(lines, "\n")
-	return msg
+	return msg.text + strings.Join(lines, "\n")
 }
 
 func sizeText(size int) string {

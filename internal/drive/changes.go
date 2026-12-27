@@ -301,12 +301,18 @@ func (m *Manager) Rest(id string, gone bool) {
 		if gone {
 			m.forget(id)
 			m.removeFiles(id)
+			m.removeRuns(id)
 		}
 		return
 	}
 	// An archived or deleted thread is not watched (MIM-137), nor resumed.
 	m.unwatch(t)
 	m.forgetResume(t)
+	// Nor does a command run in it, or a turn wait for its setup.
+	if t.setting != nil {
+		m.stop(t)
+	}
+	m.endRuns(t, whyRest)
 	if gone {
 		t.state.Rest = restGone
 		// Its helpers go on as ordinary threads; a helper's own lead no longer has it (MIM-135).
@@ -364,6 +370,10 @@ func (m *Manager) clean(t *thread) {
 		m.mu.Lock()
 		st, rests := t.state, !t.busy && !t.shipping && t.state.Rest != ""
 		m.mu.Unlock()
+		if rests {
+			// A folder a command runs in can't be removed on Windows, nor should it be anywhere.
+			m.awaitRuns(t, whyRest)
+		}
 		tidied := rests && m.tidy(t.id, st)
 		// Its files go with it, where its worktree stays for what it holds too (decision 0119).
 		if rests && st.Rest == restGone {
@@ -371,6 +381,9 @@ func (m *Manager) clean(t *thread) {
 		}
 		m.mu.Lock()
 		defer m.mu.Unlock()
+		if rests && st.Rest == restGone {
+			m.forgetRuns(t)
+		}
 		t.cleaning = false
 		if !tidied || t.busy || t.shipping || t.state.Rest != restGone {
 			return

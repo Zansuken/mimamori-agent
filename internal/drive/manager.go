@@ -18,6 +18,7 @@ import (
 
 	"github.com/Zansuken/mimamori-agent/internal/acp"
 	"github.com/Zansuken/mimamori-agent/internal/changes"
+	"github.com/Zansuken/mimamori-agent/internal/cmdline"
 	"github.com/Zansuken/mimamori-agent/internal/credentials"
 	"github.com/Zansuken/mimamori-agent/internal/mask"
 	"github.com/Zansuken/mimamori-agent/internal/ship"
@@ -37,6 +38,8 @@ type Options struct {
 	// Links are the home-relative folders linked to a project on this machine (serve.LoadLinks): a thread starts in
 	// one of them only.
 	Links func() []string
+	// Project is the id of the project linked at one of them, "" for none: what a command was agreed for (agreed.go).
+	Project func(path string) string
 	// Claude finds the `claude` executable. Default: on the PATH, else where its installers put it.
 	Claude func() (string, error)
 	// Antigravity finds `agy`, the same way (decision 0078).
@@ -93,6 +96,8 @@ type state struct {
 	Resume string `json:"resume,omitempty"`
 	// Rules are the team's for it, as last given (rules.go, decision 0112).
 	Rules *Rules `json:"rules,omitempty"`
+	// SetupOwed says its worktree was made and the project's setup has not ended in it (setup.go).
+	SetupOwed bool `json:"setupOwed,omitempty"`
 	// Lost is a thread this machine did not know when a message came for it.
 	Lost bool `json:"lost,omitempty"`
 	// Handled are the ids of the last messages and stops taken (decision 0086): one that comes again runs nothing. A
@@ -180,6 +185,8 @@ type message struct {
 	inherit bool
 	// back is where the thread goes back to before it runs, nil for nowhere (rewind.go).
 	back *backOrder
+	// trouble is what a setup that failed right before it says to the agent (setup.go).
+	trouble string
 }
 
 type thread struct {
@@ -272,6 +279,12 @@ type thread struct {
 	// that the order it came with, to go back, was followed. While rewinding, its files may be put back: nothing ships.
 	points                 points
 	moved, went, rewinding bool
+
+	// runs are the last of each of the project's commands, lives those whose command is there, by its key (runs.go), and
+	// setting the turn that waits for the setup (setup.go).
+	runs    runs
+	lives   map[string]*live
+	setting *setting
 }
 
 // Manager runs the machine's driven threads. It lives as long as the daemon, across connections: its entries wait in
@@ -299,6 +312,8 @@ type Manager struct {
 	tools *toolSocket
 	// linger is lingerAfterTasks, shorter in tests.
 	linger time.Duration
+	// setupTime, runTime, runPulse and setupAnswer are the constants of their names, shorter in tests.
+	setupTime, runTime, runPulse, setupAnswer time.Duration
 	// ctx ends when the daemon stops.
 	ctx    context.Context
 	cancel context.CancelFunc
@@ -308,6 +323,9 @@ type Manager struct {
 func Open(opts Options) (*Manager, error) {
 	if opts.Links == nil {
 		opts.Links = func() []string { return nil }
+	}
+	if opts.Project == nil {
+		opts.Project = func(string) string { return "" }
 	}
 	if opts.Claude == nil {
 		home := opts.Home
@@ -362,7 +380,8 @@ func Open(opts Options) (*Manager, error) {
 		opts.Log = func(string, ...any) {}
 	}
 	m := &Manager{opts: opts, threads: map[string]*thread{}, changed: make(chan struct{}, 1), progressed: make(chan struct{}, 1),
-		fetching: map[string]bool{}, brought: map[string]string{}, keys: map[string]string{}, linger: lingerAfterTasks}
+		fetching: map[string]bool{}, brought: map[string]string{}, keys: map[string]string{}, linger: lingerAfterTasks,
+		setupTime: setupTime, runTime: runTime, runPulse: runPulse, setupAnswer: setupAnswer}
 	m.ctx, m.cancel = context.WithCancel(context.Background())
 	dir := m.dir()
 	if err := os.MkdirAll(dir, 0o700); err != nil {
@@ -377,6 +396,8 @@ func Open(opts Options) (*Manager, error) {
 	var broken []*thread
 	// cut are those that were going back.
 	cut := map[*thread]bool{}
+	// started are the processes of commands a daemon that crashed left.
+	var started []cmdline.Member
 	for _, file := range files {
 		id, ok := strings.CutSuffix(file.Name(), ".json")
 		if !ok || !ValidID(id) {
@@ -397,6 +418,7 @@ func Open(opts Options) (*Manager, error) {
 		}
 		t.journal = m.readJournal(t)
 		m.loadPoints(t)
+		started = append(started, m.loadRuns(t)...)
 		m.threads[id] = t
 		// What was given when the last daemon ended: nothing says the agent has it, so it is not sent again.
 		sent := t.state.Sending
@@ -436,6 +458,7 @@ func Open(opts Options) (*Manager, error) {
 			m.report(t)
 		}
 	}
+	cmdline.End(started)
 	// Once every thread is known: a helper cut with the daemon is told to its lead.
 	for _, t := range broken {
 		m.ended(t, StatusFailed, serveStopped, true, cut[t] || t.points.Left != nil)
@@ -492,7 +515,7 @@ func (m *Manager) ids() []string {
 	return ids
 }
 
-// Idle tells whether no turn, no ship and no fetch runs, and no message waits for a turn, in any thread.
+// Idle tells whether no turn, no ship, no fetch and no command runs, and no message waits for a turn, in any thread.
 func (m *Manager) Idle() bool {
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -500,7 +523,7 @@ func (m *Manager) Idle() bool {
 		return false
 	}
 	for _, t := range m.threads {
-		if t.busy || t.shipping {
+		if t.busy || t.shipping || len(t.lives) > 0 {
 			return false
 		}
 	}
@@ -712,13 +735,14 @@ func (m *Manager) stop(t *thread) {
 	}
 }
 
-// StopAll stops every running turn and ship, and waits for them to end: driving was turned off on this machine.
+// StopAll stops every running turn, ship and command, and waits for them to end: driving was turned off on this machine.
 func (m *Manager) StopAll() {
 	m.mu.Lock()
 	for _, t := range m.threads {
 		m.unwatch(t)
 		m.halt(t)
 		m.forgetResume(t)
+		m.endRuns(t, whyDrivingOff)
 		m.stop(t)
 		if t.stopShip != nil {
 			t.stopShip()
@@ -728,7 +752,8 @@ func (m *Manager) StopAll() {
 	m.wait()
 }
 
-// Close kills the running turns without ending them: the daemon is stopping, and the next one marks them failed.
+// Close kills the running turns without ending them: the daemon is stopping, and the next one marks them failed. The
+// commands end with it.
 func (m *Manager) Close() {
 	m.mu.Lock()
 	m.closing = true
@@ -737,6 +762,7 @@ func (m *Manager) Close() {
 	for _, t := range m.threads {
 		t.queue, t.port = nil, nil
 		m.resolveAll(t, turnOver)
+		m.endRuns(t, whyDaemon)
 		if t.cancel != nil {
 			t.cancel()
 		}
@@ -957,6 +983,10 @@ func (m *Manager) turn(t *thread, msg message) (string, string) {
 	if failure != "" {
 		return StatusFailed, failure
 	}
+	var on bool
+	if msg.trouble, on = m.setUp(t); !on {
+		return StatusStopped, ""
+	}
 	m.notes(t, msg, seq, dir)
 	defer m.noted(t)
 	msg.tools = m.giveTools(t, msg)
@@ -1003,7 +1033,7 @@ func (m *Manager) ready(t *thread, st state) (string, string) {
 			return "", failure
 		}
 		m.mu.Lock()
-		t.state.Dir = dir
+		t.state.Dir, t.state.SetupOwed = dir, st.Worktree
 		t.beginning = true
 		m.save(t)
 		m.mu.Unlock()
@@ -1011,6 +1041,10 @@ func (m *Manager) ready(t *thread, st state) (string, string) {
 		if failure := m.restore(t.id, st); failure != "" {
 			return "", failure
 		}
+		m.mu.Lock()
+		t.state.SetupOwed = true
+		m.save(t)
+		m.mu.Unlock()
 	}
 	m.begins(t, dir)
 	m.mu.Lock()

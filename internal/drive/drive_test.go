@@ -272,10 +272,12 @@ type setup struct {
 	folder string
 	record string
 	links  []string
-	fetch  func(ctx context.Context, thread, image string) ([]byte, error)
-	files  func(ctx context.Context, thread, file string) (io.ReadCloser, error)
-	m      *Manager
-	passed atomic.Int64
+	// project is the id those folders are linked to, "" for none.
+	project string
+	fetch   func(ctx context.Context, thread, image string) ([]byte, error)
+	files   func(ctx context.Context, thread, file string) (io.ReadCloser, error)
+	m       *Manager
+	passed  atomic.Int64
 }
 
 func newSetup(t *testing.T) *setup {
@@ -298,6 +300,7 @@ func (s *setup) open() {
 	m, err := Open(Options{
 		Home:        s.home,
 		Links:       func() []string { return s.links },
+		Project:     func(string) string { return s.project },
 		Claude:      os.Executable,
 		Antigravity: os.Executable,
 		OpenCode:    os.Executable,

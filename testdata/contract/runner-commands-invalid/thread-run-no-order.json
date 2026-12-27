@@ -1,0 +1,8 @@
+{
+	"type": "thread-run",
+	"thread": "0b9d6c1e-2f4a-4f0e-9a51-7f3c2d1e8a90",
+	"key": "c5f60718-293a-4b4c-8d5e-6f7081929304",
+	"name": "Dev server",
+	"windows": "pnpm dev",
+	"unix": "pnpm dev"
+}

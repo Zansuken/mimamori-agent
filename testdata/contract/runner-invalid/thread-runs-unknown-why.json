@@ -1,0 +1,21 @@
+{
+	"type": "thread-runs",
+	"thread": "0b9d6c1e-2f4a-4f0e-9a51-7f3c2d1e8a90",
+	"rev": 4,
+	"runs": [
+		{
+			"id": "d6071829-3a4b-4c5d-9e6f-708192930415",
+			"key": "setup",
+			"name": null,
+			"text": "pnpm install",
+			"place": "worktree",
+			"state": "running",
+			"why": "because",
+			"code": null,
+			"startedAt": "2026-12-27T09:30:00.000Z",
+			"endedAt": null,
+			"output": "",
+			"cut": false
+		}
+	]
+}
