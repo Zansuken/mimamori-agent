@@ -265,6 +265,9 @@ func (m *Manager) newRun(t *thread, order RunOrder, state, why string) CommandRu
 	if why != "" {
 		run.Why = &why
 	}
+	if state != RunRunning && state != RunAsking {
+		run.EndedAt = ptr(stamp(m.opts.Now()))
+	}
 	return run
 }
 
