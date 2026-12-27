@@ -423,7 +423,7 @@ func (p *antigravityTurn) converse(dir, mode string, msg message, images [][]byt
 	if err := p.check(ctx, session); err != nil {
 		return "", err
 	}
-	prompt := agyPrompt(msg, images)
+	prompt := agyPrompt(p.m.told(p.t.id, msg), images)
 	p.m.mu.Lock()
 	if p.t.stopping || p.m.closing {
 		p.m.mu.Unlock()
@@ -443,7 +443,7 @@ func (p *antigravityTurn) converse(dir, mode string, msg message, images [][]byt
 	p.prompts = &acpPrompts{m: p.m, t: p.t, client: p.client, handover: true, flush: p.flush,
 		params: func(sent message) (any, error) {
 			images, err := p.m.download(p.t, sent)
-			return map[string]any{"sessionId": session, "prompt": agyPrompt(sent, images)}, err
+			return map[string]any{"sessionId": session, "prompt": agyPrompt(p.m.told(p.t.id, sent), images)}, err
 		}}
 	reason, err := p.prompts.send(map[string]any{"sessionId": session, "prompt": prompt})
 	if err != nil && fresh {

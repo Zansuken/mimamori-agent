@@ -77,6 +77,8 @@ type Command struct {
 	Restore bool
 	// Images are the prompt's or the text's, by reference; nil for none.
 	Images []drive.Image
+	// Files are its other files, the same way (decision 0119).
+	Attached []drive.File
 	// Approval, Approve and Always are a thread-answer's: which request, whether it may go ahead, and whether the commands
 	// it covers may too from now on.
 	Approval string
@@ -455,24 +457,25 @@ func parseThreadCommand(kind, text string) (Command, error) {
 			Choices *[]int  `json:"choices"`
 			Text    *string `json:"text"`
 		} `json:"answers"`
-		Images *[]drive.Image `json:"images"`
-		Agent  *string        `json:"agent"`
-		From   *string        `json:"from"`
-		Base   *string        `json:"base"`
-		Branch *string        `json:"branch"`
-		Resume *string        `json:"resume"`
-		At     *string        `json:"at"`
-		Number *int           `json:"number"`
-		Head   *string        `json:"head"`
-		Method *string        `json:"method"`
-		Watch  *string        `json:"watch"`
-		On     *bool          `json:"on"`
-		Until  *string        `json:"until"`
-		Step   *string        `json:"step"`
-		OK     *bool          `json:"ok"`
-		Order  *string        `json:"order"`
-		Rules  *sentRules     `json:"rules"`
-		Helper *struct {
+		Images   *[]drive.Image `json:"images"`
+		Attached *[]drive.File  `json:"attachedFiles"`
+		Agent    *string        `json:"agent"`
+		From     *string        `json:"from"`
+		Base     *string        `json:"base"`
+		Branch   *string        `json:"branch"`
+		Resume   *string        `json:"resume"`
+		At       *string        `json:"at"`
+		Number   *int           `json:"number"`
+		Head     *string        `json:"head"`
+		Method   *string        `json:"method"`
+		Watch    *string        `json:"watch"`
+		On       *bool          `json:"on"`
+		Until    *string        `json:"until"`
+		Step     *string        `json:"step"`
+		OK       *bool          `json:"ok"`
+		Order    *string        `json:"order"`
+		Rules    *sentRules     `json:"rules"`
+		Helper   *struct {
 			Lead   string `json:"lead"`
 			Number int    `json:"number"`
 			Ask    string `json:"ask"`
@@ -545,7 +548,7 @@ func parseThreadCommand(kind, text string) (Command, error) {
 	}
 	// These bring a message of the member's, which runs a turn.
 	brings := kind == "thread-start" || kind == "thread-send" || kind == "thread-rewind"
-	if v.Images != nil && !brings {
+	if (v.Images != nil || v.Attached != nil) && !brings {
 		return Command{}, errors.New("a field of another command")
 	}
 	if v.Level != nil {
@@ -827,7 +830,18 @@ func parseThreadCommand(kind, text string) (Command, error) {
 		}
 		cmd.Images = *v.Images
 	}
-	if n := drive.Length(cmd.Text); (n == 0 && cmd.Images == nil) || n > drive.MaxText {
+	if v.Attached != nil {
+		if n := len(*v.Attached); n == 0 || n+len(cmd.Images) > drive.MaxAttachments {
+			return Command{}, fmt.Errorf("%d files", n)
+		}
+		for _, file := range *v.Attached {
+			if !drive.ValidFile(file) {
+				return Command{}, errors.New("not a file reference")
+			}
+		}
+		cmd.Attached = *v.Attached
+	}
+	if n := drive.Length(cmd.Text); (n == 0 && cmd.Images == nil && cmd.Attached == nil) || n > drive.MaxText {
 		return Command{}, errors.New("empty or too long")
 	}
 	if !drive.ValidModel(*v.Model) || !drive.ValidMode(*v.Mode) {

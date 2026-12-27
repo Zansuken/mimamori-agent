@@ -144,7 +144,8 @@ func (m *Manager) savePoints(t *thread) {
 // RewindOnce takes the thread back to before the prompt numbered to, with its worktree's files if files, then runs the
 // message. When it can't, nothing is changed and the thread says so, the message with it.
 func (at Turns) RewindOnce(command, id string, to int, files bool, text, model, mode string, images ...Image) {
-	at.send(command, id, message{text: text, model: model, mode: mode, images: images, back: &backOrder{to: to, files: files}})
+	at.send(command, id, message{text: text, model: model, mode: mode, images: images, files: at.files,
+		back: &backOrder{to: to, files: files}})
 }
 
 // noUndo ends the member's Undo, as another message came. What it would return to is forgotten once the copy is made.

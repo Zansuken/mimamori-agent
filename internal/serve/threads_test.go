@@ -21,6 +21,8 @@ func TestThreadEntriesMatchTheContract(t *testing.T) {
 	reason := "The release needs the person's go-ahead."
 	for name, n := range map[string]drive.Numbered{
 		"prompt": {Seq: 0, Entry: drive.Entry{Kind: "prompt", At: "2026-12-16T14:02:00.000Z", Text: "Fix the flaky login test", Model: "sonnet", Mode: "accept-all"}},
+		"prompt-files": {Seq: 0, Entry: drive.Entry{Kind: "prompt", At: "2026-12-16T14:02:00.000Z", Model: "sonnet", Mode: "plan", Attached: []drive.File{
+			{ID: "3f1c9a52-6d1e-4b7a-8c20-5e9d4a7b1c36", Name: "server.log", Size: 2048}, {ID: "c81d4e2e-bcf2-4e1a-9d3b-2b7f0a6c5d18", Name: "Relevé (mai).csv", Size: 0}}}},
 		"prompt-images": {Seq: 0, Entry: drive.Entry{Kind: "prompt", At: "2026-12-16T14:02:00.000Z", Model: "sonnet", Mode: "plan", Images: []drive.Image{
 			{ID: "3f1c9a52-6d1e-4b7a-8c20-5e9d4a7b1c36", Type: "image/png"}, {ID: "c81d4e2e-bcf2-4e1a-9d3b-2b7f0a6c5d18", Type: "image/jpeg"}}}},
 		"tool":        {Seq: 1, Entry: drive.Entry{Kind: "tool", At: "2026-12-16T14:02:03.000Z", ID: "toolu_01", Name: "Bash", Summary: "pnpm test --filter auth", Input: `{"command":"pnpm test --filter auth"}`}},

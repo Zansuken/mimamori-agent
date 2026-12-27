@@ -300,6 +300,7 @@ func (m *Manager) Rest(id string, gone bool) {
 	if !ok {
 		if gone {
 			m.forget(id)
+			m.removeFiles(id)
 		}
 		return
 	}
@@ -344,6 +345,7 @@ func (m *Manager) Sweep() {
 		}
 		m.clean(t)
 	}
+	m.sweepFiles()
 }
 
 // clean removes what a thread at rest left on the machine, in the background, unless it works, ships or is being
@@ -363,6 +365,10 @@ func (m *Manager) clean(t *thread) {
 		st, rests := t.state, !t.busy && !t.shipping && t.state.Rest != ""
 		m.mu.Unlock()
 		tidied := rests && m.tidy(t.id, st)
+		// Its files go with it, where its worktree stays for what it holds too (decision 0119).
+		if rests && st.Rest == restGone {
+			m.removeFiles(t.id)
+		}
 		m.mu.Lock()
 		defer m.mu.Unlock()
 		t.cleaning = false

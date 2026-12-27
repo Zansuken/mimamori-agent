@@ -19,7 +19,7 @@ var decidingFiles = []string{
 var ordinaryFiles = []string{"a.txt", "src/a.go", ".github/workflows/ci.yml", ".gitignore", "docs/opencode.json.md", "x.git/a"}
 
 func TestOpenCodeAcceptEditsStillAsksForWhatDecidesHowAnAgentRuns(t *testing.T) {
-	raw, _ := json.Marshal(openCodePermissions("accept-edits", nil))
+	raw, _ := json.Marshal(openCodePermissions("accept-edits", nil, openCodeThreadFiles{}))
 	rules := flattenPermission(raw)
 	for _, file := range decidingFiles {
 		if got := rules.decide("edit", file); got != "ask" {
@@ -32,16 +32,16 @@ func TestOpenCodeAcceptEditsStillAsksForWhatDecidesHowAnAgentRuns(t *testing.T) 
 		}
 	}
 	shown := append(openCodeRules{{"*", "*", "allow"}}, rules...)
-	if !holds(shown, "accept-edits", nil) {
+	if !holds(shown, "accept-edits", nil, openCodeThreadFiles{}) {
 		t.Error("its own rules are not held")
 	}
 	// As before: every edit allowed.
-	if holds(append(shown, openCodeRule{"edit", "*", "allow"}), "accept-edits", nil) {
+	if holds(append(shown, openCodeRule{"edit", "*", "allow"}), "accept-edits", nil, openCodeThreadFiles{}) {
 		t.Error("held without the asking rules")
 	}
 	// The member's denial stays one.
 	theirs := openCodeRules{{"edit", ".git/*", "deny"}}
-	raw, _ = json.Marshal(openCodePermissions("accept-edits", theirs))
+	raw, _ = json.Marshal(openCodePermissions("accept-edits", theirs, openCodeThreadFiles{}))
 	if got := flattenPermission(raw).decide("edit", ".git/config"); got != "deny" {
 		t.Errorf("theirs: %s", got)
 	}

@@ -214,8 +214,9 @@ func (d openCode) prepare(ctx context.Context, t *thread, path, dir string, msg 
 		}
 		instructions = append(instructions, note)
 	}
+	files := openCodeThreadFiles{thread: t.id, dirs: m.readableDirs(t.id)}
 	content, err := openCodeContentOf(os.Getenv("OPENCODE_CONFIG_CONTENT"), run.agent, model, mode, shell,
-		fileURL(plugin), instructions, settings.rules(), msg.tools)
+		fileURL(plugin), instructions, settings.rules(), files, msg.tools)
 	if err != nil {
 		return failed("OPENCODE_CONFIG_CONTENT", errors.New("not JSON"))
 	}
@@ -229,7 +230,7 @@ func (d openCode) prepare(ctx context.Context, t *thread, path, dir string, msg 
 	var shown struct {
 		Permission openCodeRules `json:"permission"`
 	}
-	if err := json.Unmarshal(out, &shown); err != nil || !holds(shown.Permission, mode, settings.rules()) {
+	if err := json.Unmarshal(out, &shown); err != nil || !holds(shown.Permission, mode, settings.rules(), files) {
 		return failed("opencode debug agent", errors.New("its rules are not the mode's"))
 	}
 	// `debug agent` loads the plugins too, so its mark says nothing of the process that will be prompted.
@@ -247,8 +248,8 @@ func openCodeGateSettings(mode, mark, loaded string, mcp, helpers []string) []by
 
 // holds says whether the rules OpenCode shows are no looser than the mode's, with what the member's own (theirs)
 // deny.
-func holds(rules openCodeRules, mode string, theirs openCodeRules) bool {
-	want := openCodePermissions(mode, theirs)
+func holds(rules openCodeRules, mode string, theirs openCodeRules, files openCodeThreadFiles) bool {
+	want := openCodePermissions(mode, theirs, files)
 	raw, err := json.Marshal(want)
 	if err != nil || len(rules) == 0 {
 		return false
@@ -261,6 +262,10 @@ func holds(rules openCodeRules, mode string, theirs openCodeRules) bool {
 	}
 	for _, name := range agentOwn {
 		probes = append(probes, [2]string{"edit", name}, [2]string{"edit", "a/" + name + "/x"})
+	}
+	if len(files.dirs) > 0 {
+		// A write in the thread's files, as OpenCode would name it from the project.
+		probes = append(probes, [2]string{"edit", "../files/" + files.thread + "/x"})
 	}
 	for _, rule := range theirs {
 		if rule.Action == "deny" {
@@ -511,7 +516,7 @@ func (p *openCodeTurn) converse(msg message, images [][]byte) (string, error) {
 	if _, err := os.Stat(p.run.loaded); err != nil {
 		return "", shownError(openCodeLoose)
 	}
-	prompt := openCodePrompt(msg, images)
+	prompt := openCodePrompt(p.m.told(p.t.id, msg), images)
 	p.m.mu.Lock()
 	if p.t.stopping || p.m.closing {
 		p.m.mu.Unlock()
@@ -531,7 +536,7 @@ func (p *openCodeTurn) converse(msg message, images [][]byte) (string, error) {
 	p.prompts = &acpPrompts{m: p.m, t: p.t, client: p.client, flush: p.flush,
 		params: func(sent message) (any, error) {
 			images, err := p.m.download(p.t, sent)
-			return map[string]any{"sessionId": session, "prompt": openCodePrompt(sent, images)}, err
+			return map[string]any{"sessionId": session, "prompt": openCodePrompt(p.m.told(p.t.id, sent), images)}, err
 		}}
 	return p.prompts.send(map[string]any{"sessionId": session, "prompt": prompt})
 }

@@ -731,7 +731,7 @@ func TestToolServerShapes(t *testing.T) {
 		t.Errorf("acp %s", got)
 	}
 	// OpenCode: its tools ask nobody, in Plan too, and no other tool gets this.
-	content, err := openCodeContentOf("", "mima-x", "default", "plan", "sh", "file:///p", nil, nil, s)
+	content, err := openCodeContentOf("", "mima-x", "default", "plan", "sh", "file:///p", nil, nil, openCodeThreadFiles{}, s)
 	if err != nil {
 		t.Fatal(err)
 	}

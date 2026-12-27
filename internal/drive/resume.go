@@ -55,6 +55,7 @@ type parked struct {
 	Mode   string  `json:"mode"`
 	Level  string  `json:"level,omitempty"`
 	Images []Image `json:"images,omitempty"`
+	Files  []File  `json:"files,omitempty"`
 	// Command is the id it came with: its page may still ask for it to go in now (decision 0114). Now says it was sent now.
 	Command string `json:"command,omitempty"`
 	Now     bool   `json:"now,omitempty"`
@@ -208,7 +209,7 @@ func (t *thread) keep() {
 	add := func(msg message) {
 		if msg.kept {
 			t.state.Parked = append(t.state.Parked, parked{Text: msg.text, Model: msg.model, Mode: msg.mode, Level: msg.level,
-				Images: msg.images, Command: msg.command, Now: msg.now > 0, From: msg.from, Helpers: msg.helpers})
+				Images: msg.images, Files: msg.files, Command: msg.command, Now: msg.now > 0, From: msg.from, Helpers: msg.helpers})
 		}
 	}
 	// One given to the agent is in Sending.
@@ -233,7 +234,7 @@ func (t *thread) unpark(mode string, helpers bool) []message {
 			p.Mode = mode
 		}
 		msg := message{command: p.Command, text: p.Text, model: p.Model, mode: t.state.Rules.lowered(agent, p.Mode), level: p.Level,
-			images: p.Images, from: p.From, helpers: helpers, kept: true}
+			images: p.Images, files: p.Files, from: p.From, helpers: helpers, kept: true}
 		if p.Now {
 			t.nows++
 			msg.now = t.nows

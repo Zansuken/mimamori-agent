@@ -400,8 +400,8 @@ func (p *grokTurn) converse(msg message, images [][]byte) (grokEnd, error) {
 	for i, image := range images {
 		prompt = append(prompt, grokBlock{Type: "image", MimeType: msg.images[i].Type, Data: image})
 	}
-	if msg.text != "" {
-		prompt = append(prompt, grokBlock{Type: "text", Text: msg.text})
+	if text := p.m.told(p.t.id, msg).text; text != "" {
+		prompt = append(prompt, grokBlock{Type: "text", Text: text})
 	}
 	p.m.mu.Lock()
 	if p.t.stopping || p.m.closing {

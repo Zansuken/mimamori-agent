@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"runtime"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -312,22 +313,23 @@ func TestALastingApproval(t *testing.T) {
 	s.m.Start(otherID, "~/code/api", false, "reply", "default", "ask")
 	s.waitTurns(otherID, 1)
 	calls := s.calls()
-	if strings.Contains(strings.Join(calls[1].Args, " "), "--settings") {
-		t.Errorf("rules before any was kept: %q", calls[1].Args)
-	}
-	args := calls[2].Args
-	at := -1
-	for i, arg := range args {
-		if arg == "--settings" {
-			at = i
+	// Beside the rule that reads the thread's files, which every turn has (decision 0119).
+	given := func(args []string) []string {
+		at := slices.Index(args, "--settings")
+		if at < 0 {
+			t.Fatalf("no settings: %q", args)
 		}
+		settings, err := readLasting(args[at+1])
+		if err != nil {
+			t.Fatal(err)
+		}
+		return slices.DeleteFunc(settings.Permissions.Allow, func(rule string) bool { return strings.HasPrefix(rule, "Read(//") })
 	}
-	if at < 0 {
-		t.Fatalf("no rules for the next thread: %q", args)
+	if rules := given(calls[1].Args); len(rules) != 0 {
+		t.Errorf("rules before any was kept: %q", rules)
 	}
-	kept, err := readLasting(args[at+1])
-	if err != nil || len(kept.Permissions.Allow) != 1 || kept.Permissions.Allow[0] != "Bash(pnpm test *)" {
-		t.Errorf("kept %+v %v", kept, err)
+	if rules := given(calls[2].Args); len(rules) != 1 || rules[0] != "Bash(pnpm test *)" {
+		t.Errorf("no rules for the next thread: %q", rules)
 	}
 }
 

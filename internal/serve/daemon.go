@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"math/rand/v2"
 	"net/http"
 	"slices"
@@ -117,6 +118,9 @@ func Run(ctx context.Context, opts Options) error {
 		Gh:          opts.Gh,
 		Image: func(ctx context.Context, thread, image string) ([]byte, error) {
 			return downloadImage(ctx, home, thread, image)
+		},
+		File: func(ctx context.Context, thread, file string) (io.ReadCloser, error) {
+			return downloadFile(ctx, home, thread, file)
 		},
 		Links: func() []string {
 			var paths []string
@@ -796,14 +800,14 @@ func runThreadCommand(opts Options, threads *drive.Manager, command Command) boo
 		}
 		opts.Log("thread %s: start", command.Thread)
 		if command.Session != "" {
-			threads.At(command.Level).Under(command.Rules).StartSession(command.Thread, command.Path, command.Session, command.Text, command.Model, command.Mode, command.Images...)
+			threads.At(command.Level).Under(command.Rules).With(command.Attached).StartSession(command.Thread, command.Path, command.Session, command.Text, command.Model, command.Mode, command.Images...)
 			break
 		}
 		if command.From != "" {
-			threads.At(command.Level).Under(command.Rules).StartFrom(command.Agent, command.Thread, command.Path, command.Base, command.Text, command.Model, command.Mode, command.Images...)
+			threads.At(command.Level).Under(command.Rules).With(command.Attached).StartFrom(command.Agent, command.Thread, command.Path, command.Base, command.Text, command.Model, command.Mode, command.Images...)
 			break
 		}
-		threads.At(command.Level).Under(command.Rules).StartAgent(command.Agent, command.Thread, command.Path, command.Worktree, command.Text, command.Model, command.Mode, command.Images...)
+		threads.At(command.Level).Under(command.Rules).With(command.Attached).StartAgent(command.Agent, command.Thread, command.Path, command.Worktree, command.Text, command.Model, command.Mode, command.Images...)
 	case "thread-fetch":
 		opts.Log("thread %s: fetch", command.Thread)
 		threads.Fetch(command.ID, command.Thread, command.Path, command.Branch, command.Base)
@@ -816,7 +820,7 @@ func runThreadCommand(opts Options, threads *drive.Manager, command Command) boo
 		if command.Ask != "" {
 			return turns.SendAsked(command.ID, command.Thread, command.Ask, command.Text, command.Model, command.Mode)
 		}
-		turns = turns.Helping(command.Helpers)
+		turns = turns.Helping(command.Helpers).With(command.Attached)
 		if command.Now {
 			turns.SteerOnce(command.ID, command.Thread, command.Text, command.Model, command.Mode, command.Images...)
 			break
@@ -827,7 +831,7 @@ func runThreadCommand(opts Options, threads *drive.Manager, command Command) boo
 		threads.At("").Under(command.Rules).NowOnce(command.ID, command.Thread, command.Waiting)
 	case "thread-rewind":
 		opts.Log("thread %s: go back", command.Thread)
-		threads.At(command.Level).Under(command.Rules).Helping(command.Helpers).RewindOnce(command.ID, command.Thread, command.To, command.Restore, command.Text, command.Model, command.Mode, command.Images...)
+		threads.At(command.Level).Under(command.Rules).Helping(command.Helpers).With(command.Attached).RewindOnce(command.ID, command.Thread, command.To, command.Restore, command.Text, command.Model, command.Mode, command.Images...)
 	case "thread-rewind-undo":
 		opts.Log("thread %s: undo going back", command.Thread)
 		threads.UndoOnce(command.ID, command.Thread, command.To)

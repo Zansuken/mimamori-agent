@@ -72,10 +72,17 @@ func (o object) MarshalJSON() ([]byte, error) {
 	return append(out, '}'), nil
 }
 
+// openCodeThreadFiles are a thread's files (decision 0119): their folder, which OpenCode reads without asking. It is outside
+// the project, so where edits are accepted a write there is asked for by name.
+type openCodeThreadFiles struct {
+	thread string
+	dirs   []string
+}
+
 // openCodePermissions are a mode's rules, as the member's own leave them: what theirs decide to deny stays denied, in
 // every mode. theirs are the member's rules, in the order OpenCode reads them.
-func openCodePermissions(mode string, theirs openCodeRules) object {
-	rules := openCodeModeRules(mode)
+func openCodePermissions(mode string, theirs openCodeRules, files openCodeThreadFiles) object {
+	rules := openCodeModeRules(mode, files)
 	if len(theirs) == 0 {
 		return rules
 	}
@@ -154,7 +161,16 @@ func openCodePatterns(value any) object {
 }
 
 // openCodeModeRules are what a mode itself says. The catch-all comes first.
-func openCodeModeRules(mode string) object {
+func openCodeModeRules(mode string, files openCodeThreadFiles) object {
+	// Outside the folder it asks, but to read the thread's own files.
+	var outside any = "ask"
+	if len(files.dirs) > 0 {
+		patterns := object{{"*", "ask"}}
+		for _, dir := range files.dirs {
+			patterns = append(patterns, member{dir + "/*", "allow"})
+		}
+		outside = patterns
+	}
 	// A subagent's requests, and a question, never come back to `mima`.
 	never := []member{{"task", "deny"}, {"question", "deny"}, {"plan_enter", "deny"}, {"plan_exit", "deny"}}
 	reads := []member{
@@ -167,13 +183,18 @@ func openCodeModeRules(mode string) object {
 		rules = append(object{{"*", "allow"}}, never...)
 	case "plan":
 		rules = append(append(object{{"*", "deny"}}, reads...),
-			member{"webfetch", "ask"}, member{"websearch", "ask"}, member{"external_directory", "ask"})
+			member{"webfetch", "ask"}, member{"websearch", "ask"}, member{"external_directory", outside})
 		rules = append(rules, never...)
 	default:
-		rules = append(append(object{{"*", "ask"}}, reads...), member{"external_directory", "ask"}, member{"doom_loop", "ask"})
+		rules = append(append(object{{"*", "ask"}}, reads...), member{"external_directory", outside}, member{"doom_loop", "ask"})
 		rules = append(rules, never...)
 		if mode == "accept-edits" {
-			rules = append(rules, member{"edit", openCodeEditRules()})
+			edits := openCodeEditRules()
+			if len(files.dirs) > 0 {
+				// An edit is named by its way from the project, which holds the thread's id.
+				edits = append(edits, member{"*" + files.thread + "*", "ask"})
+			}
+			rules = append(rules, member{"edit", edits})
 		}
 	}
 	return rules
@@ -314,7 +335,7 @@ func openCodeInstructions(dir string) []string {
 }
 
 // openCodeContentOf is OPENCODE_CONFIG_CONTENT: the member's own, with `mima`'s agent, plugin and shell.
-func openCodeContentOf(own string, agent, model, mode, shell, plugin string, instructions []string, theirs openCodeRules, tools *toolServer) (string, error) {
+func openCodeContentOf(own string, agent, model, mode, shell, plugin string, instructions []string, theirs openCodeRules, files openCodeThreadFiles, tools *toolServer) (string, error) {
 	content := map[string]any{}
 	if strings.TrimSpace(own) != "" {
 		decoder := json.NewDecoder(bytes.NewReader([]byte(own)))
@@ -327,7 +348,7 @@ func openCodeContentOf(own string, agent, model, mode, shell, plugin string, ins
 	if agents == nil {
 		agents = map[string]any{}
 	}
-	permission := openCodePermissions(mode, theirs)
+	permission := openCodePermissions(mode, theirs, files)
 	for _, name := range tools.openCodeTools() {
 		// Last, so that they win: these tools ask nobody, in any mode (decision 0113).
 		permission = append(permission, member{name, "allow"})

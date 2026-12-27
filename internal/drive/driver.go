@@ -115,7 +115,7 @@ func exitFailure(name string, err error) string {
 	return err.Error()
 }
 
-// download fetches the images of a message, in order. Stop and Close end it.
+// download fetches the images of a message, in order, and saves its files (decision 0119). Stop and Close end it.
 func (m *Manager) download(t *thread, msg message) ([][]byte, error) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
@@ -138,6 +138,12 @@ func (m *Manager) download(t *thread, msg message) ([][]byte, error) {
 			return nil, err
 		}
 		images = append(images, raw)
+	}
+	for _, file := range msg.files {
+		if err := m.saveFile(ctx, t.id, file); err != nil {
+			// By its id only: a name is in no log.
+			return nil, fmt.Errorf("file %s: %w", file.ID, err)
+		}
 	}
 	return images, nil
 }

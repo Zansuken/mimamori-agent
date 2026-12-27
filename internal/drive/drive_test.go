@@ -262,6 +262,7 @@ type setup struct {
 	record string
 	links  []string
 	fetch  func(ctx context.Context, thread, image string) ([]byte, error)
+	files  func(ctx context.Context, thread, file string) (io.ReadCloser, error)
 	m      *Manager
 	passed atomic.Int64
 }
@@ -297,6 +298,7 @@ func (s *setup) open() {
 			return os.Executable()
 		},
 		Image: s.fetch,
+		File:  s.files,
 		Now: func() time.Time {
 			return time.Date(2026, 12, 16, 14, 2, 0, 0, time.UTC).Add(time.Duration(s.passed.Load()))
 		},
@@ -395,7 +397,7 @@ func TestATurnBecomesEntries(t *testing.T) {
 		t.Fatalf("calls %+v", calls)
 	}
 	want := []string{"--print", "--output-format", "stream-json", "--verbose", "--replay-user-messages", "--model", "sonnet", "--permission-mode", "bypassPermissions",
-		"--input-format", "stream-json", "--permission-prompt-tool", "stdio", "--allow-dangerously-skip-permissions", "--session-id", id}
+		"--input-format", "stream-json", "--permission-prompt-tool", "stdio", "--allow-dangerously-skip-permissions", "--settings", s.m.turnSettingsPath(id), "--session-id", id}
 	if strings.Join(calls[0].Args, " ") != strings.Join(want, " ") {
 		t.Errorf("args %q", calls[0].Args)
 	}
@@ -425,7 +427,7 @@ func TestTheNextTurnResumes(t *testing.T) {
 		t.Fatalf("calls %d", len(calls))
 	}
 	want := []string{"--print", "--output-format", "stream-json", "--verbose", "--replay-user-messages", "--permission-mode", "plan",
-		"--input-format", "stream-json", "--permission-prompt-tool", "stdio", "--allow-dangerously-skip-permissions", "--resume", id}
+		"--input-format", "stream-json", "--permission-prompt-tool", "stdio", "--allow-dangerously-skip-permissions", "--settings", s.m.turnSettingsPath(id), "--resume", id}
 	if strings.Join(calls[1].Args, " ") != strings.Join(want, " ") {
 		t.Errorf("args %q", calls[1].Args)
 	}

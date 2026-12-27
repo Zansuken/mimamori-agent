@@ -35,7 +35,14 @@ type Turns struct {
 	level   string
 	rules   *Rules
 	helpers bool
+	files   []File
 }
 
 // At is the manager's starts and messages at a level.
 func (m *Manager) At(level string) Turns { return Turns{m: m, level: level} }
+
+// With is the same, for a message that brings these files (decision 0119).
+func (t Turns) With(files []File) Turns {
+	t.files = files
+	return t
+}

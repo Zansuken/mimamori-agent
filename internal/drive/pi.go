@@ -175,7 +175,7 @@ func (d pi) turn(t *thread, msg message, dir string) (string, string) {
 	if msg.model != "default" {
 		args = append(args, "--model", msg.model)
 	}
-	prompt := piPrompt("prompt", "prompt", msg, images)
+	prompt := piPrompt("prompt", "prompt", m.told(t.id, msg), images)
 	cmd := exec.Command(path, args...)
 	cmd.Dir = dir
 	cmd.Env = append(os.Environ(), ThreadEnv+"="+t.id)
@@ -195,7 +195,7 @@ func (d pi) turn(t *thread, msg message, dir string) (string, string) {
 			images, err := m.download(t, s.msg)
 			m.mu.Lock()
 			defer m.mu.Unlock()
-			m.dispatch(t, s, err, func() bool { return stdin.try(piLine(piPrompt(s.msg.command, "steer", s.msg, images))) })
+			m.dispatch(t, s, err, func() bool { return stdin.try(piLine(piPrompt(s.msg.command, "steer", m.told(t.id, s.msg), images))) })
 		})
 	}
 	out, exited, status, failure := m.launch(t, msg.mode, cmd, "Pi", func() {
@@ -460,7 +460,7 @@ func (p *piTurn) delivered(msg piMessage) {
 	}
 	said := strings.TrimSpace(strings.Join(texts, ""))
 	for _, s := range p.t.sending {
-		if s.sent && piSaid(said, s.msg) {
+		if s.sent && piSaid(said, p.m.told(p.t.id, s.msg)) {
 			p.m.taken(p.t, s)
 			return
 		}

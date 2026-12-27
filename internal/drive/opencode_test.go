@@ -816,7 +816,7 @@ func TestOpenCodeKeepsWhatTheMemberDenies(t *testing.T) {
 		theirs := append(flattenPermission(json.RawMessage(c.global)), flattenPermission(json.RawMessage(c.agent))...)
 		for _, mode := range []string{"ask", "accept-edits", "plan", "accept-all"} {
 			flat := func(theirs openCodeRules) openCodeRules {
-				raw, _ := json.Marshal(openCodePermissions(mode, theirs))
+				raw, _ := json.Marshal(openCodePermissions(mode, theirs, openCodeThreadFiles{}))
 				return flattenPermission(raw)
 			}
 			rules, plain := flat(theirs), flat(nil)
@@ -830,12 +830,12 @@ func TestOpenCodeKeepsWhatTheMemberDenies(t *testing.T) {
 				}
 			}
 			shown := append(openCodeRules{{"*", "*", "allow"}}, rules...)
-			if !holds(shown, mode, theirs) {
+			if !holds(shown, mode, theirs, openCodeThreadFiles{}) {
 				t.Errorf("%s, %s: its own rules are not held", c.name, mode)
 			}
 			// OpenCode showing the mode's rules without theirs does not hold, where theirs denies more than the mode.
 			loose := slices.ContainsFunc(probes, func(p [2]string) bool { return slices.Contains(c.denied, p[0]) && plain.decide(p[0], p[1]) != "deny" })
-			if loose && holds(append(openCodeRules{{"*", "*", "allow"}}, plain...), mode, theirs) {
+			if loose && holds(append(openCodeRules{{"*", "*", "allow"}}, plain...), mode, theirs, openCodeThreadFiles{}) {
 				t.Errorf("%s, %s: held without the member's denials", c.name, mode)
 			}
 		}

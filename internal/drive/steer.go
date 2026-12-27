@@ -37,7 +37,7 @@ func (m *Manager) SteerOnce(command, id, text, model, mode string, images ...Ima
 
 // SteerOnce is Manager.SteerOnce with the level the message was written with.
 func (at Turns) SteerOnce(command, id, text, model, mode string, images ...Image) {
-	at.send(command, id, message{text: text, model: model, mode: mode, images: images, inherit: true})
+	at.send(command, id, message{text: text, model: model, mode: mode, images: images, files: at.files, inherit: true})
 }
 
 // NowOnce sends the waiting message `waiting` into the running turn. command is the order's own id.
@@ -132,7 +132,7 @@ func (m *Manager) give(t *thread, s *steering) {
 	s.given = true
 	t.take(s.msg.command)
 	s.entry = Entry{Kind: KindPrompt, At: stamp(m.opts.Now()), Text: cut(t.masker.Text(s.msg.text), MaxText),
-		Model: t.turnModel, Mode: t.mode, Images: s.msg.images, Sent: SentDuring, Message: s.msg.command}
+		Model: t.turnModel, Mode: t.mode, Images: s.msg.images, Attached: s.msg.files, Sent: SentDuring, Message: s.msg.command}
 	t.state.Sending = append(t.state.Sending, s.entry)
 	m.save(t)
 	t.port(s)

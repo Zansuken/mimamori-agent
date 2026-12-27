@@ -294,7 +294,7 @@ func (p *codexTurn) steer(session, turn string, s *steering) {
 		p.m.mu.Lock()
 		sent := p.m.dispatch(p.t, s, err, func() bool {
 			return p.client.Start("turn/steer", map[string]any{"threadId": session, "expectedTurnId": turn,
-				"input": codexInput(files, s.msg.text), "clientUserMessageId": s.msg.command},
+				"input": codexInput(files, p.m.told(p.t.id, s.msg).text), "clientUserMessageId": s.msg.command},
 				func(_ json.RawMessage, err error) { answer <- err }) == nil
 		})
 		p.m.mu.Unlock()
@@ -501,7 +501,7 @@ func (p *codexTurn) converse(dir, approval, sandbox string, msg message, files [
 	if model := cut(opened.Model, maxModelID); ValidModel(model) {
 		p.model = model
 	}
-	input := codexInput(files, msg.text)
+	input := codexInput(files, p.m.told(p.t.id, msg).text)
 	p.m.mu.Lock()
 	if p.t.stopping || p.m.closing {
 		p.m.mu.Unlock()

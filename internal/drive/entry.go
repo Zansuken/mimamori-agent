@@ -45,7 +45,7 @@ const (
 	notInstalled  = "Claude Code is not installed on this machine"
 	serveStopped  = "mima serve stopped during the turn"
 	noResultError = "Claude Code ended without a result"
-	noImage       = "Could not get an image from Mimamori"
+	noImage       = "Could not get an attachment from Mimamori"
 	unknownAgent  = "This version of mima can't drive this thread's agent"
 	// A continued session's transcript or folder, gone since the room asked, or a copy not made (decision 0099).
 	noSession       = "This session's transcript is no longer on this machine"
@@ -151,8 +151,10 @@ type Entry struct {
 	// that its owner did not write it, FromHelper or FromLead (decision 0113); Resume, that it was sent at the plan's reset.
 	Mode   string
 	Images []Image
-	Watch  bool
-	From   string
+	// Attached is a prompt's other files, by reference (decision 0119).
+	Attached []File
+	Watch    bool
+	From     string
 	// Sent is SentDuring or SentUnsure on a prompt sent into a running turn (decision 0114), and Message that message's id.
 	Sent    string
 	Message string
@@ -200,12 +202,13 @@ func (e Entry) MarshalJSON() ([]byte, error) {
 			Model   string  `json:"model"`
 			Mode    string  `json:"mode"`
 			Images  []Image `json:"images,omitempty"`
+			Files   []File  `json:"attachedFiles,omitempty"`
 			Watch   bool    `json:"watch,omitempty"`
 			From    string  `json:"from,omitempty"`
 			Sent    string  `json:"sent,omitempty"`
 			Message string  `json:"message,omitempty"`
 			Resume  bool    `json:"resume,omitempty"`
-		}{e.Kind, e.At, e.Text, e.Model, e.Mode, e.Images, e.Watch, e.From, e.Sent, e.Message, e.Resume})
+		}{e.Kind, e.At, e.Text, e.Model, e.Mode, e.Images, e.Attached, e.Watch, e.From, e.Sent, e.Message, e.Resume})
 	case KindText:
 		return json.Marshal(struct {
 			Kind  string `json:"kind"`
@@ -307,6 +310,7 @@ func (e *Entry) UnmarshalJSON(raw []byte) error {
 		Model     string          `json:"model"`
 		Mode      string          `json:"mode"`
 		Images    []Image         `json:"images"`
+		Attached  []File          `json:"attachedFiles"`
 		Watch     bool            `json:"watch"`
 		From      string          `json:"from"`
 		Sent      string          `json:"sent"`
@@ -334,7 +338,7 @@ func (e *Entry) UnmarshalJSON(raw []byte) error {
 	if err := json.Unmarshal(raw, &v); err != nil {
 		return err
 	}
-	*e = Entry{Kind: v.Kind, At: v.At, Text: v.Text, Model: v.Model, Mode: v.Mode, Images: v.Images, Watch: v.Watch,
+	*e = Entry{Kind: v.Kind, At: v.At, Text: v.Text, Model: v.Model, Mode: v.Mode, Images: v.Images, Attached: v.Attached, Watch: v.Watch,
 		From: v.From, Sent: v.Sent, Message: v.Message, Resume: v.Resume, ID: v.ID, Name: v.Name,
 		Summary: v.Summary, Input: v.Input, Output: v.Output, Request: v.Request, Cut: v.Cut, Reason: v.Reason,
 		Always: v.Always, Answer: v.Answer, Questions: v.Questions, Answers: v.Answers, Status: v.Status,

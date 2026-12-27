@@ -41,7 +41,7 @@ func (d claude) turn(t *thread, msg message, dir string) (string, string) {
 		// to start with it as root.
 		args = append(args, "--allow-dangerously-skip-permissions")
 	}
-	args = append(args, m.lastingArgs(st.Path)...)
+	args = append(args, m.claudeSettings(t.id, st.Path)...)
 	if msg.tools != nil {
 		// Beside the member's own servers, for this process only. Its tools ask nobody (decision 0113).
 		args = append(args, "--mcp-config", msg.tools.file, "--allowedTools", strings.Join(msg.tools.mcpTools(), ","))
@@ -260,12 +260,13 @@ func (m *Manager) userLine(t *thread, msg message, id string) ([]byte, error) {
 		Role    string  `json:"role"`
 		Content []block `json:"content"`
 	}
+	text := m.told(t.id, msg).text
 	blocks := make([]block, 0, len(images)+1)
 	for i, raw := range images {
 		blocks = append(blocks, block{Type: "image", Source: &source{"base64", msg.images[i].Type, raw}})
 	}
-	if msg.text != "" {
-		blocks = append(blocks, block{Type: "text", Text: msg.text})
+	if text != "" {
+		blocks = append(blocks, block{Type: "text", Text: text})
 	}
 	line, err := json.Marshal(struct {
 		Type    string  `json:"type"`

@@ -2,6 +2,18 @@
 
 What each `mima` release changes in what leaves the machine, and how it behaves.
 
+## 0.1.32
+
+- **Attach any file to a message (MIM-156, decision 0119).** A message of a driven thread can carry files besides
+  images: a log, a CSV, a PDF, anything but a folder, a `.env` file or a private key. `mima serve` downloads each with
+  its own token into `~/.mimamori/files/<thread>/`, outside your project, readable by you only, never executable, and
+  never opens or runs it. The agent gets your message and where each file is. The folder goes with the thread, at once or
+  at the next clean-up.
+  - Claude Code and OpenCode are allowed to read that folder of the thread without asking, and nothing else: writing
+    there still asks. Codex and Pi read it as they read any folder. Antigravity and Grok Build were not tried: they ask
+    as they do to read outside the project.
+  - Nothing new leaves your machine.
+
 ## 0.1.31 (2026-12-25)
 
 - **Go back to an earlier message (MIM-138, decision 0116).** On a thread of yours, **Go back to here** takes the

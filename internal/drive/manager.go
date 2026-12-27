@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -56,6 +57,8 @@ type Options struct {
 	Gh func() (string, error)
 	// Image downloads an image of a thread's prompt (decision 0073), until ctx ends. Nil: no image can be had.
 	Image func(ctx context.Context, thread, image string) ([]byte, error)
+	// File opens the download of a file of a thread's prompt (decision 0119), until ctx ends. Nil: no file can be had.
+	File func(ctx context.Context, thread, file string) (io.ReadCloser, error)
 	// ClaudeConfig is Claude Code's configuration folder, where its transcripts are: CLAUDE_CONFIG_DIR, else
 	// ~/.claude. A test's is its own.
 	ClaudeConfig func() string
@@ -155,6 +158,8 @@ type message struct {
 	// level is how hard the turn thinks, "" for the agent's own (decision 0109).
 	level  string
 	images []Image
+	// files are saved for its turn, and its agent is told where (decision 0119).
+	files []File
 	// command is the id it came with, if any, and kept says it waited at a usage limit: it is on disk until its turn
 	// starts (resume.go).
 	command string
@@ -515,7 +520,7 @@ func (m *Manager) StartAgent(agent, id, path string, worktree bool, prompt, mode
 
 func (t Turns) StartAgent(agent, id, path string, worktree bool, prompt, model, mode string, images ...Image) {
 	t.m.start(id, state{Agent: agent, Path: path, Worktree: worktree, Rules: t.rules},
-		message{text: prompt, model: model, mode: mode, level: t.level, images: images})
+		message{text: prompt, model: model, mode: mode, level: t.level, images: images, files: t.files})
 }
 
 // StartFrom is StartAgent for a thread that continues another: its new worktree starts from the branch Fetch brought,
@@ -526,7 +531,7 @@ func (m *Manager) StartFrom(agent, id, path, base, prompt, model, mode string, i
 
 func (t Turns) StartFrom(agent, id, path, base, prompt, model, mode string, images ...Image) {
 	t.m.start(id, state{Agent: agent, Path: path, Worktree: true, Continued: true, Base: base, Rules: t.rules},
-		message{text: prompt, model: model, mode: mode, level: t.level, images: images})
+		message{text: prompt, model: model, mode: mode, level: t.level, images: images, files: t.files})
 }
 
 func (m *Manager) start(id string, from state, msg message) {
@@ -559,7 +564,7 @@ func (m *Manager) SendOnce(command, id, text, model, mode string, images ...Imag
 }
 
 func (at Turns) SendOnce(command, id, text, model, mode string, images ...Image) {
-	at.send(command, id, message{text: text, model: model, mode: mode, images: images})
+	at.send(command, id, message{text: text, model: model, mode: mode, images: images, files: at.files})
 }
 
 // send takes a message: into the queue or the running turn, or as the start of one.
@@ -979,7 +984,7 @@ func (m *Manager) turn(t *thread, msg message) (string, string) {
 
 // promptEntry is a message's prompt. Called with the lock held.
 func (m *Manager) promptEntry(t *thread, msg message) Entry {
-	prompt := Entry{Kind: KindPrompt, At: stamp(m.opts.Now()), Text: cut(t.masker.Text(msg.text), MaxText), Model: msg.model, Mode: msg.mode, Images: msg.images, Watch: msg.watch, From: msg.from, Resume: msg.resume}
+	prompt := Entry{Kind: KindPrompt, At: stamp(m.opts.Now()), Text: cut(t.masker.Text(msg.text), MaxText), Model: msg.model, Mode: msg.mode, Images: msg.images, Attached: msg.files, Watch: msg.watch, From: msg.from, Resume: msg.resume}
 	if msg.now > 0 {
 		// Sent now and run on its own: the page knows it by its id.
 		prompt.Message = msg.command
@@ -1111,7 +1116,7 @@ func (m *Manager) emit(t *thread, entry Entry) {
 			entry.Error = &line
 		}
 	case KindPrompt:
-		if entry.Text == "" && len(entry.Images) == 0 {
+		if entry.Text == "" && len(entry.Images) == 0 && len(entry.Attached) == 0 {
 			return
 		}
 	}
