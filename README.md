@@ -335,7 +335,8 @@ account to you. Tried on Windows with Grok Build 2.0.25.
 A driven agent is kept out of `~/.mimamori`, which holds this machine's tokens and your other threads, in every mode
 (decision 0121). Only its thread's own worktree and attached files are open. It is refused, you are not asked, and the
 turn goes on. A path is judged by where it really goes, links and short names included, and a search that starts above
-the folder counts as reading it. Claude Code, Codex and OpenCode ask `mima closed-gate` before each call; `mima serve`
+the folder counts as reading it: with your home folder as the project, an agent has to name a folder in it to search. A
+command `mima` can't work out is refused when it could lead there. Claude Code, Codex and OpenCode ask `mima closed-gate` before each call; `mima serve`
 answers for Pi, and the gates of Grok and Antigravity refuse by themselves. Nothing is written in your agents' settings.
 
 Each Codex thread also opens with permissions of its own, so its sandbox keeps that folder closed whatever a command
@@ -344,10 +345,13 @@ reports with what it asked for, and runs nothing if they differ. On Windows that
 Windows 11 24H2 or newer; without it Codex asks before nearly every command, and `mima` lets the project's edits go ahead where the
 mode says so.
 
-What this doesn't stop: a command is judged by its text, so one that puts the path together by itself, or runs a script
-that does, gets through wherever nobody is asked and no sandbox holds it. That is "Accept everything" for every agent,
-Claude Code's Plan mode, and a command your own rules always allow. Tried on Windows with Claude Code, Codex, OpenCode
-and Pi; not on macOS or Linux, nor with Antigravity and Grok.
+What this doesn't stop: a command is judged by its text, which can't catch everything. One that has a program put the path
+together, runs a script file that holds it or starts another agent gets through wherever nobody is asked and no sandbox
+holds it. That is "Accept everything" for every agent, Claude Code's Plan mode, and a command your own rules always allow.
+If the check can't start, OpenCode doesn't run the call, nor does Claude Code from 2.1.295; an older Claude Code and Codex
+do. Tried on Windows with Claude Code 2.1.358, Codex 0.180.0, OpenCode 1.19.6 and Pi 1.11.0; not on macOS or Linux, nor
+with Antigravity and Grok. The oldest Codex that takes these permissions isn't known: with one that doesn't, your message
+doesn't run and the thread asks you to update Codex.
 
 A prompt may carry up to five images (decision 0073). `mima serve` downloads them from Mimamori with the runner token,
 which reads the images of this machine's own threads only, and gives them to the agent on its standard input. `mima`

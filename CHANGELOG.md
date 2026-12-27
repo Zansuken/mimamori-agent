@@ -19,12 +19,17 @@ What each `mima` release changes in what leaves the machine, and how it behaves.
 - **Driven agents are kept out of Mimamori's own folder (MIM-202, decision 0121).** `~/.mimamori` holds this machine's
   tokens and your other threads' files, and Codex and Pi could read it without asking, as could any agent in "Accept
   everything". A driven agent is now refused all of it but its thread's own worktree and attached files, in every mode,
-  without asking you. A search or a listing that starts above the folder is refused as well.
-  - A command is judged by its text. In "Accept everything", in Claude Code's Plan mode, or when your own rules always
-    allow a command, a script that puts the path together by itself still gets through.
-  - Each call of Claude Code, Codex and OpenCode starts `mima closed-gate` for a moment. If it can't answer, Claude Code
-    and OpenCode don't run the call.
-  - In a driven thread, Claude Code's hooks run even if you or the project turned them all off (`disableAllHooks`).
+  without asking you. A search or a listing that starts above the folder is refused as well, and so is a command `mima`
+  can't work out when it could lead there.
+  - A command is judged by its text, which can't catch everything. In "Accept everything", in Claude Code's Plan mode, or
+    when your own rules always allow a command, a program that puts the path together or a script file that holds it
+    still gets through.
+  - The agents that Claude Code, Codex and Pi start by themselves are held to the same rule.
+  - If your project is your home folder, an agent can't search the whole of it: it has to name a folder in it.
+  - Each call of Claude Code, Codex and OpenCode starts `mima closed-gate` for a moment. If that can't start or answer,
+    OpenCode doesn't run the call, nor does Claude Code from 2.1.295. An older Claude Code and Codex run it.
+  - In a driven thread, Claude Code's hooks run even if you or the project turned them all off (`disableAllHooks`): a
+    cloned project's own hooks too.
 - **Codex asks you before it writes outside the project, on Windows too (MIM-202, decision 0121).** In "Accept edits" on
   Windows, Codex gave such requests to a reviewer of its own, which said yes in your place. `mima` now names you as the
   one who approves, on every thread.
@@ -32,6 +37,7 @@ What each `mima` release changes in what leaves the machine, and how it behaves.
     "Accept edits". If Codex reports others than those asked for, your message doesn't run and the thread says why.
   - On Windows that takes an up-to-date Windows 11 24H2 or newer. Without it, Codex asks you before nearly every command.
   - In those two modes a command can no longer list your home folder or the root of your disk.
+  - In "Accept everything", and on a Windows without that sandbox, Codex can no longer type into a program that runs.
   - Codex no longer adds the project to the trusted ones in your `config.toml` when a driven thread starts.
   - Elsewhere on your machine, Codex and Pi still read without asking.
 - Tried on Windows with Claude Code, Codex, OpenCode and Pi. Not tried on macOS or Linux, nor with Antigravity and Grok
