@@ -78,6 +78,9 @@ func TestANameIsMadeSafeForTheDisk(t *testing.T) {
 		". . .":                 "file",
 		"":                      "file",
 		"report.":               "report",
+		"a.\u00a0":              "a",
+		"id_rsa.\u3000. ":       "id_rsa",
+		"\u00a0.env\u2009":      ".env",
 		"report.txt   ":         "report.txt",
 		"a\nb\tc.txt":           "abc.txt",
 		"a\u202egnp.exe":        "agnp.exe",
@@ -329,6 +332,31 @@ func TestASweepRemovesWhatNoThreadClaims(t *testing.T) {
 	slices.Sort(want)
 	if !slices.Equal(left, want) {
 		t.Errorf("left %q, want %q", left, want)
+	}
+}
+
+// A thread whose state can't be read is not known to this daemon, but it is not gone: its files stay, and its settings.
+func TestASweepKeepsTheFilesOfAThreadItCannotRead(t *testing.T) {
+	s := newSetup(t)
+	withFiles(t, s)
+	s.m.At("").With([]File{logFile}).StartAgent(AgentClaude, id, "~/code/api", false, "reply", "default", "plan")
+	s.waitTurns(id, 1)
+	s.quiet(id)
+	s.m.Close()
+	if err := os.WriteFile(s.m.statePath(id), []byte("{"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	s.open()
+	old := s.m.opts.Now().Add(-strayFiles - time.Hour)
+	if err := os.Chtimes(filepath.Join(s.filesRoot(), id), old, old); err != nil {
+		t.Fatal(err)
+	}
+	s.m.Sweep()
+	if len(saved(t, s, id)) != 1 {
+		t.Error("the files of a thread it cannot read are gone")
+	}
+	if _, err := os.Lstat(s.m.turnSettingsPath(id)); err != nil {
+		t.Errorf("its settings are gone: %v", err)
 	}
 }
 

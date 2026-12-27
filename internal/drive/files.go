@@ -67,7 +67,7 @@ func diskName(name string) string {
 		}
 		return r
 	}, strings.ToValidUTF8(name, ""))
-	name = strings.TrimSpace(strings.TrimRight(name, ". "))
+	name = strings.TrimLeftFunc(trimEnding(name), unicode.IsSpace)
 	if name == "" {
 		return "file"
 	}
@@ -83,7 +83,12 @@ func diskName(name string) string {
 		(len(stem)+utf8.RuneCountInString(extension) > maxDiskRunes || len(string(stem))+len(extension) > maxDiskBytes) {
 		stem = stem[:len(stem)-1]
 	}
-	return strings.TrimRight(string(stem), ". ") + extension
+	return trimEnding(string(stem)) + extension
+}
+
+// trimEnding is name without the dots and spaces of any kind at its end.
+func trimEnding(name string) string {
+	return strings.TrimRightFunc(name, func(r rune) bool { return r == '.' || unicode.IsSpace(r) })
 }
 
 // bare is an error without the path it happened at: a path here holds a file's name, which no log does.
@@ -236,7 +241,9 @@ func (m *Manager) removeFiles(thread string) {
 	}
 }
 
-// sweepFiles removes the folders of files of threads this machine no longer knows. Called with the lock held.
+// sweepFiles removes the folders of files of threads this machine no longer knows. One whose state can't be read is not
+// known, but not gone either: its folder stays while its state is there, or while looking for it fails in any other way
+// than finding nothing. Called with the lock held.
 func (m *Manager) sweepFiles() {
 	if realDir(m.filesRoot()) != nil {
 		return
@@ -247,6 +254,9 @@ func (m *Manager) sweepFiles() {
 	}
 	for _, entry := range entries {
 		if _, known := m.threads[entry.Name()]; known || !ValidID(entry.Name()) {
+			continue
+		}
+		if _, err := os.Lstat(m.statePath(entry.Name())); !errors.Is(err, fs.ErrNotExist) {
 			continue
 		}
 		if info, err := entry.Info(); err == nil && m.opts.Now().Sub(info.ModTime()) > strayFiles {
