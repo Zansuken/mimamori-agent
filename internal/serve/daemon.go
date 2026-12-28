@@ -556,8 +556,10 @@ func session(ctx context.Context, opts Options, api, token string, threads *driv
 	// Which folder was used last is said only once this connection's server has asked (decision 0095): an older server
 	// refuses the field.
 	latest := false
+	// So is that this machine has no place for helpers (MIM-218): an older server refuses the field, and closes the channel.
+	helpersTold := false
 	// So are the agents: each is started to say what it is.
-	agents := newReport(ctx, func() []drive.MachineAgent { return withHelpers(opts.Agents(ctx), threads.HelpersCan()) })
+	agents := newReport(ctx, func() []drive.MachineAgent { return opts.Agents(ctx) })
 	agents.ask()
 
 	// The logos asked for are read off the loop too, one at a time (decision 0077). Asks past the buffer are dropped:
@@ -621,6 +623,7 @@ func session(ctx context.Context, opts Options, api, token string, threads *driv
 				latest = latest || command.Latest
 				scan.ask()
 			case command.Type == "agents-ask":
+				helpersTold = helpersTold || command.AgentsHelpers
 				agents.ask()
 			case command.Type == "release":
 				opts.follow.offer(command.Release)
@@ -745,6 +748,9 @@ func session(ctx context.Context, opts Options, api, token string, threads *driv
 			agents.done()
 			if len(report) == 0 {
 				continue
+			}
+			if helpersTold {
+				report = withHelpers(report, threads.HelpersCan())
 			}
 			message, _ := json.Marshal(NewAgents(report))
 			if err := conn.Write(ctx, string(message)); err != nil {

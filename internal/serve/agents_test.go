@@ -7,9 +7,12 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"runtime"
+	"strings"
 	"sync/atomic"
 	"testing"
 
+	"github.com/Zansuken/mimamori-agent/internal/credentials"
 	"github.com/Zansuken/mimamori-agent/internal/drive"
 )
 
@@ -106,5 +109,64 @@ func TestTheAgentsAreReported(t *testing.T) {
 	}
 	if n := probes.Load(); n != 2 {
 		t.Errorf("%d probes", n)
+	}
+}
+
+// MIM-218: a machine with no place for helpers says so only to a server that has said it takes the flag: an older one
+// refuses the field, and closes the channel.
+func TestNoPlaceForHelpersIsSaidOnlyToAServerThatTakesIt(t *testing.T) {
+	if runtime.GOOS != "linux" {
+		t.Skip("the place is told by the environment of Linux here")
+	}
+	t.Setenv("XDG_RUNTIME_DIR", "")
+	for name, ask := range map[string]string{
+		"an older server":    `{"type":"agents-ask"}`,
+		"a server that does": `{"type":"agents-ask","helpers":true}`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			h := newHarness(t, "mimr_one")
+			h.stopAfter = 1
+			deep := h.home
+			for len(deep) < 140 {
+				deep = filepath.Join(deep, "a-deep-folder-name")
+			}
+			if err := os.MkdirAll(deep, 0o700); err != nil {
+				t.Fatal(err)
+			}
+			creds, _ := credentials.Load(h.home)
+			if err := credentials.Save(deep, *creds); err != nil {
+				t.Fatal(err)
+			}
+			h.home = deep
+			h.agents = func(context.Context) []drive.MachineAgent {
+				return []drive.MachineAgent{{Agent: "claude-code", Installed: true, Models: []drive.AgentModel{}}}
+			}
+			conn := newFakeConn()
+			h.next = func(int) (Conn, int, error) {
+				go func() {
+					reports := func(n int) func() bool {
+						return func() bool { return countPrefix(conn.wrote(), `{"type":"agents"`) == n }
+					}
+					h.waitFor(reports(1))
+					conn.reads <- readResult{text: ask}
+					h.waitFor(reports(2))
+					conn.reads <- readResult{err: errors.New("network gone")}
+				}()
+				return conn, 0, nil
+			}
+			if err := h.run(); err != nil {
+				t.Fatal(err)
+			}
+			told := 0
+			for _, line := range conn.wrote() {
+				if strings.HasPrefix(line, `{"type":"agents"`) && strings.Contains(line, `"helpers":false`) {
+					told++
+				}
+			}
+			// The first report goes before any word of the server's: never with the field.
+			if want := map[string]int{"an older server": 0, "a server that does": 1}[name]; told != want {
+				t.Errorf("%d reports say it, want %d", told, want)
+			}
+		})
 	}
 }

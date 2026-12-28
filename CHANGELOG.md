@@ -30,8 +30,13 @@ What each `mima` release changes in what leaves the machine, and how it behaves.
     macOS. A driven agent is refused that folder as it is refused `~/.mimamori` (0121). Where there is no such folder
     (Windows, or a system that doesn't give one), the page says that helpers can't start on this computer, and their
     switch no longer shows on.
-  - New on the wire: a flag `helpers: false` on each agent a machine reports, only when it has no place for the socket.
-    A `mima` older than 0.1.35 says nothing, and its page is as it was. Never a path.
+  - New on the wire: a flag `helpers: false` on each agent a machine reports, only when it has no place for the socket,
+    and only once the server has said, on the channel, that it takes the flag (an older server refuses it). A `mima`
+    older than 0.1.35 says nothing, and its page is as it was. Never a path.
+  - **On macOS with a deep home folder, Codex can no longer write in the temporary folder (`$TMPDIR`).** The socket's
+    folder is in it, and Codex's sandbox can't close one folder in a place it may write: it reads and writes the
+    project, and reads the rest, as before. If `TMPDIR` is not set, no place is used and helpers can't start: `/tmp` is
+    everyone's.
 
 ## 0.1.34 (2026-12-28)
 

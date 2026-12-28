@@ -12,6 +12,8 @@ import (
 	"strconv"
 	"strings"
 	"unicode/utf16"
+
+	"github.com/Zansuken/mimamori-agent/internal/pathless"
 )
 
 // Names of the service on each OS.
@@ -133,7 +135,7 @@ func (s Service) steps(ctx context.Context, commands ...[]string) error {
 			if said != "" {
 				said = ": " + said
 			}
-			return fmt.Errorf("%s failed (%v)%s", strings.Join(command, " "), err, said)
+			return fmt.Errorf("%s failed (%v)%s", strings.Join(command, " "), pathless.Bare(err), said)
 		}
 	}
 	return nil

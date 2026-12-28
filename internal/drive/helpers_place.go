@@ -7,8 +7,10 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"strings"
 
 	"github.com/Zansuken/mimamori-agent/internal/credentials"
+	"github.com/Zansuken/mimamori-agent/internal/pathless"
 )
 
 // Where the helpers' socket goes (MIM-218, decisions 0113 and 0121). A Unix socket's path may not pass 104 bytes on macOS
@@ -33,9 +35,38 @@ func systemRuntimeDirs() []string {
 			return []string{dir}
 		}
 	case "darwin":
-		return []string{os.TempDir()}
+		// Its own, in /var/folders: never /tmp, which is everyone's, where os.TempDir() goes when TMPDIR is not set.
+		if dir := os.Getenv("TMPDIR"); dir != "" {
+			return []string{dir}
+		}
 	}
 	return nil
+}
+
+// socketNames are the names a folder may go by where the system has two for it: on macOS /var, /tmp and /etc are links
+// into /private. A rule that names it by text, as a profile of Codex or a rule of Claude Code does, names both.
+func socketNames(folder, goos string) []string {
+	names := []string{folder}
+	if goos != "darwin" || folder == "" {
+		return names
+	}
+	for _, top := range []string{"/var", "/tmp", "/etc"} {
+		switch {
+		case folder == top || strings.HasPrefix(folder, top+"/"):
+			names = append(names, "/private"+folder)
+		case folder == "/private"+top || strings.HasPrefix(folder, "/private"+top+"/"):
+			names = append(names, strings.TrimPrefix(folder, "/private"))
+		}
+	}
+	return names
+}
+
+// sockNames are those of the closure's socket folder, none when it has none.
+func (c closure) sockNames() []string {
+	if c.Sock == "" {
+		return nil
+	}
+	return socketNames(c.Sock, runtime.GOOS)
 }
 
 // socketPlace says where the socket of the machine with this home goes: folder is the one made for it outside
@@ -75,7 +106,7 @@ func (m *Manager) HelpersCan() bool {
 // of the user's own, that only the user can open.
 func makeSocketFolder(folder string) error {
 	if err := os.Mkdir(folder, 0o700); err != nil && !os.IsExist(err) {
-		return bare(err)
+		return pathless.Bare(err)
 	}
 	if !onlyItsUser(folder) {
 		return errNotOurs

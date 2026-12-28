@@ -181,11 +181,11 @@ func (d pi) turn(t *thread, msg message, dir string) (string, string) {
 	}
 	extensions, err := m.piExtensionPaths()
 	if err != nil {
-		return StatusFailed, "could not start Pi: " + bare(err).Error()
+		return StatusFailed, "could not start Pi: " + pathless.Bare(err).Error()
 	}
 	gate, err := m.closure(t, dir).piGate(filepath.Dir(extensions[0]))
 	if err != nil {
-		return StatusFailed, "could not start Pi: " + bare(err).Error()
+		return StatusFailed, "could not start Pi: " + pathless.Bare(err).Error()
 	}
 	images, err := m.download(t, msg)
 	if err != nil {

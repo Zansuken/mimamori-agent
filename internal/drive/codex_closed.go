@@ -380,6 +380,10 @@ func (c closure) codexGrants(write bool, member codexMember) map[string]any {
 func (c closure) codexDenies(write bool, member codexMember) map[string]any {
 	c.look = newLook(time.Hour)
 	files := map[string]any{":root": "read", credentials.Dir(c.Home): "deny"}
+	// The helpers' socket's folder, when it is apart (MIM-218), by each name the system gives it.
+	for _, name := range c.sockNames() {
+		files[name] = "deny"
+	}
 	for _, dir := range c.Own {
 		c.give(files, dir, "read")
 	}
@@ -402,6 +406,10 @@ func (c closure) beside() []string {
 	folder := c.knows()
 	var all []string
 	add := func(path string) {
+		// Never the helpers' socket's folder, nor what is in it (MIM-218).
+		if c.Sock != "" && slices.ContainsFunc(lineage(path), func(at string) bool { return sameName(at, c.Sock) }) {
+			return
+		}
 		if !strings.ContainsAny(path, "*?[]") {
 			all = append(all, path)
 		}

@@ -92,25 +92,12 @@ func trimEnding(name string) string {
 	return strings.TrimRightFunc(name, func(r rune) bool { return r == '.' || unicode.IsSpace(r) })
 }
 
-// bare is an error without the path it happened at: a path here holds a file's name, which no log does.
-func bare(err error) error {
-	var path *fs.PathError
-	if errors.As(err, &path) {
-		return path.Err
-	}
-	var link *os.LinkError
-	if errors.As(err, &link) {
-		return link.Err
-	}
-	return err
-}
-
 var errNotOurs = errors.New("something else is there")
 
 // ownDir makes sure path is a folder of its own, made now or before: never a link or a junction, which are not followed.
 func ownDir(path string) error {
 	if err := os.Mkdir(path, 0o700); err != nil && !errors.Is(err, fs.ErrExist) {
-		return bare(err)
+		return pathless.Bare(err)
 	}
 	return realDir(path)
 }
@@ -118,7 +105,7 @@ func ownDir(path string) error {
 func realDir(path string) error {
 	info, err := os.Lstat(path)
 	if err != nil {
-		return bare(err)
+		return pathless.Bare(err)
 	}
 	if info.Mode().Type() != fs.ModeDir {
 		return errNotOurs
@@ -129,7 +116,7 @@ func realDir(path string) error {
 // threadFiles makes the thread's folder, for the member only.
 func (m *Manager) threadFiles(thread string) error {
 	if err := os.MkdirAll(credentials.Dir(m.opts.Home), 0o700); err != nil {
-		return bare(err)
+		return pathless.Bare(err)
 	}
 	if err := ownDir(m.filesRoot()); err != nil {
 		return err
@@ -159,7 +146,7 @@ func (m *Manager) saveFile(ctx context.Context, thread string, file File) error 
 			return nil
 		}
 		if err := os.Remove(target); err != nil {
-			return bare(err)
+			return pathless.Bare(err)
 		}
 	}
 	body, err := m.opts.File(ctx, thread, file.ID)
@@ -169,7 +156,7 @@ func (m *Manager) saveFile(ctx context.Context, thread string, file File) error 
 	defer func() { _ = body.Close() }()
 	part, err := os.CreateTemp(m.filesDir(thread), ".part-*")
 	if err != nil {
-		return bare(err)
+		return pathless.Bare(err)
 	}
 	defer func() { _ = os.Remove(part.Name()) }()
 	written, err := io.Copy(part, io.LimitReader(body, int64(file.Size)+1))
@@ -177,15 +164,15 @@ func (m *Manager) saveFile(ctx context.Context, thread string, file File) error 
 		err = closing
 	}
 	if err != nil {
-		return bare(err)
+		return pathless.Bare(err)
 	}
 	if written != int64(file.Size) {
 		return errors.New("a file is not the size it was said to be")
 	}
 	if err := os.Chmod(part.Name(), 0o400); err != nil {
-		return bare(err)
+		return pathless.Bare(err)
 	}
-	return bare(os.Rename(part.Name(), target))
+	return pathless.Bare(os.Rename(part.Name(), target))
 }
 
 // readableDirs is the thread's folder of files as an agent's rules name it, with slashes, by its real way too where the

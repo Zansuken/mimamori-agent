@@ -477,7 +477,7 @@ func runServe(args []string) int {
 	}
 	home, err := os.UserHomeDir()
 	if err != nil {
-		fmt.Fprintln(os.Stderr, "mima serve: no home folder:", err)
+		fmt.Fprintln(os.Stderr, "mima serve: no home folder:", pathless.Bare(err))
 		return 1
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
@@ -486,7 +486,7 @@ func runServe(args []string) int {
 	case "enable", "disable":
 		opts, err := serveOptions(home)
 		if err != nil {
-			fmt.Fprintf(os.Stderr, "mima serve %s: %v\n", sub, err)
+			fmt.Fprintf(os.Stderr, "mima serve %s: %v\n", sub, pathless.Bare(err))
 			return 1
 		}
 		run := serve.Enable
@@ -494,7 +494,7 @@ func runServe(args []string) int {
 			run = serve.Disable
 		}
 		if err := run(ctx, opts); err != nil {
-			fmt.Fprintf(os.Stderr, "mima serve %s: %v\n", sub, err)
+			fmt.Fprintf(os.Stderr, "mima serve %s: %v\n", sub, pathless.Bare(err))
 			return 1
 		}
 		return 0
@@ -564,7 +564,7 @@ func runDaemon(ctx context.Context, home string) int {
 		return 0
 	}
 	if err != nil {
-		fmt.Fprintln(os.Stderr, "mima serve run:", err)
+		fmt.Fprintln(os.Stderr, "mima serve run:", pathless.Bare(err))
 		return 1
 	}
 	defer release()

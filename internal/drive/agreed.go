@@ -53,7 +53,7 @@ func (m *Manager) agreements() ([]agreement, error) {
 		return nil, nil
 	}
 	if err != nil {
-		return nil, bare(err)
+		return nil, pathless.Bare(err)
 	}
 	var all []agreement
 	if err := json.Unmarshal(raw, &all); err != nil {
@@ -92,7 +92,7 @@ func (m *Manager) agree(a agreement) error {
 	if err != nil {
 		return err
 	}
-	return bare(writeAtomic(m.commandsDir(), m.agreedPath(), raw))
+	return pathless.Bare(writeAtomic(m.commandsDir(), m.agreedPath(), raw))
 }
 
 // projectOf is the project st's thread was started for, "" when that is not known or its folder is not linked to it any

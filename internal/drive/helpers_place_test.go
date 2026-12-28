@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -210,5 +211,61 @@ func TestADrivenAgentIsRefusedTheFolderOfTheSocket(t *testing.T) {
 	th := &thread{id: ownThread}
 	if got := s.m.closure(th, work); got.Sock != folder {
 		t.Errorf("a turn's closure names %q", got.Sock)
+	}
+}
+
+// Codex's profiles and Claude Code's rules name the socket's folder (MIM-218).
+func TestEachAgentsRulesCloseTheFolderOfTheSocket(t *testing.T) {
+	runtimeAt(t)
+	s := newSetup(t)
+	s.m.opts.Home = deepHome(t)
+	folder, _, ok := socketPlace(s.m.opts.Home)
+	if !ok {
+		t.Fatal("no place")
+	}
+	work := t.TempDir()
+	c := closure{Home: s.m.opts.Home, Dir: work, Sock: folder}
+	for _, write := range []bool{false, true} {
+		files := c.codexDenies(write, codexMember{})["filesystem"].(map[string]any)
+		if files[folder] != "deny" {
+			t.Errorf("the profile that denies, write=%v, leaves it: %v", write, files)
+		}
+		for path := range c.codexGrants(write, codexMember{})["filesystem"].(map[string]any) {
+			if path == folder || strings.HasPrefix(path, folder+string(filepath.Separator)) {
+				t.Errorf("the profile that grants lists %s", path)
+			}
+		}
+	}
+	// A closure with no such folder adds nothing to the profile.
+	if _, has := (closure{Home: c.Home, Dir: work}).codexDenies(false, codexMember{})["filesystem"].(map[string]any)[folder]; has {
+		t.Error("a folder that is not the closure's is denied")
+	}
+}
+
+func TestOnMacOSTheFolderIsNamedUnderBothSpellings(t *testing.T) {
+	for _, tc := range []struct {
+		folder string
+		want   []string
+	}{
+		{"/var/folders/zz/abc/T/mima-1", []string{"/var/folders/zz/abc/T/mima-1", "/private/var/folders/zz/abc/T/mima-1"}},
+		{"/private/var/folders/zz/abc/T/mima-1", []string{"/private/var/folders/zz/abc/T/mima-1", "/var/folders/zz/abc/T/mima-1"}},
+		{"/Users/a/tmp/mima-1", []string{"/Users/a/tmp/mima-1"}},
+	} {
+		if got := socketNames(tc.folder, "darwin"); !slices.Equal(got, tc.want) {
+			t.Errorf("%s: %v", tc.folder, got)
+		}
+	}
+	if got := socketNames("/var/run/user/1/mima-1", "linux"); len(got) != 1 {
+		t.Errorf("Linux has one name: %v", got)
+	}
+}
+
+func TestMacOSWithNoTMPDIRHasNoPlaceAndNeverTakesSlashTmp(t *testing.T) {
+	if runtime.GOOS != "darwin" {
+		t.Skip("only macOS reads TMPDIR for the socket")
+	}
+	t.Setenv("TMPDIR", "")
+	if dirs := systemRuntimeDirs(); len(dirs) != 0 {
+		t.Errorf("places %v", dirs)
 	}
 }

@@ -196,7 +196,7 @@ func (m *Manager) saveRuns(t *thread) error {
 		return err
 	}
 	path := m.runsPath(t.id)
-	if err := bare(writeAtomic(filepath.Dir(path), path, raw)); err != nil {
+	if err := pathless.Bare(writeAtomic(filepath.Dir(path), path, raw)); err != nil {
 		m.opts.Log("thread %s: could not save its commands: %v", t.id, pathless.Bare(err))
 		return err
 	}

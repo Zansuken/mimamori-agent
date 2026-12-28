@@ -155,18 +155,18 @@ func (d codex) turn(t *thread, msg message, dir string) (string, string) {
 	// Made with no image too: a message sent into the turn may bring one, and the thread is told once what it may read.
 	folder, err := os.MkdirTemp(credentials.Dir(m.opts.Home), "codex-images-")
 	if err != nil {
-		return StatusFailed, "could not start Codex: " + bare(err).Error()
+		return StatusFailed, "could not start Codex: " + pathless.Bare(err).Error()
 	}
 	defer func() { _ = os.RemoveAll(folder) }()
 	files, err := codexFiles(folder, msg, images)
 	if err != nil {
-		return StatusFailed, "could not start Codex: " + bare(err).Error()
+		return StatusFailed, "could not start Codex: " + pathless.Bare(err).Error()
 	}
 	closed, word := m.closure(t, dir), newAskID()
 	closed.Own = append(closed.Own, folder)
 	hook, err := closed.codexHookArg(word)
 	if err != nil {
-		return StatusFailed, "could not start Codex: " + bare(err).Error()
+		return StatusFailed, "could not start Codex: " + pathless.Bare(err).Error()
 	}
 	cmd := exec.Command(path, "-c", hook, "app-server")
 	cmd.Dir = dir

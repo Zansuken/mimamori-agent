@@ -132,7 +132,7 @@ func (m *Manager) claudeSettings(thread, folder string, c closure) ([]string, er
 	raw, _ := json.Marshal(settings)
 	path := m.turnSettingsPath(thread)
 	if err := writeAtomic(filepath.Dir(path), path, raw); err != nil {
-		return nil, bare(err)
+		return nil, pathless.Bare(err)
 	}
 	return []string{"--settings", path}, nil
 }

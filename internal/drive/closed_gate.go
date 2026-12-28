@@ -138,8 +138,11 @@ func (c closure) claudeDenies() []string {
 	add(root, "files", "worktrees")
 	add(filepath.Join(root, "files"))
 	add(filepath.Join(root, "worktrees"))
-	if c.Sock != "" && !strings.ContainsAny(c.Sock, "*?[]{}()") {
-		if rule, ok := claudePath(filepath.ToSlash(c.Sock)); ok {
+	for _, name := range c.sockNames() {
+		if strings.ContainsAny(name, "*?[]{}()") {
+			continue
+		}
+		if rule, ok := claudePath(filepath.ToSlash(name)); ok {
 			rules = append(rules, "Read("+rule+"/**)", "Edit("+rule+"/**)")
 		}
 	}
