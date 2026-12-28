@@ -20,6 +20,9 @@ import (
 const (
 	// gitTime bounds each comparison, snapshot or clean-up.
 	gitTime = 30 * time.Second
+	// removeWait is how long a worktree waits for the others of its repository to go: one that waited in vain goes at the
+	// next sweep.
+	removeWait = 2 * time.Minute
 	// lookEvery is how often a thread-look may compare again.
 	lookEvery = 15 * time.Second
 	// A thread without a turn for idleTree loses its worktree; a week later, when the room has deleted it too (90 days
@@ -413,6 +416,9 @@ func (m *Manager) tidy(id string, st state) bool {
 	}
 	gone := func() bool {
 		if st.Rest == restGone {
+			// The wait for its turn may have used up ctx.
+			ctx, cancel := context.WithTimeout(context.WithoutCancel(m.ctx), gitTime)
+			defer cancel()
 			m.forgetPoints(ctx, id)
 		}
 		return true
@@ -425,7 +431,10 @@ func (m *Manager) tidy(id string, st state) bool {
 		return false
 	}
 	branch := changes.Branch(ctx, st.Dir)
-	if err := changes.RemoveWorktree(ctx, st.Dir); err != nil {
+	// The daemon's stop ends this wait, never a removal.
+	turn, leave := context.WithTimeout(m.ctx, removeWait)
+	defer leave()
+	if err := changes.RemoveWorktree(turn, st.Dir, gitTime); err != nil {
 		m.opts.Log("thread %s: its worktree could not be removed: %v", id, err)
 		return false
 	}

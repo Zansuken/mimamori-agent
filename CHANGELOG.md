@@ -10,6 +10,9 @@ What each `mima` release changes in what leaves the machine, and how it behaves.
   still names another program. As before, a subagent is refused `~/.mimamori` and starts no other.
   - On Windows, Stop also ends what a Pi turn or its subagent left running through Git Bash.
   - Nothing new leaves your machine.
+- **Many worktrees removed at once (MIM-213).** Those of one repository now go one after the other: when driving was turned
+  off for a team, Git could fail one that met another's half-removed. One that waits more than two minutes for its turn goes
+  at the next daily clean-up.
 
 ## 0.1.32 (2026-12-28)
 

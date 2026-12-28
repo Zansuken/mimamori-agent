@@ -258,17 +258,6 @@ func Unshipped(ctx context.Context, dir, remote, branch, base string) bool {
 	return !Settled(ctx, dir, base)
 }
 
-// RemoveWorktree removes the worktree at dir, never by force; its branch stays.
-func RemoveWorktree(ctx context.Context, dir string) error {
-	common, err := output(ctx, dir, nil, "rev-parse", "--path-format=absolute", "--git-common-dir")
-	if err != nil {
-		return err
-	}
-	// From the repository: a folder that is some process's own can't be removed on Windows.
-	_, err = output(ctx, strings.TrimSpace(common), nil, "worktree", "remove", dir)
-	return err
-}
-
 // HooksIn are the options that make Git look for the repository's hooks in dir.
 func HooksIn(dir string) []string {
 	return []string{"-c", "core.hooksPath=" + filepath.ToSlash(dir)}
