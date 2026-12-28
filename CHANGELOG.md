@@ -8,19 +8,24 @@ What each `mima` release changes in what leaves the machine, and how it behaves.
   config names (MIM-217, decision 0113).** MIM-211 did this for a helper's worktree and its commit. Now it covers the
   snapshot of a folder when a thread starts and before each turn, the comparison after a turn or a look, the look at the
   branch that follows it, `git status` in a lead's folder before a helper starts, the look at a worktree before it is
-  removed, and going back to a message. An agent that can write `.git/config` could otherwise name a filter,
-  `core.fsmonitor` or another program there, and `mima` would start it outside the thread's approvals.
+  removed and its removal, and going back to a message. An agent that can write `.git/config` could otherwise name a
+  filter, `core.fsmonitor` or another program there, and `mima` would start it outside the thread's approvals.
   - What you set in your global or system Git config runs as before, Git LFS installed globally included. The buttons
-    you click (Ship, Commit, Push, Merge) keep your hooks and filters, and the repository's.
+    you click (Ship, Commit, Push, Merge) keep your hooks and filters, and the repository's. Starting a worktree thread
+    still runs the repository's checkout filter and `post-checkout` hook, so your own Git LFS `--local` files arrive whole.
   - A file under a filter that only the repository sets (Git LFS installed with `--local`, git-crypt, a filter that
     changes the content) is now kept in a snapshot as its bytes on disk, and going back writes those bytes: the file is
-    the same to the byte afterwards. A snapshot an older `mima` made goes back through the filters, as before.
+    the same to the byte afterwards, whatever the repository's rules on line endings, `ident` or `working-tree-encoding`
+    say. A sparse checkout's files outside the cone are left alone. Going back to a snapshot an older `mima` made runs
+    the repository's filters, which it went through, and none of its other programs.
   - In a folder thread, such a file counts as changed only when its bytes changed. A worktree is compared with a
-    commit, whose copy went through the filter, so `mima` can't tell: a file Git sees as touched is left out of the
-    list, and the page says that some files under such a filter aren't listed. New on the wire: that flag alone
+    commit, whose copy went through the filter, so `mima` can't tell: when Git sees such a file touched, the page says
+    that changes may exist that can't be listed, above Ship too, which stays offered. New on the wire: that flag alone
     (`unsure: true`), never which files nor how many, sent only once the server says it takes it.
-  - It costs about 4 ms a turn on a repository of 2,400 files, and about 33 ms when the repository sets a filter of
-    its own.
+  - The cost: reading such a file once per change (one 200 MiB file, about half a second), then about 30 ms a turn on a
+    repository of 2,400 files; without such a filter, about 1 ms. Each version read is kept among the repository's
+    objects, about its size for an LFS file: a snapshot's while its thread's refs last, a comparison's until Git's own
+    clean-up.
 
 - **A machine that only runs Mimamori threads follows a release within the hour (MIM-219, decision 0124).** Until now only
   `mima flush`, started by the hooks of an agent, updated `mima`: with no agent started in a terminal, `mima serve` stayed

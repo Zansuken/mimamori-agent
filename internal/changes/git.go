@@ -410,15 +410,14 @@ func snapshot(ctx context.Context, dir, folder string, keep, asOnDisk bool) (tre
 		done()
 		return tree{}, nothing, err
 	}
-	if err := held.add(ctx, root, env, append(slices.Clone(options), "-c", "core.safecrlf=false", "-c", "advice.addEmbeddedRepo=false")); err != nil {
+	if err := held.add(ctx, root, env, append(slices.Clone(options), "-c", "core.safecrlf=false", "-c", "advice.addEmbeddedRepo=false"),
+		g.offSpecs()...); err != nil {
 		done()
 		return tree{}, nothing, err
 	}
-	if asOnDisk {
-		if err := x.unfilter(ctx, g); err != nil {
-			done()
-			return tree{}, nothing, err
-		}
+	if err := x.unfilter(ctx, g, asOnDisk); err != nil {
+		done()
+		return tree{}, nothing, err
 	}
 	id, err := output(ctx, root, env, append(options, "write-tree")...)
 	if err != nil {

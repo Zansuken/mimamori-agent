@@ -26,6 +26,8 @@ type index struct {
 	options []string
 	// own is mima's own folder, which this index leaves out.
 	own Own
+	// raw are files under a filter that is off, which mima writes and checks itself, byte for byte (raw.go).
+	raw []string
 }
 
 func (x index) git(ctx context.Context, stdin []string, args ...string) (string, error) {
@@ -113,18 +115,18 @@ func Restore(ctx context.Context, dir, own, ref, to string, asOnDisk bool) (stri
 		return "", err
 	}
 	defer func() { _ = os.RemoveAll(tmp) }()
-	var g *Guard
-	if asOnDisk {
-		if g, err = Unasked(ctx, strings.TrimSpace(places[0]), filepath.Join(tmp, "no-hooks"), nil); err != nil {
-			return "", err
-		}
+	unasked := Unasked
+	if !asOnDisk {
+		unasked = UnaskedWithFilters
 	}
+	g, err := unasked(ctx, strings.TrimSpace(places[0]), filepath.Join(tmp, "no-hooks"), nil)
+	if err != nil {
+		return "", err
+	}
+	var raw []string
 	named := func(name string) index {
-		env := []string{"GIT_INDEX_FILE=" + filepath.Join(tmp, name)}
-		if g != nil {
-			env = append(slices.Clone(g.Env()), env...)
-		}
-		return index{root: strings.TrimSpace(places[0]), env: env, options: noHooks(tmp), own: held}
+		env := append(slices.Clone(g.Env()), "GIT_INDEX_FILE="+filepath.Join(tmp, name))
+		return index{root: strings.TrimSpace(places[0]), env: env, options: noHooks(tmp), own: held, raw: raw}
 	}
 	if held.Held() {
 		// The tree without the folder: an older mima may have taken it.
@@ -151,13 +153,11 @@ func Restore(ctx context.Context, dir, own, ref, to string, asOnDisk bool) (stri
 	if err := work.without(ctx); err != nil {
 		return "", err
 	}
-	if err := held.add(ctx, work.root, work.env, work.settings()); err != nil {
+	if err := held.add(ctx, work.root, work.env, work.settings(), g.offSpecs()...); err != nil {
 		return "", err
 	}
-	if g != nil {
-		if err := work.unfilter(ctx, g); err != nil {
-			return "", err
-		}
+	if err := work.unfilter(ctx, g, true); err != nil {
+		return "", err
 	}
 	if err := work.addInTheWay(ctx, to); err != nil {
 		return "", err
@@ -188,7 +188,21 @@ func Restore(ctx context.Context, dir, own, ref, to string, asOnDisk bool) (stri
 	if err := held.inTheWay(changed); err != nil {
 		return "", err
 	}
-	err = work.become(ctx, from, to, gone, written)
+	// Git would convert the files under a filter that is off: mima writes them itself.
+	if raw, err = work.rawAmong(ctx, g, from, to, changed); err != nil {
+		return "", err
+	}
+	work.raw = raw
+	target := to
+	if len(raw) > 0 {
+		if target, err = named("mid").mixed(ctx, to, from, raw); err != nil {
+			return "", err
+		}
+	}
+	err = work.become(ctx, from, target, work.notRaw(gone), work.notRaw(written))
+	if err == nil {
+		err = work.writeRaw(ctx, to, raw)
+	}
 	if err == nil {
 		err = named("spared").spare(ctx, from, gone)
 	}
@@ -275,7 +289,13 @@ func (x index) inside(name string) ([]string, error) {
 
 // become checks the tree `to` out over `from`, which this index and the files match, and proves that it did.
 func (x index) become(ctx context.Context, from, to string, gone, written []string) error {
+	if err := x.hide(ctx); err != nil {
+		return err
+	}
 	if _, err := x.git(ctx, nil, "read-tree", "-m", "-u", from, to); err != nil {
+		return err
+	}
+	if err := x.hide(ctx); err != nil {
 		return err
 	}
 	// Git goes on past a file it can't delete, with a warning only.
@@ -343,6 +363,12 @@ func (x index) spare(ctx context.Context, from string, gone []string) error {
 	if err := x.own.inTheWay(ignored); err != nil {
 		return err
 	}
+	if err := x.writeRaw(ctx, from, slices.DeleteFunc(slices.Clone(ignored), func(name string) bool { return !slices.Contains(x.raw, name) })); err != nil {
+		return err
+	}
+	if ignored = x.notRaw(ignored); len(ignored) == 0 {
+		return nil
+	}
 	if _, err := x.git(ctx, nil, "read-tree", from); err != nil {
 		return err
 	}
@@ -360,13 +386,19 @@ func (x index) rollback(ctx context.Context, from string, gone, written []string
 		return err
 	}
 	// What was at these places before is in `from`: what is there now was written since.
-	for _, name := range written {
+	for _, name := range x.notRaw(written) {
 		if x.left([]string{name}, gone) == "" {
 			continue
 		}
 		if err := os.Remove(filepath.Join(x.root, filepath.FromSlash(name))); err != nil {
 			return err
 		}
+	}
+	if err := x.writeRaw(ctx, from, x.raw); err != nil {
+		return err
+	}
+	if err := x.hide(ctx); err != nil {
+		return err
 	}
 	_, _ = x.git(ctx, nil, "update-index", "-q", "--refresh")
 	differ, err := x.names(ctx, "diff-files", "-z", "--name-only", "--ignore-submodules")

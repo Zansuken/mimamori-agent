@@ -178,9 +178,13 @@ func (o Own) Added(err error) error {
 	return err
 }
 
-// add is `git add -A` in an index of mima's own, without the folder.
-func (o Own) add(ctx context.Context, root string, env, options []string) error {
-	cmd := git(ctx, root, env, append(slices.Clone(options), o.Add()...)...)
+// add is `git add -A` in an index of mima's own, without the folder, nor what the pathspecs of except leave out.
+func (o Own) add(ctx context.Context, root string, env, options []string, except ...string) error {
+	args := append(slices.Clone(options), o.Add()...)
+	if len(except) > 0 && !o.Held() {
+		args = append(args, "--", ":/")
+	}
+	cmd := git(ctx, root, env, append(args, except...)...)
 	var stderr bytes.Buffer
 	cmd.Stderr = &stderr
 	err := o.Added(cmd.Run())

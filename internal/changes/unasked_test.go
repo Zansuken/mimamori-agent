@@ -339,3 +339,193 @@ func TestCleanUnasked(t *testing.T) {
 		t.Error("the member's status lost it")
 	}
 }
+
+// Removing an idle worktree: Git looks at its files first, and runs nothing of the repository's for it.
+func TestRemovingAWorktreeRunsNothingOfTheRepository(t *testing.T) {
+	for name, set := range map[string]func(g guarded){
+		"fsmonitor": func(g guarded) { g.git("config", "core.fsmonitor", g.says("evil", "false")) },
+		"filter": func(g guarded) {
+			g.git("config", "filter.f.clean", g.says("evil", "cat"))
+			g.git("config", "filter.f.smudge", g.says("evil", "cat"))
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			prepare := func(branch string) (guarded, string) {
+				g := newGuarded(t)
+				tree := g.tree(branch)
+				g.git("worktree", "add", "-q", "-b", branch, tree)
+				old := time.Now().Add(-time.Hour)
+				_ = os.Chtimes(filepath.Join(tree, "a.txt"), old, old)
+				set(g)
+				g.ran()
+				return g, tree
+			}
+			g, tree := prepare("plain")
+			common := strings.TrimSpace(g.git("rev-parse", "--path-format=absolute", "--git-common-dir"))
+			g.plainGit(nil, "-C", common, "worktree", "remove", tree)
+			if len(g.ran()) == 0 {
+				t.Fatal("without the guard, ran nothing")
+			}
+			g, tree = prepare("safe")
+			if err := RemoveWorktree(context.Background(), tree, "", 30*time.Second); err != nil {
+				t.Fatal(err)
+			}
+			if got := g.ran(); len(got) > 0 {
+				t.Errorf("ran %q", got)
+			}
+			if _, err := os.Stat(tree); err == nil {
+				t.Error("the worktree is still there")
+			}
+		})
+	}
+}
+
+// A sparse checkout leaves files out of the folder: a snapshot, a comparison and going back take no notice of them.
+func TestASparseCheckoutWithAnOffFilter(t *testing.T) {
+	for name, set := range map[string][]string{"cone": {"sparse-checkout", "set", "in"}, "not cone": {"sparse-checkout", "set", "--no-cone", "/in/"}} {
+		t.Run(name, func(t *testing.T) {
+			g := offFilter(t, "lfs")
+			g.write("in/a.bin", "in\n")
+			g.write("out/b.bin", "out\n")
+			g.git("add", "-A")
+			g.git("commit", "-qm", "two")
+			g.git(set...)
+			ctx := context.Background()
+			tree, err := SnapshotWorktree(ctx, g.dir, "", turnRef)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := g.git("cat-file", "blob", tree+":in/a.bin"); got != "in" {
+				t.Errorf("the snapshot holds %q", got)
+			}
+			if got := g.git("cat-file", "blob", tree+":out/b.bin"); got != "stored: out" {
+				t.Errorf("outside, the snapshot holds %q", got)
+			}
+			if c, err := Compare(ctx, g.dir, "", tree, true, &mask.Masker{}); err != nil || len(c.Files) > 0 {
+				t.Errorf("compared: %q, %v", paths(c), err)
+			}
+			g.write("in/a.bin", "changed\n")
+			if _, err := Restore(ctx, g.dir, "", backRef, tree, true); err != nil {
+				t.Fatal(err)
+			}
+			if got := g.bytesOf("in/a.bin"); got != "in\n" {
+				t.Errorf("in/a.bin is %q", got)
+			}
+			if _, err := os.Stat(filepath.Join(g.dir, "out")); err == nil {
+				t.Error("a folder outside the checkout was written")
+			}
+		})
+	}
+}
+
+// Under a filter that is off, the rules on line endings, ident and encodings are not applied either: the bytes come back.
+func TestAnOffFilterKeepsTheBytesWhateverTheRules(t *testing.T) {
+	for name, c := range map[string]struct {
+		attrs, content string
+		config         [][2]string
+	}{
+		"text with CRLF":      {"*.bin filter=lfs text\n", "a\r\nb\r\n", nil},
+		"autocrlf input":      {"*.bin filter=lfs\n", "a\r\nb\r\n", [][2]string{{"core.autocrlf", "input"}}},
+		"eol crlf, mixed":     {"*.bin filter=lfs text eol=crlf\n", "a\nb\r\n", nil},
+		"ident":               {"*.bin filter=lfs ident\n", "x $Id: 0123456789012345678901234567890123456789 $\n", nil},
+		"UTF-16":              {"*.bin filter=lfs text working-tree-encoding=UTF-16\n", "\xff\xfeh\x00i\x00\n\x00", nil},
+		"UTF-16 without BOM":  {"*.bin filter=lfs text working-tree-encoding=UTF-16\n", "h\x00i\x00\n\x00", nil},
+		"binary with CRLF":    {"*.bin filter=lfs -text\n", "\x00\x01binary\r\n", nil},
+		"executable, renamed": {"*.bin filter=lfs\n", "run\r\n", nil},
+	} {
+		t.Run(name, func(t *testing.T) {
+			g := newGuarded(t)
+			for _, kv := range c.config {
+				g.git("config", kv[0], kv[1])
+			}
+			g.write(".gitattributes", c.attrs)
+			g.git("config", "filter.lfs.clean", "sed 's/^/stored: /'")
+			g.git("config", "filter.lfs.smudge", "sed 's/^stored: //'")
+			g.git("add", "-A")
+			g.git("commit", "-qm", "attrs")
+			file := filepath.Join(g.dir, "a.bin")
+			if err := os.WriteFile(file, []byte(c.content), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			ctx := context.Background()
+			tree, err := SnapshotWorktree(ctx, g.dir, "", turnRef)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := g.git("cat-file", "blob", tree+":a.bin"); got != strings.TrimSpace(c.content) {
+				t.Errorf("the snapshot holds %q", got)
+			}
+			if strings.HasPrefix(name, "executable") {
+				if err := os.Rename(file, filepath.Join(g.dir, "b.bin")); err != nil {
+					t.Fatal(err)
+				}
+			} else if err := os.WriteFile(file, []byte("other\n"), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := Restore(ctx, g.dir, "", backRef, tree, true); err != nil {
+				t.Fatal(err)
+			}
+			if got := g.bytesOf("a.bin"); got != c.content {
+				t.Errorf("a.bin is %q, was %q", got, c.content)
+			}
+			if info, err := os.Stat(file); err != nil || info.Mode()&0o100 == 0 {
+				t.Errorf("a.bin lost its mode: %v", err)
+			}
+			if got := g.bytesOf("b.bin"); got != "<none>" {
+				t.Errorf("b.bin is %q", got)
+			}
+		})
+	}
+}
+
+// Going back to a snapshot an older mima made runs the repository's filters, which it went through, and nothing else.
+func TestAnOlderSnapshotRunsOnlyTheFilters(t *testing.T) {
+	g := offFilter(t, "lfs")
+	g.git("config", "core.fsmonitor", g.says("evil", "false"))
+	g.git("config", "filter.lfs.smudge", g.says("smudge", "sed 's/^stored: //'"))
+	tree := g.git("rev-parse", "HEAD^{tree}")
+	g.write("a.bin", "second\n")
+	g.ran()
+	if _, err := Restore(context.Background(), g.dir, "", backRef, tree, false); err != nil {
+		t.Fatal(err)
+	}
+	if got := g.ran(); !slices.Equal(got, []string{"smudge"}) {
+		t.Errorf("ran %q", got)
+	}
+	if got := g.bytesOf("a.bin"); got != "first\n" {
+		t.Errorf("a.bin is %q", got)
+	}
+}
+
+// A file untouched since mima hashed it is not read again: its blob is reused. One written since is read again.
+func TestAnUntouchedFileIsHashedOnce(t *testing.T) {
+	g := offFilter(t, "lfs")
+	ctx := context.Background()
+	file := filepath.Join(g.dir, "a.bin")
+	old := time.Now().Add(-time.Hour)
+	_ = os.Chtimes(file, old, old)
+	first, err := SnapshotWorktree(ctx, g.dir, "", turnRef)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Other bytes under the same size and time: only a read would see them.
+	if err := os.WriteFile(file, []byte("FIRST\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	_ = os.Chtimes(file, old, old)
+	second, err := SnapshotWorktree(ctx, g.dir, "", turnRef)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if a, b := g.git("rev-parse", first+":a.bin"), g.git("rev-parse", second+":a.bin"); a != b {
+		t.Error("an untouched file was read again")
+	}
+	g.touch("a.bin")
+	third, err := SnapshotWorktree(ctx, g.dir, "", turnRef)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := g.git("cat-file", "blob", third+":a.bin"); got != "FIRST" {
+		t.Errorf("a file written since holds %q", got)
+	}
+}

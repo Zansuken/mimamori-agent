@@ -29,6 +29,8 @@ type Guard struct {
 	// off are the filters that don't run: the member has none of that name to put back.
 	off  []string
 	left bool
+	// filters says the repository's filters run, as for a snapshot an older mima made through them.
+	filters bool
 }
 
 // guardEnv keeps Git from fetching an object that is missing from a partial clone: the repository says from where, and
@@ -60,7 +62,17 @@ func (s setting) members() bool {
 // Unasked reads the settings that count in dir. empty is a folder of mima's own that holds nothing, where Git looks for
 // hooks; run runs a command, and ends all that it started when its context ends.
 func Unasked(ctx context.Context, dir, empty string, run func(*exec.Cmd) error) (*Guard, error) {
-	g := &Guard{empty: empty, run: run, env: guardEnv}
+	return unasked(ctx, dir, empty, run, false)
+}
+
+// UnaskedWithFilters is Unasked, but for the repository's filters, which run: a snapshot an older mima made holds what
+// they gave, and only they give the files back. Its hooks, core.fsmonitor and the other programs stay off.
+func UnaskedWithFilters(ctx context.Context, dir, empty string, run func(*exec.Cmd) error) (*Guard, error) {
+	return unasked(ctx, dir, empty, run, true)
+}
+
+func unasked(ctx context.Context, dir, empty string, run func(*exec.Cmd) error, filters bool) (*Guard, error) {
+	g := &Guard{empty: empty, run: run, env: guardEnv, filters: filters}
 	found, err := g.settings(ctx, dir)
 	if err != nil {
 		return nil, err
@@ -178,6 +190,9 @@ func (g *Guard) answers(found []setting) (set []setting, access bool) {
 				give(s.key, s.value)
 			}
 		}
+	}
+	if g.filters {
+		filters = nil
 	}
 	for _, name := range filters {
 		key := func(part string) string { return "filter." + name + "." + part }
@@ -360,45 +375,6 @@ func (g *Guard) unfiltered(ctx context.Context, root string) ([]string, error) {
 		}
 	}
 	return names, nil
-}
-
-// unfilter adds again, as they are on disk, the files of this index that a filter that is off covers. Git would keep
-// the copy it has of one it thinks unchanged, which went through the filter: a Git LFS pointer, say, where the file holds
-// its content. Going back writes what a snapshot holds, unfiltered too: the file must come back the same to the byte.
-func (x index) unfilter(ctx context.Context, g *Guard) error {
-	if !g.Off() {
-		return nil
-	}
-	staged, err := x.names(ctx, "ls-files", "-z", "--stage")
-	if err != nil {
-		return err
-	}
-	var files []string
-	for _, entry := range staged {
-		about, name, _ := strings.Cut(entry, "\t")
-		// A repository in this one goes through no filter.
-		if !strings.HasPrefix(about, "160000 ") && !slices.Contains(files, name) {
-			files = append(files, name)
-		}
-	}
-	if len(files) == 0 {
-		return nil
-	}
-	named, err := x.git(ctx, files, "check-attr", "-z", "--stdin", "filter")
-	if err != nil {
-		return err
-	}
-	var off []string
-	for fields := strings.Split(named, "\x00"); len(fields) >= 3; fields = fields[3:] {
-		if slices.Contains(g.off, fields[2]) {
-			off = append(off, ":(top,literal)"+fields[0])
-		}
-	}
-	if len(off) == 0 {
-		return nil
-	}
-	_, err = x.git(ctx, off, "add", "--renormalize", "--pathspec-from-file=-", "--pathspec-file-nul")
-	return err
 }
 
 // Left says whether Add left a file out: it changed, and a filter that is off covers it.

@@ -2,6 +2,8 @@ package changes
 
 import (
 	"context"
+	"os"
+	"path/filepath"
 	"strings"
 	"sync"
 	"time"
@@ -75,7 +77,18 @@ func RemoveWorktree(ctx context.Context, dir, own string, within time.Duration) 
 	// Its time starts here: the links of a large node_modules take some.
 	removing, cancel := context.WithTimeout(context.WithoutCancel(ctx), within)
 	defer cancel()
+	// Nobody clicked for it, and Git looks at the files first: it runs no program that the repository's settings name
+	// (decision 0113). A file under a filter that is then off and that Git sees touched keeps the worktree, as a change.
+	tmp, err := os.MkdirTemp("", "mimamori-")
+	if err != nil {
+		return err
+	}
+	defer func() { _ = os.RemoveAll(tmp) }()
+	g, err := Unasked(removing, dir, filepath.Join(tmp, "no-hooks"), nil)
+	if err != nil {
+		return err
+	}
 	// From the repository: a folder that is some process's own can't be removed on Windows.
-	_, err = output(removing, common, nil, "worktree", "remove", dir)
+	_, err = output(removing, common, g.Env(), "worktree", "remove", dir)
 	return err
 }
