@@ -59,7 +59,7 @@ func (g guarded) read(path string) string {
 }
 
 func (g guarded) make(name string) (*Guard, error) {
-	return UnaskedWorktree(context.Background(), g.dir, g.tree(name), g.t.TempDir(), nil, "-b", name, g.tree(name))
+	return UnaskedWorktree(context.Background(), g.dir, g.tree(name), name, "HEAD", g.t.TempDir(), nil)
 }
 
 // Each is a place where an agent can write, and Git runs what it says there as it makes a worktree.
@@ -187,6 +187,65 @@ func TestAWorktreeRunsTheMembersFilters(t *testing.T) {
 		if got := g.read(filepath.Join(g.tree("safe"), "a.txt")); got != "AS COMMITTED\n" {
 			t.Errorf("over %v: the file has %q", over, got)
 		}
+	}
+}
+
+// A try that fails leaves nothing in the way of the next one, and takes back only what it made.
+func TestAWorktreeThatFailsTakesItsBranchBack(t *testing.T) {
+	g := newGuarded(t)
+	head := g.git("rev-parse", "HEAD")
+	g.member("filter.f.required", "true")
+	g.member("filter.f.smudge", "exit 1")
+	if _, err := g.make("safe"); err == nil {
+		t.Fatal("the filter failed, yet the worktree was made")
+	}
+	if got := g.git("for-each-ref", "refs/heads/safe") + g.git("worktree", "list", "--porcelain"); strings.Contains(got, "safe") {
+		t.Errorf("left %q", got)
+	}
+	g.member("filter.f.smudge", "cat")
+	if _, err := g.make("safe"); err != nil {
+		t.Errorf("the second try: %v", err)
+	}
+
+	// A branch that was there, at the very commit a new one would be made at.
+	g.git("branch", "theirs")
+	if _, err := g.make("theirs"); err == nil || !strings.Contains(err.Error(), "already exists") {
+		t.Errorf("error %v", err)
+	}
+	if got := g.git("rev-parse", "refs/heads/theirs"); got != head {
+		t.Errorf("theirs is at %q", got)
+	}
+	g.member("filter.f.smudge", "exit 1")
+	if _, err := UnaskedWorktree(context.Background(), g.dir, g.tree("theirs"), "theirs", "", t.TempDir(), nil); err == nil {
+		t.Error("the filter failed, yet the worktree was made")
+	}
+	if got := g.git("rev-parse", "refs/heads/theirs"); got != head {
+		t.Errorf("theirs is at %q", got)
+	}
+
+	// One that something was committed on meanwhile.
+	later := g.git("commit-tree", "-p", "HEAD", "-m", "later", "HEAD^{tree}")
+	g.member("filter.f.smudge", "git update-ref refs/heads/moved "+later+"; exit 1")
+	if _, err := g.make("moved"); err == nil {
+		t.Error("the filter failed, yet the worktree was made")
+	}
+	if got := g.git("rev-parse", "refs/heads/moved"); got != later {
+		t.Errorf("moved is at %q, not %s", got, later)
+	}
+
+	// A folder that was there is not this try's to remove.
+	kept := filepath.Join(g.tree("full"), "kept.txt")
+	if err := os.MkdirAll(g.tree("full"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(kept, []byte("kept\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := g.make("full"); err == nil {
+		t.Error("a worktree was made over a folder")
+	}
+	if got := g.read(kept); got != "kept\n" || g.git("for-each-ref", "refs/heads/full") != "" {
+		t.Errorf("the folder has %q, or the branch is left", got)
 	}
 }
 

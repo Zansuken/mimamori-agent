@@ -614,9 +614,9 @@ func runWhole(cmd *exec.Cmd) error {
 	return cmd.Wait()
 }
 
-// helperTree makes a helper's worktree at tree, given what `git worktree add` takes. Nobody clicked for it: Git runs no
-// hook, and no program that the repository's settings name (decision 0113).
-func (m *Manager) helperTree(id, folder, tree string, args ...string) error {
+// helperTree makes a helper's worktree at tree on branch, a new one unless from is empty. Nobody clicked for it: Git runs
+// no hook, and no program that the repository's settings name (decision 0113).
+func (m *Manager) helperTree(id, folder, tree, branch, from string) error {
 	empty, done, err := m.noHooks()
 	if err != nil {
 		return errors.New("could not make the worktree")
@@ -624,7 +624,7 @@ func (m *Manager) helperTree(id, folder, tree string, args ...string) error {
 	defer done()
 	ctx, cancel := context.WithTimeout(m.ctx, treeTime)
 	defer cancel()
-	guard, err := changes.UnaskedWorktree(ctx, folder, tree, empty, runWhole, args...)
+	guard, err := changes.UnaskedWorktree(ctx, folder, tree, branch, from, empty, runWhole)
 	if err == nil && guard.Off() {
 		m.opts.Log("thread %s: a Git filter set in the repository's own config is off in this helper's worktree", id)
 	}

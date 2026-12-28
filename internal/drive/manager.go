@@ -1088,7 +1088,7 @@ func (m *Manager) restore(id string, st state) string {
 	var err error
 	if st.Lead != "" {
 		changes.PruneWorktrees(ctx, folder)
-		err = m.helperTree(id, folder, st.Dir, st.Dir, branch)
+		err = m.helperTree(id, folder, st.Dir, branch, "")
 	} else {
 		err = changes.AddWorktree(ctx, folder, st.Dir, branch)
 	}
@@ -1117,11 +1117,7 @@ func (m *Manager) prepare(id string, st state) (string, string) {
 	}
 	if st.Lead != "" {
 		// From the commit its lead was on.
-		args := []string{"-b", treeBranch(id), tree}
-		if st.Commit != "" {
-			args = append(args, st.Commit)
-		}
-		if err := m.helperTree(id, folder, tree, args...); err != nil {
+		if err := m.helperTree(id, folder, tree, treeBranch(id), orElse(st.Commit, "HEAD")); err != nil {
 			return "", err.Error()
 		}
 		return tree, ""

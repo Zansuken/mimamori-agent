@@ -257,32 +257,65 @@ type said struct {
 func (s said) Error() string { return s.line }
 func (s said) Unwrap() error { return s.error }
 
-// UnaskedWorktree makes a worktree at tree, as `git worktree add` does with these arguments, and leaves none if its files
-// can't be written. No commit stands for another (`git replace`).
-func UnaskedWorktree(ctx context.Context, folder, tree, empty string, run func(*exec.Cmd) error, args ...string) (*Guard, error) {
+// UnaskedWorktree makes a worktree at tree on branch: a new one from the commit that from names, or one that is there when
+// from is empty. If its files can't be written, it leaves neither the worktree nor the branch it made, so that another try
+// can work. No commit stands for another (`git replace`).
+func UnaskedWorktree(ctx context.Context, folder, tree, branch, from, empty string, run func(*exec.Cmd) error) (*Guard, error) {
 	g, err := Unasked(ctx, folder, empty, run)
 	if err != nil {
 		return nil, err
 	}
-	if _, err := g.git(ctx, folder, "", append([]string{"--no-replace-objects", "worktree", "add", "--no-checkout"}, args...)...); err != nil {
+	ref, made := "refs/heads/"+branch, ""
+	if from != "" {
+		if HasBranch(ctx, folder, branch) {
+			return nil, fmt.Errorf("a branch named '%s' already exists", branch)
+		}
+		commit, err := g.git(ctx, folder, "", "--no-replace-objects", "rev-parse", "--verify", from+"^{commit}")
+		if err != nil {
+			return nil, err
+		}
+		commit = strings.TrimSpace(commit)
+		// The empty old value has Git refuse a branch that is there: past this, the branch is this call's.
+		if _, err := g.git(ctx, folder, "", "--no-replace-objects", "update-ref", "-m", "branch: Created from "+commit, ref, commit, ""); err != nil {
+			return nil, err
+		}
+		made = commit
+	}
+	_, err = os.Lstat(tree)
+	fresh := errors.Is(err, os.ErrNotExist)
+	inside, err := g.fill(ctx, folder, tree, branch)
+	if err == nil {
+		return inside, nil
+	}
+	last, cancel := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
+	defer cancel()
+	if fresh {
+		// Without all its files, it would pass for one that is ready.
+		if _, failure := g.git(last, folder, "", "worktree", "remove", "--force", tree); failure != nil {
+			_ = os.RemoveAll(tree)
+			PruneWorktrees(last, folder)
+		}
+	}
+	if _, left := os.Lstat(tree); made != "" && (!fresh || errors.Is(left, os.ErrNotExist)) {
+		// Only while it is on the commit it was made at: nothing committed since is lost.
+		_, _ = g.git(last, folder, "", "update-ref", "-d", ref, made)
+	}
+	return nil, err
+}
+
+// fill makes the worktree and writes its files, in two steps.
+func (g *Guard) fill(ctx context.Context, folder, tree, branch string) (*Guard, error) {
+	if _, err := g.git(ctx, folder, "", "--no-replace-objects", "worktree", "add", "--no-checkout", tree, branch); err != nil {
 		return nil, err
 	}
 	// Read again there: the repository can include a file for this folder or this branch only.
-	inside, err := Unasked(ctx, tree, empty, run)
-	if err == nil {
-		// What `git worktree add` runs itself.
-		_, err = inside.git(ctx, tree, "", "--no-replace-objects", "reset", "--hard", "--no-recurse-submodules")
-	}
+	inside, err := Unasked(ctx, tree, g.empty, g.run)
 	if err != nil {
-		// Without all its files, it would pass for one that is ready.
-		last, cancel := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
-		defer cancel()
-		if _, failure := g.git(last, folder, "", "worktree", "remove", "--force", tree); failure != nil {
-			_ = os.RemoveAll(tree)
-		}
 		return nil, err
 	}
-	return inside, nil
+	// What `git worktree add` runs itself.
+	_, err = inside.git(ctx, tree, "", "--no-replace-objects", "reset", "--hard", "--no-recurse-submodules")
+	return inside, err
 }
 
 // repositoriesIn are the repositories in the one at root that it follows, submodules or not. Git looks into each with

@@ -64,6 +64,21 @@ func TestHelperFilters(t *testing.T) {
 	if _, err := os.Stat(log); err == nil {
 		t.Error("the repository's filter ran")
 	}
+	// Its branch was there before: a try that fails leaves it, and the next one works.
+	l.git(l.folder, "worktree", "remove", "--force", tree)
+	head := l.git(l.folder, "rev-parse", "mimamori/"+otherID[:8])
+	l.git(l.folder, "config", "--global", "filter.f.smudge", "exit 1")
+	l.git(l.folder, "config", "--global", "filter.f.required", "true")
+	if failure := l.m.restore(otherID, l.state(otherID)); failure == "" {
+		t.Error("a filter of the member's failed, yet the worktree was made")
+	}
+	if got := l.git(l.folder, "rev-parse", "mimamori/"+otherID[:8]); got != head {
+		t.Errorf("the branch is at %s, not %s", got, head)
+	}
+	l.git(l.folder, "config", "--global", "--remove-section", "filter.f")
+	if failure := l.m.restore(otherID, l.state(otherID)); failure != "" {
+		t.Error(failure)
+	}
 	l.m.Stop(id)
 }
 
@@ -92,12 +107,15 @@ func TestAFilterThatWaitsEnds(t *testing.T) {
 			defer cancel()
 			began, tree := time.Now(), filepath.Join(t.TempDir(), "tree")
 			if which == "smudge" {
-				_, err := changes.UnaskedWorktree(ctx, l.folder, tree, t.TempDir(), runWhole, "-b", "helper", tree)
+				_, err := changes.UnaskedWorktree(ctx, l.folder, tree, "helper", "HEAD", t.TempDir(), runWhole)
 				if err == nil || !strings.Contains(err.Error(), "too long") {
 					t.Errorf("error %v", err)
 				}
 				if _, err := os.Stat(tree); err == nil {
 					t.Error("a worktree without its files is left")
+				}
+				if changes.HasBranch(context.Background(), l.folder, "helper") {
+					t.Error("its branch is left: a second try can't make it")
 				}
 			} else {
 				guard, err := changes.Unasked(ctx, l.folder, t.TempDir(), runWhole)
