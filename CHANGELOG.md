@@ -10,6 +10,17 @@ What each `mima` release changes in what leaves the machine, and how it behaves.
   still names another program. As before, a subagent is refused `~/.mimamori` and starts no other.
   - On Windows, Stop also ends what a Pi turn or its subagent left running through Git Bash.
   - Nothing new leaves your machine.
+- **Making a helper's worktree and committing its work run no program that the repository's Git config names (MIM-211,
+  decision 0113).** Nobody clicks for these two, and an agent could have written that config: a filter, a signing
+  program, `core.fsmonitor`, a hook that is a setting. What you set in your global or system Git config runs as before.
+  - Git LFS keeps working when it was set up with `git lfs install`. **With `git lfs install --local`, a helper gets the
+    pointer files**, not their content, and so with an `lfs.extension` or an `lfs.customtransfer` in the repository's config.
+    The same goes for any filter set there only: with git-crypt, a helper gets the encrypted files.
+  - `mima` then leaves the files such a filter covers out of the helper's commit when they changed, and the agent that
+    started the helper is told. To have the filter in helpers, set it in your global config.
+  - In a partial clone, Git downloads no missing object there: a helper that needs one does not start, and says so.
+  - A filter that waits is stopped, with what it started: after 5 minutes, or 30 seconds at the commit. Helpers need Git 2.31 or later.
+  - Your own threads and your Git config don't change, and nothing new leaves your machine.
 
 ## 0.1.32 (2026-12-28)
 

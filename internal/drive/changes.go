@@ -20,6 +20,8 @@ import (
 const (
 	// gitTime bounds each comparison, snapshot or clean-up.
 	gitTime = 30 * time.Second
+	// treeTime bounds the making of a helper's worktree: a filter of the member's may download its files.
+	treeTime = 5 * time.Minute
 	// lookEvery is how often a thread-look may compare again.
 	lookEvery = 15 * time.Second
 	// A thread without a turn for idleTree loses its worktree; a week later, when the room has deleted it too (90 days

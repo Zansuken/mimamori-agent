@@ -78,12 +78,16 @@ var quietEnv = []string{"LC_ALL=C", "GIT_TERMINAL_PROMPT=0", "GCM_INTERACTIVE=ne
 	"GH_PROMPT_DISABLED=1", "GH_NO_UPDATE_NOTIFIER=1", "NO_COLOR=1"}
 
 func run(cmd *exec.Cmd, stdin string) (stdout, said string, err error) {
+	return runBy((*exec.Cmd).Run, cmd, stdin)
+}
+
+func runBy(run func(*exec.Cmd) error, cmd *exec.Cmd, stdin string) (stdout, said string, err error) {
 	var out bytes.Buffer
 	var all shared
 	cmd.Stdin = strings.NewReader(stdin)
 	cmd.Stdout = io.MultiWriter(&out, &all)
 	cmd.Stderr = &all
-	err = cmd.Run()
+	err = run(cmd)
 	return out.String(), all.String(), err
 }
 
@@ -116,13 +120,13 @@ func failed(ctx context.Context, said string, err error) *Failure {
 // Commit commits everything in dir that Git does not ignore, and says the commit it is on, shortened. With nothing to
 // commit, that is the one already there. Nothing of own, mima's own folder, is committed when the repository holds it.
 func Commit(ctx context.Context, dir, own, message string) (string, *Failure) {
-	return commit(ctx, dir, own, message)
+	return commit(ctx, dir, own, message, nil)
 }
 
-// CommitWithoutHooks is Commit with every hook of the repository off, those that --no-verify leaves on too: empty is a
-// folder of mima's own that holds nothing, where Git looks for them instead.
-func CommitWithoutHooks(ctx context.Context, dir, own, message, empty string) (string, *Failure) {
-	return commit(ctx, dir, own, message, changes.HooksIn(empty)...)
+// CommitUnasked is Commit when nobody clicked for it: guard keeps Git from running what the repository names, its hooks and
+// its filters among it. guard.Left says whether files were left out for it.
+func CommitUnasked(ctx context.Context, dir, own, message string, guard *changes.Guard) (string, *Failure) {
+	return commit(ctx, dir, own, message, guard)
 }
 
 // What a commit is refused for when the repository holds mima's own folder (MIM-209): no path, no file's name.
@@ -131,9 +135,16 @@ const (
 	ownStaged  = "Something in ~/.mimamori is staged in this repository, and mima never commits that folder. Unstage it, then commit again."
 )
 
-func commit(ctx context.Context, dir, folder, message string, options ...string) (string, *Failure) {
-	git := func(ctx context.Context, dir, stdin string, args ...string) (string, string, error) {
-		return git(ctx, dir, stdin, append(slices.Clone(options), args...)...)
+func commit(ctx context.Context, dir, folder, message string, guard *changes.Guard) (string, *Failure) {
+	git := git
+	if guard != nil {
+		git = func(ctx context.Context, dir, stdin string, args ...string) (string, string, error) {
+			if args[0] == "diff" {
+				// By no program of the repository, and with no look inside a repository in this one, by that one's settings.
+				args = append([]string{"diff", "--no-ext-diff", "--no-textconv", "--ignore-submodules=dirty"}, args[1:]...)
+			}
+			return runBy(guard.Run, changes.Git(ctx, dir, append(slices.Clone(quietEnv), guard.Env()...), args...), stdin)
+		}
 	}
 	root, said, err := git(ctx, dir, "", "rev-parse", "--path-format=absolute", "--show-toplevel")
 	if err != nil {
@@ -160,7 +171,11 @@ func commit(ctx context.Context, dir, folder, message string, options ...string)
 		// `git add` would take the conflict markers for the answer.
 		return "", &Failure{CommitRefused, "These files still have conflicts:\n" + files}
 	}
-	if _, said, err := git(ctx, dir, "", own.Add()...); own.Added(err) != nil {
+	if guard != nil {
+		if err := guard.Add(ctx, strings.TrimSpace(root), own); err != nil {
+			return "", failed(ctx, "", err)
+		}
+	} else if _, said, err := git(ctx, dir, "", own.Add()...); own.Added(err) != nil {
 		return "", failed(ctx, said, err)
 	}
 	_, said, err = git(ctx, dir, "", "diff", "--cached", "--quiet")
