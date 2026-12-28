@@ -6,6 +6,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -203,5 +204,106 @@ func TestCommitFailsOnAFileThatCannotBeAdded(t *testing.T) {
 				t.Errorf("the commit has %q", got)
 			}
 		})
+	}
+}
+
+// junction makes name in the project lead to the folder target, as Windows does it.
+func (p place) junction(target, name string) {
+	p.t.Helper()
+	if runtime.GOOS != "windows" {
+		p.t.Skip("Git walks into no link here")
+	}
+	file := filepath.Join(p.dir, filepath.FromSlash(name))
+	if err := os.MkdirAll(filepath.Dir(file), 0o755); err != nil {
+		p.t.Fatal(err)
+	}
+	if out, err := exec.Command("cmd", "/c", "mklink", "/J", file, target).CombinedOutput(); err != nil {
+		p.t.Fatalf("mklink: %v %s", err, out)
+	}
+	// The link alone, before the folders it is in or leads to go.
+	p.t.Cleanup(func() { _ = os.Remove(file) })
+}
+
+// ownElsewhere is mima's own folder in a throwaway home, out of the project.
+func ownElsewhere(t *testing.T) string {
+	t.Helper()
+	own := filepath.Join(t.TempDir(), ".mimamori")
+	if err := os.MkdirAll(filepath.Join(own, "files"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"credentials.json", "files/a.txt"} {
+		if err := os.WriteFile(filepath.Join(own, filepath.FromSlash(name)), []byte(falseToken+"\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return own
+}
+
+// A junction that leads to the folder brings nothing of it into the member's commit, nor into a helper's, and nothing
+// that is pushed.
+func TestCommitGoesThroughNoJunctionToOwnFolder(t *testing.T) {
+	ctx := context.Background()
+	for _, unasked := range []bool{false, true} {
+		p, own := newPlace(t), ownElsewhere(t)
+		p.junction(own, "sub/deep/lead")
+		p.junction(filepath.Dir(own), "home")
+		p.junction(filepath.Join(own, "files"), "files")
+		p.write("a.txt", "two\n")
+		p.put("sub/new.txt", "new\n")
+		var guard *changes.Guard
+		if unasked {
+			// A filter the repository sets is off, and leaves files of its own out.
+			p.put(".git/info/attributes", "credentials.json filter=f\n")
+			p.git(p.dir, "config", "filter.f.clean", "cat")
+			var err error
+			if guard, err = changes.Unasked(ctx, p.dir, t.TempDir(), nil); err != nil {
+				t.Fatal(err)
+			}
+		}
+		hash, failure := commit(ctx, filepath.Join(p.dir, "sub"), own, "Fix it", guard)
+		ok(t, failure)
+		if got := p.git(p.dir, "show", "--format=", "--name-only", hash); got != "a.txt\nsub/new.txt" {
+			t.Errorf("the commit has %q", got)
+		}
+		if !changes.Clean(ctx, p.dir, own) {
+			t.Error("the folder counts as a change")
+		}
+		if unasked && (guard.Left() || !guard.Clean(ctx, p.dir, own)) {
+			t.Error("the helper's lead is told of files left")
+		}
+		_, failure = Push(ctx, p.dir, "origin", "mimamori/1")
+		ok(t, failure)
+		p.noToken(p.dir)
+		p.noToken(p.remote)
+	}
+}
+
+// Staged through a junction, by the member or their agent, it is refused without a name. So is a junction that can't be
+// followed.
+func TestCommitRefusesWhatAJunctionStaged(t *testing.T) {
+	ctx := context.Background()
+	p, own := newPlace(t), ownElsewhere(t)
+	p.junction(own, "lead")
+	p.git(p.dir, "add", "lead")
+	head := p.git(p.dir, "rev-parse", "HEAD")
+	_, failure := Commit(ctx, p.dir, own, "Fix it")
+	is(t, failure, CommitRefused, "~/.mimamori")
+	if failure != nil && (strings.Contains(failure.Detail, "lead ") || strings.Contains(failure.Detail, "credentials")) {
+		t.Errorf("the refusal names a file: %s", failure.Detail)
+	}
+
+	q := newPlace(t)
+	q.put("data/x.txt", "x\n")
+	q.git(q.dir, "add", "-A")
+	q.git(q.dir, "commit", "-q", "-m", "data")
+	if err := os.RemoveAll(filepath.Join(q.dir, "data")); err != nil {
+		t.Fatal(err)
+	}
+	q.junction(filepath.Join(q.dir, "round"), "data")
+	q.junction(filepath.Join(q.dir, "data"), "round")
+	_, failure = Commit(ctx, q.dir, own, "Fix it")
+	is(t, failure, CommitRefused, "~/.mimamori")
+	if got := p.git(p.dir, "rev-parse", "HEAD"); got != head {
+		t.Error("a commit was made")
 	}
 }

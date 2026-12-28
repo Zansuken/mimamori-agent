@@ -1,0 +1,198 @@
+package changes
+
+import (
+	"context"
+	"errors"
+	"io/fs"
+	"os"
+	"path"
+	"path/filepath"
+	"slices"
+	"strings"
+)
+
+// Git for Windows takes a junction for a folder and walks into it (MIM-214, decision 0121). One that leads to mima's own
+// folder, into it or to a folder that holds it makes one more place of that folder in the repository, left out like the
+// others. Going back to a snapshot writes and removes nothing through any junction, wherever it leads, and removing a
+// worktree leaves what its junctions lead to.
+
+// ErrLink is a link Git would walk into and mima can't follow: the caller makes no tree and no commit.
+var ErrLink = errors.New("a link that can't be followed could lead to ~/.mimamori")
+
+var (
+	// errLinked is a tree that can't be gone back to without writing or removing something through a link.
+	errLinked   = errors.New("a link to another folder is in the way")
+	errUnlinked = errors.New("a link in the worktree could not be removed")
+)
+
+// Linked adds the places of the folder that a link in the repository makes. run runs Git at the repository's top: its
+// list of the files it follows and of the new ones names every folder it would walk into, and each is looked at once.
+func (o Own) Linked(run func(args ...string) (string, error)) (Own, error) {
+	if !walksLinks || o.info == nil {
+		return o, nil
+	}
+	out, err := run(append([]string{"ls-files", "-z", "--cached", "--others", "--exclude-standard"}, o.Rest()...)...)
+	if err != nil {
+		return Own{}, err
+	}
+	return o.past(split(out))
+}
+
+// Missed says whether one of the names Git listed, with -z, is in a place of the folder that Linked did not find: of a
+// link made since.
+func (o Own) Missed(names string) bool {
+	now, err := o.past(split(names))
+	return err != nil || len(now.rels) > len(o.rels)
+}
+
+// past adds the places of the folder that a link above one of the names makes.
+func (o Own) past(names []string) (Own, error) {
+	if !walksLinks || o.info == nil {
+		return o, nil
+	}
+	o.rels = slices.Clone(o.rels)
+	seen := map[string]bool{}
+	for _, name := range names {
+		for i := range len(name) {
+			if name[i] != '/' {
+				continue
+			}
+			at := name[:i]
+			if !seen[at] {
+				seen[at] = true
+				place, err := o.behind(at)
+				if err != nil {
+					return Own{}, err
+				}
+				if place != "" && !o.placed(place) {
+					o.rels = append(o.rels, place)
+				}
+			}
+			if o.placed(at) {
+				break
+			}
+		}
+	}
+	return o, nil
+}
+
+// placed says whether the name is one of the folder's places.
+func (o Own) placed(name string) bool {
+	return slices.ContainsFunc(o.rels, func(rel string) bool { return strings.EqualFold(rel, name) })
+}
+
+// has says whether the name is in one of the folder's places.
+func (o Own) has(name string) bool {
+	return slices.ContainsFunc(o.rels, func(rel string) bool {
+		return len(name) >= len(rel) && strings.EqualFold(name[:len(rel)], rel) && (len(name) == len(rel) || name[len(rel)] == '/')
+	})
+}
+
+// behind is the folder's place when the repository's path is a link that leads to it, into it or above it; else "".
+func (o Own) behind(name string) (string, error) {
+	file := filepath.Join(o.root, filepath.FromSlash(name))
+	if link, err := walkedInto(file); err != nil {
+		return "", ErrLink
+	} else if !link {
+		return "", nil
+	}
+	target, err := os.Stat(file)
+	if errors.Is(err, fs.ErrNotExist) {
+		return "", nil
+	}
+	if err != nil {
+		return "", ErrLink
+	}
+	at, err := realPath(file)
+	if err != nil {
+		return "", ErrLink
+	}
+	for {
+		here, err := os.Stat(at)
+		if err != nil {
+			return "", ErrLink
+		}
+		if os.SameFile(here, o.info) {
+			return name, nil
+		}
+		parent := filepath.Dir(at)
+		// A thread's worktree is in the folder: what a link leads to inside the worktree is the thread's own.
+		if parent == at || os.SameFile(here, o.top) {
+			break
+		}
+		at = parent
+	}
+	rel, err := under(target, o.real)
+	if err != nil {
+		return "", ErrLink
+	}
+	if rel == "" {
+		return "", nil
+	}
+	return name + "/" + rel, nil
+}
+
+// inTheWay refuses paths to write or remove when one goes through mima's own folder, or through a link Git walks into.
+func (o Own) inTheWay(names []string) error {
+	if o.through(names) {
+		return errInOwn
+	}
+	if !walksLinks {
+		return nil
+	}
+	seen := map[string]bool{}
+	for _, name := range names {
+		for at := name; at != "." && at != "/" && at != "" && !seen[at]; at = path.Dir(at) {
+			seen[at] = true
+			if link, err := walkedInto(filepath.Join(o.root, filepath.FromSlash(at))); link || err != nil {
+				return errLinked
+			}
+		}
+	}
+	return nil
+}
+
+// clean says whether Git's status in dir, with these options, has nothing but mima's own folder. Any doubt says no.
+func clean(ctx context.Context, dir, folder string, run func(dir string, args ...string) (string, error), options ...string) bool {
+	args := append([]string{"status", "--porcelain"}, options...)
+	status, err := run(dir, append(slices.Clone(args), "--untracked-files=normal")...)
+	if err != nil || status == "" {
+		return err == nil
+	}
+	root := line(ctx, dir, "rev-parse", "--path-format=absolute", "--show-toplevel")
+	own, err := OwnAt(root, folder)
+	if err != nil {
+		return false
+	}
+	own, err = own.Linked(func(args ...string) (string, error) { return run(root, args...) })
+	if err != nil || !own.Held() {
+		return false
+	}
+	// File by file: a new folder may hold mima's and something else.
+	status, err = run(dir, append(append(args, "--untracked-files=all"), own.Rest()...)...)
+	return err == nil && status == ""
+}
+
+// unlink removes the links Git would walk into from the worktree at dir, and nothing of what they lead to: Git's own
+// removal of a worktree empties it.
+func unlink(dir string) error {
+	if !walksLinks {
+		return nil
+	}
+	return filepath.WalkDir(dir, func(at string, entry fs.DirEntry, err error) error {
+		if err != nil {
+			return errUnlinked
+		}
+		if entry.IsDir() || entry.Type().IsRegular() {
+			return nil
+		}
+		link, err := walkedInto(at)
+		if err == nil && !link {
+			return nil
+		}
+		if err != nil || at == dir || os.Remove(at) != nil {
+			return errUnlinked
+		}
+		return nil
+	})
+}

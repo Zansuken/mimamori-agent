@@ -3,6 +3,7 @@ package drive
 import (
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -54,6 +55,32 @@ func (s *setup) ship(o ShipOrder) Ship {
 	s.t.Helper()
 	s.m.ShipOnce("", id, o)
 	return s.shipped(id)
+}
+
+// A junction in the worktree that leads to mima's own folder: nothing of it is in the thread's changes, in its commit nor
+// on the remote, and the folder is no work left to ship.
+func TestShipLeavesOutAJunctionToOwnFolder(t *testing.T) {
+	s, remote, _ := newShip(t)
+	own := filepath.Join(s.home, ".mimamori")
+	if err := os.WriteFile(filepath.Join(own, "false.txt"), []byte("mima_FALSE_token_214\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	lead := filepath.Join(s.m.treeOf(id), "lead")
+	linked(t, lead, own)
+	t.Cleanup(func() { _ = os.Remove(lead) })
+	got := s.ship(order)
+	if got.Failure != nil {
+		t.Fatalf("ship %+v", got.Failure)
+	}
+	if runtime.GOOS == "windows" && got.Unshipped {
+		t.Error("the folder counts as work to ship")
+	}
+	if all := names(s.latest(id).Changes); strings.Contains(all, "false.txt") || !strings.Contains(all, "edited.txt") {
+		t.Errorf("the changes have %q", all)
+	}
+	if all := s.git(remote, "ls-tree", "-r", "--name-only", "mimamori/"+id[:8]); strings.Contains(all, "false.txt") || !strings.Contains(all, "edited.txt") {
+		t.Errorf("the remote has %q", all)
+	}
 }
 
 func TestShip(t *testing.T) {

@@ -193,6 +193,6 @@ func (m *Manager) push(ctx context.Context, t *thread, now Ship, expected, messa
 		return now, stopped
 	}
 	now.Pushed = orNull(pushed)
-	now.Unshipped = changes.Unshipped(ctx, dir, remote, branch, st.Base)
+	now.Unshipped = changes.Unshipped(ctx, dir, credentials.Dir(m.opts.Home), remote, branch, st.Base)
 	return now, nil
 }

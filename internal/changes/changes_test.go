@@ -274,7 +274,7 @@ func TestSettled(t *testing.T) {
 	r.git("checkout", "-q", "-b", "work")
 	check := func(what string, want bool) {
 		t.Helper()
-		if got := Settled(ctx, r.dir, "main"); got != want {
+		if got := Settled(ctx, r.dir, "", "main"); got != want {
 			t.Errorf("%s: settled %v", what, got)
 		}
 	}
@@ -289,7 +289,7 @@ func TestSettled(t *testing.T) {
 	check("pushed", true)
 	r.write("new.txt", "edited")
 	check("edited", false)
-	if Settled(ctx, t.TempDir(), "main") {
+	if Settled(ctx, t.TempDir(), "", "main") {
 		t.Error("no repository: never settled")
 	}
 }
@@ -348,7 +348,7 @@ func TestUnshipped(t *testing.T) {
 	remote := Remote(ctx, r.dir, "mimamori/1")
 	step := func(what string, want bool) {
 		t.Helper()
-		if got := Unshipped(ctx, r.dir, remote, "mimamori/1", base); got != want {
+		if got := Unshipped(ctx, r.dir, "", remote, "mimamori/1", base); got != want {
 			t.Errorf("%s: %v", what, got)
 		}
 	}

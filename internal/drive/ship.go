@@ -257,7 +257,7 @@ func (m *Manager) ship(ctx context.Context, t *thread, now Ship, order ShipOrder
 	}); failure != nil {
 		return now, failure
 	}
-	now.Unshipped = changes.Unshipped(ctx, dir, remote, branch, st.Base)
+	now.Unshipped = changes.Unshipped(ctx, dir, credentials.Dir(m.opts.Home), remote, branch, st.Base)
 	if !changes.OnGitHub(ctx, dir, remote) {
 		return now, nil
 	}
@@ -320,8 +320,9 @@ func (m *Manager) follow(t *thread, st state) (pull *ship.Pull, failure *ship.Fa
 			m.readMerging(ctx, st.Dir, pull)
 		}
 	}
-	unshipped := changes.Unshipped(ctx, st.Dir, remote, branch, st.Base)
-	if pull != nil && pull.State == "merged" && pull.Head == changes.Head(ctx, st.Dir) && changes.Clean(ctx, st.Dir) {
+	unshipped := changes.Unshipped(ctx, st.Dir, credentials.Dir(m.opts.Home), remote, branch, st.Base)
+	if pull != nil && pull.State == "merged" && pull.Head == changes.Head(ctx, st.Dir) &&
+		changes.Clean(ctx, st.Dir, credentials.Dir(m.opts.Home)) {
 		unshipped = false
 	}
 	if ctx.Err() != nil {
@@ -378,7 +379,7 @@ func (m *Manager) view(ctx context.Context, dir, remote, branch string) (*ship.P
 
 // merged tells whether everything in the worktree went in with its pull request, however it was merged.
 func (m *Manager) merged(ctx context.Context, st state) bool {
-	if st.Ship == nil || st.Ship.Pull == nil || !changes.Clean(ctx, st.Dir) {
+	if st.Ship == nil || st.Ship.Pull == nil || !changes.Clean(ctx, st.Dir, credentials.Dir(m.opts.Home)) {
 		return false
 	}
 	branch := changes.Branch(ctx, st.Dir)

@@ -59,6 +59,8 @@ func (r repository) names(tree string) string {
 // link makes name lead to the folder target: a junction on Windows, which needs no right, else a symbolic link.
 func link(t *testing.T, target, name string) {
 	t.Helper()
+	// The link alone, before the folders it is in or leads to go.
+	t.Cleanup(func() { _ = os.Remove(name) })
 	if runtime.GOOS == "windows" {
 		if out, err := exec.Command("cmd", "/c", "mklink", "/J", name, target).CombinedOutput(); err != nil {
 			t.Fatalf("mklink: %v %s", err, out)

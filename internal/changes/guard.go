@@ -375,6 +375,8 @@ func (g *Guard) Add(ctx context.Context, root string, own Own) error {
 	if err != nil {
 		return err
 	}
+	files = slices.DeleteFunc(files, own.has)
+	inside = slices.DeleteFunc(inside, own.has)
 	g.left = len(files) > 0
 	paths := []string{":/"}
 	if own.Held() {
@@ -397,8 +399,8 @@ func (g *Guard) Add(ctx context.Context, root string, own Own) error {
 }
 
 // Clean is the Clean of a folder whose Git runs by this guard. A repository in one that is in it counts as a doubt.
-func (g *Guard) Clean(ctx context.Context, dir string) bool {
-	inside, ok := g.clean(ctx, dir)
+func (g *Guard) Clean(ctx context.Context, dir, own string) bool {
+	inside, ok := g.clean(ctx, dir, own)
 	for _, name := range inside {
 		if !ok {
 			return false
@@ -408,15 +410,15 @@ func (g *Guard) Clean(ctx context.Context, dir string) bool {
 		if err != nil {
 			return false
 		}
-		deeper, clean := its.clean(ctx, at)
+		deeper, clean := its.clean(ctx, at, own)
 		ok = clean && len(deeper) == 0
 	}
 	return ok
 }
 
-func (g *Guard) clean(ctx context.Context, dir string) ([]string, bool) {
-	status, err := g.git(ctx, dir, "", "status", "--porcelain", "--untracked-files=normal", "--ignore-submodules=dirty")
-	if err != nil || status != "" {
+func (g *Guard) clean(ctx context.Context, dir, own string) ([]string, bool) {
+	run := func(dir string, args ...string) (string, error) { return g.git(ctx, dir, "", args...) }
+	if !clean(ctx, dir, own, run, "--ignore-submodules=dirty") {
 		return nil, false
 	}
 	inside, err := g.repositoriesIn(ctx, dir)

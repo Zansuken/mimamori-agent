@@ -428,7 +428,7 @@ func (m *Manager) tidy(id string, st state) bool {
 	if _, err := os.Stat(st.Dir); errors.Is(err, os.ErrNotExist) {
 		return gone()
 	}
-	if !changes.Settled(ctx, st.Dir, st.Base) && !m.merged(ctx, st) {
+	if !changes.Settled(ctx, st.Dir, credentials.Dir(m.opts.Home), st.Base) && !m.merged(ctx, st) {
 		m.opts.Log("thread %s: its worktree stays: it holds work that is nowhere else", id)
 		return false
 	}

@@ -61,11 +61,20 @@ func Compare(ctx context.Context, dir, own, from string, masker *mask.Masker) (C
 	// The same options each time, so the three lists have the same files in the same order.
 	diff := func(format ...string) []string {
 		args := []string{"-c", "diff.suppressBlankEmpty=false", "diff-tree", "-r", "-M", "--no-ext-diff", "--no-textconv", "--no-color"}
-		return append(append(append(args, format...), from, now.id), now.rest...)
+		return append(append(append(args, format...), from, now.id), now.own.Rest()...)
 	}
 	raw, err := output(ctx, now.root, now.env, diff("--raw", "-z")...)
 	if err != nil {
 		return Changes{}, err
+	}
+	if now.own.Missed(raw) {
+		// A link made since the files were listed, or one over files that only the commit it starts from has.
+		if now.own, err = now.own.past(split(raw)); err != nil {
+			return Changes{}, err
+		}
+		if raw, err = output(ctx, now.root, now.env, diff("--raw", "-z")...); err != nil {
+			return Changes{}, err
+		}
 	}
 	stat, err := output(ctx, now.root, now.env, diff("--numstat", "-z")...)
 	if err != nil {

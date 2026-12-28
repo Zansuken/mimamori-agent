@@ -337,7 +337,7 @@ func (m *Manager) callHelpers(ctx context.Context, key string, call HelperCall) 
 		// Read before the room is asked: the agent waits, so its branch stays where it is.
 		look, cancel := context.WithTimeout(ctx, gitTime)
 		a.commit, a.branch = changes.Head(look, dir), changes.Branch(look, dir)
-		a.dirty = !changes.Clean(look, dir)
+		a.dirty = !changes.Clean(look, dir, credentials.Dir(m.opts.Home))
 		cancel()
 		if a.commit == "" || a.branch == "" {
 			return refused("A helper starts from the last commit of your branch: make a first commit on a branch, then ask again.")
@@ -649,7 +649,7 @@ func (m *Manager) commitWork(ctx context.Context, id, dir, message string, well 
 			m.opts.Log("thread %s: a helper's work was not committed", id)
 		}
 	}
-	return !guard.Clean(ctx, dir), guard.Left()
+	return !guard.Clean(ctx, dir, credentials.Dir(m.opts.Home)), guard.Left()
 }
 
 // ending is what a helper's turn came to, seen before its end is said: its work committed on its own branch when it

@@ -118,7 +118,8 @@ func failed(ctx context.Context, said string, err error) *Failure {
 }
 
 // Commit commits everything in dir that Git does not ignore, and says the commit it is on, shortened. With nothing to
-// commit, that is the one already there. Nothing of own, mima's own folder, is committed when the repository holds it.
+// commit, that is the one already there. Nothing of own, mima's own folder, is committed when the repository holds it or a
+// link in it leads there.
 func Commit(ctx context.Context, dir, own, message string) (string, *Failure) {
 	return commit(ctx, dir, own, message, nil)
 }
@@ -133,6 +134,7 @@ func CommitUnasked(ctx context.Context, dir, own, message string, guard *changes
 const (
 	ownUnknown = "mima can't tell this repository from its own folder, ~/.mimamori, so it commits nothing here."
 	ownStaged  = "Something in ~/.mimamori is staged in this repository, and mima never commits that folder. Unstage it, then commit again."
+	ownLinked  = "A link in this repository can't be followed, and it could lead to mima's own folder, ~/.mimamori, so mima commits nothing here."
 )
 
 func commit(ctx context.Context, dir, folder, message string, guard *changes.Guard) (string, *Failure) {
@@ -153,6 +155,17 @@ func commit(ctx context.Context, dir, folder, message string, guard *changes.Gua
 	own, err := changes.OwnAt(strings.TrimSpace(root), folder)
 	if err != nil {
 		return "", &Failure{CommitRefused, ownUnknown}
+	}
+	own, err = own.Linked(func(args ...string) (string, error) {
+		var out string
+		out, said, err = git(ctx, strings.TrimSpace(root), "", args...)
+		return out, err
+	})
+	if errors.Is(err, changes.ErrLink) {
+		return "", &Failure{CommitRefused, ownLinked}
+	}
+	if err != nil {
+		return "", failed(ctx, said, err)
 	}
 	var exit *exec.ExitError
 	if own.Held() {
@@ -181,6 +194,16 @@ func commit(ctx context.Context, dir, folder, message string, guard *changes.Gua
 	_, said, err = git(ctx, dir, "", "diff", "--cached", "--quiet")
 	if err != nil && (!errors.As(err, &exit) || exit.ExitCode() != 1) {
 		return "", failed(ctx, said, err)
+	}
+	if err != nil {
+		staged, said, err := git(ctx, dir, "", "diff", "--cached", "--name-only", "-z")
+		if err != nil {
+			return "", failed(ctx, said, err)
+		}
+		if own.Missed(staged) {
+			// A link made while Git was adding.
+			return "", &Failure{CommitRefused, ownStaged}
+		}
 	}
 	_, _, merging := git(ctx, dir, "", "rev-parse", "-q", "--verify", "MERGE_HEAD")
 	if err != nil || merging == nil {

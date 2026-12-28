@@ -147,7 +147,7 @@ func TestCommitUnaskedRunsNothingOfTheRepository(t *testing.T) {
 				}
 				guard, failure := p.unasked()
 				ok(t, failure)
-				guard.Clean(context.Background(), p.dir)
+				guard.Clean(context.Background(), p.dir, "")
 				if p.ran() {
 					t.Error("it ran")
 				}
@@ -193,7 +193,7 @@ func TestCommitUnaskedLeavesOutWhatAFilterCovers(t *testing.T) {
 	head := p.git(p.dir, "rev-parse", "HEAD")
 	guard, failure := p.unasked()
 	ok(t, failure)
-	if guard.Left() || !guard.Clean(context.Background(), p.dir) || p.git(p.dir, "rev-parse", "HEAD") != head {
+	if guard.Left() || !guard.Clean(context.Background(), p.dir, "") || p.git(p.dir, "rev-parse", "HEAD") != head {
 		t.Error("nothing changed, yet something was left out or committed")
 	}
 
@@ -214,7 +214,7 @@ func TestCommitUnaskedLeavesOutWhatAFilterCovers(t *testing.T) {
 	if got := p.git(p.dir, "show", "HEAD:d.txt"); got != "STAGED" {
 		t.Errorf("d.txt is %q", got)
 	}
-	if !guard.Left() || guard.Clean(context.Background(), p.dir) {
+	if !guard.Left() || guard.Clean(context.Background(), p.dir, "") {
 		t.Error("nothing says that files were left out")
 	}
 	for name, want := range map[string]string{"b.txt": "changed\n", "new [1].txt": "new\n"} {
@@ -233,7 +233,7 @@ func TestCommitUnaskedRunsTheMembersFilter(t *testing.T) {
 	p.write("a.txt", "mine\n")
 	guard, failure := p.unasked()
 	ok(t, failure)
-	if got := p.git(p.dir, "show", "HEAD:a.txt"); got != "MINE" || guard.Left() || !guard.Clean(context.Background(), p.dir) {
+	if got := p.git(p.dir, "show", "HEAD:a.txt"); got != "MINE" || guard.Left() || !guard.Clean(context.Background(), p.dir, "") {
 		t.Errorf("a.txt is %q, left %v", got, guard.Left())
 	}
 }
@@ -244,7 +244,7 @@ func TestCommitUnaskedFollowsARepositoryInThisOne(t *testing.T) {
 	sub := p.inside()
 	guard, failure := p.unasked()
 	ok(t, failure)
-	if guard.Clean(context.Background(), p.dir) {
+	if guard.Clean(context.Background(), p.dir, "") {
 		t.Error("the change in it is not told")
 	}
 	p.git(sub, "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "-a", "-m", "more")
@@ -253,7 +253,7 @@ func TestCommitUnaskedFollowsARepositoryInThisOne(t *testing.T) {
 	if got, want := p.git(p.dir, "rev-parse", "HEAD:sub"), p.git(sub, "rev-parse", "HEAD"); got != want {
 		t.Errorf("the commit follows %s, not %s", got, want)
 	}
-	if !guard.Clean(context.Background(), p.dir) {
+	if !guard.Clean(context.Background(), p.dir, "") {
 		t.Error("nothing is left, yet it says so")
 	}
 	if err := os.RemoveAll(sub); err != nil {

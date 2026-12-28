@@ -124,23 +124,23 @@ func Into(ctx context.Context, dir, base string) []string {
 }
 
 // Settled tells whether removing the worktree at dir loses nothing: no change that isn't committed, and no commit that
-// is neither on a remote nor on base. Files Git ignores don't count. Any doubt says no.
-func Settled(ctx context.Context, dir, base string) bool {
-	if !Clean(ctx, dir) {
+// is neither on a remote nor on base. Files Git ignores don't count, nor does own, mima's own folder. Any doubt says no.
+func Settled(ctx context.Context, dir, own, base string) bool {
+	if !Clean(ctx, dir, own) {
 		return false
 	}
 	args := []string{"rev-list", "-n", "1", "HEAD", "--not", "--remotes"}
 	if HasBranch(ctx, dir, base) {
 		args = append(args, "refs/heads/"+base)
 	}
-	own, err := output(ctx, dir, nil, args...)
-	return err == nil && strings.TrimSpace(own) == ""
+	alone, err := output(ctx, dir, nil, args...)
+	return err == nil && strings.TrimSpace(alone) == ""
 }
 
-// Clean tells whether dir has no change that isn't committed. Any doubt says no.
-func Clean(ctx context.Context, dir string) bool {
-	status, err := output(ctx, dir, nil, "status", "--porcelain", "--untracked-files=normal")
-	return err == nil && status == ""
+// Clean tells whether dir has no change that isn't committed, but for own, mima's own folder, when the repository holds it
+// or a link in it leads there. Any doubt says no.
+func Clean(ctx context.Context, dir, own string) bool {
+	return clean(ctx, dir, own, func(dir string, args ...string) (string, error) { return output(ctx, dir, nil, args...) })
 }
 
 // Remote is where branch is pushed: the remote Git would push it to, else origin, else the only one; "" without any.
@@ -247,15 +247,16 @@ func Pushed(ctx context.Context, dir, remote, branch string) bool {
 	return line(ctx, dir, "rev-parse", "-q", "--verify", "refs/remotes/"+remote+"/"+branch) != ""
 }
 
-// Unshipped tells whether dir has something its branch on the remote doesn't: a change, or a commit of its own.
-func Unshipped(ctx context.Context, dir, remote, branch, base string) bool {
-	if !Clean(ctx, dir) {
+// Unshipped tells whether dir has something its branch on the remote doesn't: a change, as Clean counts them, or a commit
+// of its own.
+func Unshipped(ctx context.Context, dir, own, remote, branch, base string) bool {
+	if !Clean(ctx, dir, own) {
 		return true
 	}
 	if Pushed(ctx, dir, remote, branch) {
 		return line(ctx, dir, "rev-list", "-n", "1", "HEAD", "--not", "refs/remotes/"+remote+"/"+branch) != ""
 	}
-	return !Settled(ctx, dir, base)
+	return !Settled(ctx, dir, own, base)
 }
 
 // noHooks are the options of a command whose hooks nobody asked for, given a temporary folder of ours: the repository's
@@ -313,8 +314,8 @@ type tree struct {
 	id, root string
 	// env reads the tree's objects, when they were not written to the repository.
 	env []string
-	// rest ends a command that compares it: everything but mima's own folder, when the repository holds it.
-	rest []string
+	// own is mima's own folder, which is not in it.
+	own Own
 }
 
 // snapshot writes the tree, in the repository when keep, else in a temporary folder that done deletes.
@@ -344,7 +345,7 @@ func snapshot(ctx context.Context, dir, folder string, keep bool) (tree, func(),
 		return tree{}, nothing, err
 	}
 	env := []string{"GIT_INDEX_FILE=" + own}
-	t := tree{root: root, rest: held.Rest()}
+	t := tree{root: root}
 	if !keep {
 		store := filepath.Join(tmp, "objects")
 		if err := os.Mkdir(store, 0o700); err != nil {
@@ -357,6 +358,11 @@ func snapshot(ctx context.Context, dir, folder string, keep bool) (tree, func(),
 		env = append(env, t.env...)
 	}
 	options := noHooks(tmp)
+	if held, err = held.Linked(func(args ...string) (string, error) { return output(ctx, root, env, args...) }); err != nil {
+		done()
+		return tree{}, nothing, err
+	}
+	t.own = held
 	if err := (index{root: root, env: env, options: options, own: held}).without(ctx); err != nil {
 		done()
 		return tree{}, nothing, err

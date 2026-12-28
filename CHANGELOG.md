@@ -28,6 +28,18 @@ What each `mima` release changes in what leaves the machine, and how it behaves.
   - In a partial clone, Git downloads no missing object there: a helper that needs one does not start, and says so.
   - A filter that waits is stopped, with what it started: after 5 minutes, or 30 seconds at the commit. Helpers need Git 2.31 or later.
   - Your own threads and your Git config don't change, and nothing new leaves your machine.
+- **On Windows, `mima`'s Git commands no longer go through a junction to `~/.mimamori` (MIM-214, decision 0121).** Git for
+  Windows walks into a junction as into a folder. One in your project that led to `~/.mimamori`, into it or to a folder
+  that holds it could bring your machine's token and other threads' files into a thread's diff, a snapshot or a commit.
+  They are now left out, wherever the junction is.
+  - A junction that can't be followed stops the diff, the snapshot and the commit. The commit says why, without naming it.
+  - If something of `~/.mimamori` was staged through a junction, `mima` commits nothing until you unstage it.
+  - **Going back to a message no longer deletes or writes over files through a junction, wherever it leads.** When putting
+    the files back would need to, they stay as they are and the thread says that they were not put back.
+  - **Cleaning up a worktree no longer empties the folders its junctions lead to.** Git did, for a junction your repository
+    ignores, such as a `node_modules` shared with your main folder. The junction goes, what it leads to stays.
+  - On every system, `~/.mimamori` alone no longer counts as work that is not committed, in a home folder kept in Git too.
+  - macOS and Linux don't change otherwise: Git keeps a link as a link there. Nothing new leaves your machine.
 
 ## 0.1.32 (2026-12-28)
 

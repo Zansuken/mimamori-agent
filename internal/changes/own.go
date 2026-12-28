@@ -17,13 +17,16 @@ import (
 // folder may enter a tree, a diff or a commit mima makes, whatever the repository ignores or tracks, and no file of it
 // may be written or removed. A thread's own worktree is inside the folder: nothing is left out there.
 
-// Own is mima's own folder as the repository at root holds it; the zero value when it doesn't.
+// Own is mima's own folder, seen from the repository at root, which may hold it.
 type Own struct {
 	root string
+	// top is the root on disk.
+	top os.FileInfo
 	// rels are its places from the root, with forward slashes: as it is written, and where a link leads.
 	rels []string
-	// info is the folder on disk, nil when it isn't there.
+	// info is the folder on disk, nil when it isn't there, and real where the disk has it.
 	info os.FileInfo
+	real string
 }
 
 // ErrOwn is a repository whose root is mima's own folder, or one that can't be told from it.
@@ -36,7 +39,7 @@ var errInOwn = errors.New("~/.mimamori is in the way")
 // not by their text. An error means that it can't tell: the caller then makes no tree and no commit.
 func OwnAt(root, folder string) (Own, error) {
 	if folder == "" {
-		return Own{}, nil
+		return Own{root: root}, nil
 	}
 	top, err := os.Stat(root)
 	if err != nil {
@@ -46,12 +49,16 @@ func OwnAt(root, folder string) (Own, error) {
 	if err != nil {
 		return Own{}, ErrOwn
 	}
-	own := Own{root: root}
+	own := Own{root: root, top: top}
 	places := []string{folder}
-	switch real, err := filepath.EvalSymlinks(folder); {
+	own.real, err = realPath(folder)
+	if err != nil {
+		own.real, err = filepath.EvalSymlinks(folder)
+	}
+	switch {
 	case err == nil:
-		places = append(places, real)
-		if own.info, err = os.Stat(real); err != nil {
+		places = append(places, own.real)
+		if own.info, err = os.Stat(own.real); err != nil {
 			return Own{}, ErrOwn
 		}
 	case !errors.Is(err, fs.ErrNotExist):
@@ -65,9 +72,6 @@ func OwnAt(root, folder string) (Own, error) {
 		if rel != "" && !slices.Contains(own.rels, rel) {
 			own.rels = append(own.rels, rel)
 		}
-	}
-	if len(own.rels) == 0 {
-		return Own{}, nil
 	}
 	return own, nil
 }
@@ -191,7 +195,7 @@ func (o Own) add(ctx context.Context, root string, env, options []string) error 
 // through says whether one of the repository's paths goes through the folder, by what is on disk: under another case,
 // or by a link.
 func (o Own) through(names []string) bool {
-	if o.info == nil {
+	if o.info == nil || !o.Held() {
 		return false
 	}
 	seen := map[string]bool{}

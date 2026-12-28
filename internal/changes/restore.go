@@ -24,7 +24,7 @@ type index struct {
 	env  []string
 	// options go before Git's command.
 	options []string
-	// own is mima's own folder, when the repository holds it.
+	// own is mima's own folder, which this index leaves out.
 	own Own
 }
 
@@ -88,7 +88,8 @@ func SnapshotWorktree(ctx context.Context, dir, own, ref string) (string, error)
 // is kept first in ref, whose tree it returns, with the files it writes over, or whose folder it removes, even when Git
 // ignores them. Any other file Git ignores by the rules of `to` stays. An error means that nothing changed, unless it is
 // ErrHalfway. Nothing of own, mima's own folder, is kept, written or removed when the repository holds it, whatever
-// `to` has there: a tree that needs its place is refused.
+// `to` has there: a tree that needs its place is refused. So is one that would write or remove anything through a link Git
+// walks into, wherever it leads.
 func Restore(ctx context.Context, dir, own, ref, to string) (string, error) {
 	out, err := output(ctx, dir, nil, "rev-parse", "--path-format=absolute", "--show-toplevel", "--git-path", "index")
 	places := strings.Split(strings.TrimRight(out, "\r\n"), "\n")
@@ -132,6 +133,10 @@ func Restore(ctx context.Context, dir, own, ref, to string) (string, error) {
 	if err := copyIndex(strings.TrimSpace(places[1]), filepath.Join(tmp, "work")); err != nil {
 		return "", err
 	}
+	if held, err = held.Linked(func(args ...string) (string, error) { return work.git(ctx, nil, args...) }); err != nil {
+		return "", err
+	}
+	work.own = held
 	if err := work.without(ctx); err != nil {
 		return "", err
 	}
@@ -160,8 +165,12 @@ func Restore(ctx context.Context, dir, own, ref, to string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	if held.through(gone) || held.through(written) {
-		return "", errInOwn
+	changed, err := work.names(ctx, "diff-tree", "-r", "-z", "--no-renames", "--name-only", from, to)
+	if err != nil {
+		return "", err
+	}
+	if err := held.inTheWay(changed); err != nil {
+		return "", err
 	}
 	err = work.become(ctx, from, to, gone, written)
 	if err == nil {
@@ -204,8 +213,8 @@ func (x index) addInTheWay(ctx context.Context, tree string) error {
 	if len(add) == 0 {
 		return nil
 	}
-	if x.own.through(add) {
-		return errInOwn
+	if err := x.own.inTheWay(add); err != nil {
+		return err
 	}
 	known, err := x.names(ctx, "ls-files", "-z")
 	if err != nil {
@@ -315,6 +324,9 @@ func (x index) spare(ctx context.Context, from string, gone []string) error {
 	if len(ignored) == 0 {
 		return nil
 	}
+	if err := x.own.inTheWay(ignored); err != nil {
+		return err
+	}
 	if _, err := x.git(ctx, nil, "read-tree", from); err != nil {
 		return err
 	}
@@ -325,6 +337,10 @@ func (x index) spare(ctx context.Context, from string, gone []string) error {
 // rollback makes the files those of `from` again, after a Restore that stopped on the way.
 func (x index) rollback(ctx context.Context, from string, gone, written []string) error {
 	if _, err := x.git(ctx, nil, "read-tree", from); err != nil {
+		return err
+	}
+	// A link made since then: nothing goes through it.
+	if err := x.own.inTheWay(slices.Concat(gone, written)); err != nil {
 		return err
 	}
 	// What was at these places before is in `from`: what is there now was written since.
@@ -342,6 +358,9 @@ func (x index) rollback(ctx context.Context, from string, gone, written []string
 		return err
 	}
 	if len(differ) > 0 {
+		if err := x.own.inTheWay(differ); err != nil {
+			return err
+		}
 		if _, err := x.git(ctx, differ, "checkout-index", "-f", "-z", "--stdin"); err != nil {
 			return err
 		}
