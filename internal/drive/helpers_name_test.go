@@ -41,13 +41,21 @@ func TestANameIsOneShortLine(t *testing.T) {
 		call HelperCall
 		ok   bool
 	}{
-		"sixty":          {HelperCall{Action: "start", Text: "x", Name: long}, true},
-		"sixty-one":      {HelperCall{Action: "start", Text: "x", Name: long + "n"}, false},
-		"two-unit emoji": {HelperCall{Action: "start", Text: "x", Name: strings.Repeat("n", MaxHelperName-1) + "😀"}, false},
-		"a line break":   {HelperCall{Action: "start", Text: "x", Name: "one\ntwo"}, false},
-		"on a message":   {HelperCall{Action: "message", Helper: 1, Text: "x", Name: "one"}, false},
-		"none":           {HelperCall{Action: "start", Text: "x"}, true},
-		"only spaces":    {HelperCall{Action: "start", Text: "x", Name: "   "}, true},
+		"sixty":            {HelperCall{Action: "start", Text: "x", Name: long}, true},
+		"sixty-one":        {HelperCall{Action: "start", Text: "x", Name: long + "n"}, false},
+		"two-unit emoji":   {HelperCall{Action: "start", Text: "x", Name: strings.Repeat("n", MaxHelperName-1) + "😀"}, false},
+		"a line break":     {HelperCall{Action: "start", Text: "x", Name: "one\ntwo"}, false},
+		"a direction mark": {HelperCall{Action: "start", Text: "x", Name: "one\u202Etwo"}, false},
+		"zero-width":       {HelperCall{Action: "start", Text: "x", Name: "one\u200Btwo"}, false},
+		"a tag character":  {HelperCall{Action: "start", Text: "x", Name: "one\U000E0041two"}, false},
+		"a separator":      {HelperCall{Action: "start", Text: "x", Name: "one\u2028two"}, false},
+		"a control":        {HelperCall{Action: "start", Text: "x", Name: "one\x07two"}, false},
+		"no-break space":   {HelperCall{Action: "start", Text: "x", Name: "one\u00A0two"}, false},
+		"plain spaces":     {HelperCall{Action: "start", Text: "x", Name: "one two  three"}, true},
+		"accents":          {HelperCall{Action: "start", Text: "x", Name: "Tests de l'analyseur é"}, true},
+		"on a message":     {HelperCall{Action: "message", Helper: 1, Text: "x", Name: "one"}, false},
+		"none":             {HelperCall{Action: "start", Text: "x"}, true},
+		"only spaces":      {HelperCall{Action: "start", Text: "x", Name: "   "}, true},
 	} {
 		if why := c.call.check(); (why == "") != c.ok {
 			t.Errorf("%s: %q", name, why)

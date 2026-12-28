@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"github.com/Zansuken/mimamori-agent/internal/cmdline"
 	"os"
 	"os/exec"
 	"slices"
@@ -316,8 +317,9 @@ func (c HelperCall) check() string {
 		return "Only a start takes a name."
 	case Length(strings.TrimSpace(c.Name)) > MaxHelperName:
 		return fmt.Sprintf("This name is too long: %d characters at most.", MaxHelperName)
-	case strings.ContainsAny(c.Name, "\r\n\u2028\u2029"):
-		return "A name is one line."
+	case strings.TrimSpace(c.Name) != "" && !cmdline.Shown(strings.TrimSpace(c.Name), MaxHelperName):
+		// One line, with no direction mark, zero-width or other character that reads as nothing or as another.
+		return "A name is one line of plain characters: no control, direction or invisible character."
 	case c.Agent != "" && !ValidAgent(c.Agent):
 		return "Unknown agent. Use one of: " + strings.Join(Agents, ", ") + "."
 	case c.Mode != "" && !ValidMode(c.Mode):
