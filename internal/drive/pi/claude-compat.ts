@@ -10,7 +10,7 @@
 // - MCP: the servers of the repository's `.mcp.json` (Claude Code's project MCP file) connect as Pi MCP servers.
 // It sends nothing anywhere. Changing this file changes nothing in a driven thread: mima writes it again before each
 // turn.
-import { spawn, spawnSync } from "node:child_process"
+import { type ChildProcess, spawn, spawnSync } from "node:child_process"
 import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs"
 import { homedir, tmpdir } from "node:os"
 import { basename, dirname, join } from "node:path"
@@ -226,8 +226,47 @@ function agents(root: string): Agent[] {
 	return [...found.values()]
 }
 
+/**
+ * What starts the Pi that runs now once more, before its arguments. Never through a shell, which would read what the
+ * model wrote: that rules out the `pi.cmd` npm installs on Windows (MIM-210). null when it can't be told.
+ */
+export function piCommand(program = process.execPath, script = process.argv[1]): string[] | null {
+	// A Pi made of one file names a script that is inside it, or itself.
+	const inside = !script || script === program || /^(\/\$bunfs|[A-Za-z]:[\\/]~BUN)[\\/]/.test(script)
+	if (!inside && existsSync(script)) return [program, script]
+	if (!/(^|[\\/])(node|nodejs|bun)(\.exe)?$/i.test(program)) return [program]
+	// By its name alone, Windows would look for it in the project's folder first.
+	return process.platform === "win32" ? null : ["pi"]
+}
+
+/** Starts a program. A bare name in PI_BIN is looked for in PATH: Windows would try the project's folder first. */
+function start(program: string, args: string[], cwd: string) {
+	const only = "NoDefaultCurrentDirectoryInExePath"
+	const before = process.env[only]
+	const env = { ...process.env }
+	process.env[only] = "1"
+	try {
+		return spawn(program, args, { cwd, env, stdio: ["ignore", "pipe", "pipe"] })
+	} finally {
+		if (before === undefined) delete process.env[only]
+		else process.env[only] = before
+	}
+}
+
+/** Ends a subagent and what it started. On Windows a signal ends the one process, which can't end its own first. */
+function stop(child: ChildProcess) {
+	if (process.platform === "win32" && child.pid) {
+		const taskkill = join(process.env.SystemRoot || "C:\\Windows", "System32", "taskkill.exe")
+		spawnSync(taskkill, ["/T", "/F", "/PID", String(child.pid)], { stdio: "ignore", timeout: 5000, windowsHide: true })
+	}
+	child.kill("SIGTERM")
+}
+
 /** Runs a subagent in its own `pi` process and resolves to its last reply. */
-function runAgent(agent: Agent, task: string, cwd: string, model: string | undefined, signal?: AbortSignal) {
+async function runAgent(agent: Agent, task: string, cwd: string, model: string | undefined, signal?: AbortSignal) {
+	const command = process.env.PI_BIN ? [process.env.PI_BIN] : piCommand()
+	if (!command) return { text: "Pi's own program was not found.", failed: true }
+	if (signal?.aborted) return { text: "The turn was stopped.", failed: true }
 	const dir = mkdtempSync(join(tmpdir(), "pi-subagent-"))
 	const promptPath = join(dir, "prompt.md")
 	const note = agent.tools.includes("codemode") ? `\n\n${mcpNote([])}` : ""
@@ -238,7 +277,7 @@ function runAgent(agent: Agent, task: string, cwd: string, model: string | undef
 	if (GATE) args.push("--extension", GATE.extension)
 	args.push("--append-system-prompt", promptPath, `Task: ${task}`)
 	return new Promise<{ text: string; failed: boolean }>((resolve) => {
-		const child = spawn(process.env.PI_BIN || "pi", args, { cwd, stdio: ["ignore", "pipe", "pipe"] })
+		const child = start(command[0], [...command.slice(1), ...args], cwd)
 		let buffer = ""
 		let last = ""
 		let error = ""
@@ -266,7 +305,7 @@ function runAgent(agent: Agent, task: string, cwd: string, model: string | undef
 		child.stderr.on("data", (chunk) => {
 			stderr = (stderr + chunk.toString()).slice(-2000)
 		})
-		const abort = () => child.kill("SIGTERM")
+		const abort = () => stop(child)
 		signal?.addEventListener("abort", abort, { once: true })
 		const done = (code: number | null) => {
 			signal?.removeEventListener("abort", abort)

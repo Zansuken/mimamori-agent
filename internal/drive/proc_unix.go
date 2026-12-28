@@ -30,5 +30,8 @@ func killTree(cmd *exec.Cmd, done <-chan struct{}) {
 // afterStart has nothing to do: the process group already holds what the process starts.
 func afterStart(*exec.Cmd) {}
 
+// hold has nothing to keep: a stopped Pi ends what it started.
+func hold(*exec.Cmd) func(end bool) { return func(bool) {} }
+
 // release has nothing to let go of.
 func release(*exec.Cmd) {}

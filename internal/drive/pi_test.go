@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -167,6 +168,15 @@ func playPi(record string) int {
 		f.call("c1", "bash", `{"command":"rm -rf build"}`, "")
 		line, _ := f.next()
 		if line["type"] == "abort" {
+			f.settled(true)
+			_, _ = f.next()
+			return 0
+		}
+	case "orphan":
+		middle := exec.Command(os.Args[0])
+		middle.Env = append(os.Environ(), "MIMA_FAKE_ROLE=middle")
+		_ = middle.Run()
+		if line, _ := f.next(); line["type"] == "abort" {
 			f.settled(true)
 			_, _ = f.next()
 			return 0

@@ -67,6 +67,26 @@ func release(cmd *exec.Cmd) {
 	}
 }
 
+// hold keeps the turn's job past the end of its process. What it returns lets it go, once what the turn left running is
+// ended if asked: a Pi that ends by itself when stopped leaves Git Bash's own processes behind.
+func hold(cmd *exec.Cmd) func(end bool) {
+	job, ok := jobs.Load(cmd.Process.Pid)
+	self, err := syscall.GetCurrentProcess()
+	if !ok || err != nil {
+		return func(bool) {}
+	}
+	var held syscall.Handle
+	if syscall.DuplicateHandle(self, job.(syscall.Handle), self, &held, 0, false, syscall.DUPLICATE_SAME_ACCESS) != nil {
+		return func(bool) {}
+	}
+	return func(end bool) {
+		if end {
+			_, _, _ = terminateJobObject.Call(uintptr(held), 1)
+		}
+		_ = syscall.CloseHandle(held)
+	}
+}
+
 // killTree ends the process and everything it started: its job object, then taskkill /T /F for anything outside it.
 func killTree(cmd *exec.Cmd, _ <-chan struct{}) {
 	if cmd.Process == nil {

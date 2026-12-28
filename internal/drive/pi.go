@@ -233,6 +233,7 @@ func (d pi) turn(t *thread, msg message, dir string) (string, string) {
 	if status != "" {
 		return status, failure
 	}
+	left := hold(cmd)
 	defer t.stdin.close()
 	for {
 		line, err := out.ReadBytes('\n')
@@ -253,6 +254,8 @@ func (d pi) turn(t *thread, msg message, dir string) (string, string) {
 	t.prompting = false
 	stopping := t.stopping || m.closing
 	m.mu.Unlock()
+	// A turn that settled has no subagent left.
+	left(stopping || !play.settled)
 
 	switch {
 	case play.refused != "":

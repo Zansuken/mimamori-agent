@@ -2,6 +2,15 @@
 
 What each `mima` release changes in what leaves the machine, and how it behaves.
 
+## 0.1.33
+
+- **Pi's subagents start on Windows (MIM-210).** With Pi installed by npm, its `subagent` tool failed with
+  `spawn pi ENOENT`. It now starts the same Pi that runs the turn, on every system, without a shell: the text a model
+  writes for a subagent is never read as a command, and a program named `pi` in your project is never taken for it. `PI_BIN`
+  still names another program. As before, a subagent is refused `~/.mimamori` and starts no other.
+  - On Windows, Stop also ends what a Pi turn or its subagent left running through Git Bash.
+  - Nothing new leaves your machine.
+
 ## 0.1.32 (2026-12-28)
 
 - **Attach any file to a message (MIM-156, decision 0119).** A message of a driven thread can carry files besides
