@@ -144,7 +144,7 @@ func TestALinkToOwnFolderBringsNothingOfIt(t *testing.T) {
 			if strings.Contains(r.git("grep", "-c", "", tree), falseToken) {
 				t.Error("the snapshot has the token")
 			}
-			got, err := Compare(ctx, r.dir, own, start, &mask.Masker{})
+			got, err := Compare(ctx, r.dir, own, start, false, &mask.Masker{})
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -284,10 +284,10 @@ func TestALinkThatCannotBeFollowedIsRefused(t *testing.T) {
 	if !errors.Is(err, ErrLink) || strings.Contains(err.Error(), "data") {
 		t.Errorf("a snapshot: %v", err)
 	}
-	if _, err := Compare(ctx, r.dir, own, "HEAD", &mask.Masker{}); !errors.Is(err, ErrLink) {
+	if _, err := Compare(ctx, r.dir, own, "HEAD", false, &mask.Masker{}); !errors.Is(err, ErrLink) {
 		t.Errorf("a diff: %v", err)
 	}
-	if _, err := Restore(ctx, r.dir, own, backRef, "HEAD^{tree}"); !errors.Is(err, ErrLink) {
+	if _, err := Restore(ctx, r.dir, own, backRef, "HEAD^{tree}", true); !errors.Is(err, ErrLink) {
 		t.Errorf("going back: %v", err)
 	}
 	if Clean(ctx, r.dir, own) {
@@ -349,7 +349,7 @@ func TestRestoreGoesThroughNoLink(t *testing.T) {
 			then := r.snapshotWith(own, "refs/mimamori/then")
 			set(r, elsewhere.dir, own)
 			r.write("notes.txt", "newer\n")
-			_, err := Restore(ctx, r.dir, own, backRef, then)
+			_, err := Restore(ctx, r.dir, own, backRef, then, true)
 			if err == nil || errors.Is(err, ErrHalfway) || strings.Contains(err.Error(), "log") {
 				t.Fatalf("got %v", err)
 			}
@@ -373,7 +373,7 @@ func TestRestoreLeavesALinkThatIsNotInTheWay(t *testing.T) {
 	}
 	r.write("notes.txt", "newer\n")
 	r.write("new.txt", "newer\n")
-	if _, err := Restore(context.Background(), r.dir, own, backRef, then); err != nil {
+	if _, err := Restore(context.Background(), r.dir, own, backRef, then, true); err != nil {
 		t.Fatal(err)
 	}
 	r.has(map[string]string{"notes.txt": "one\n", "new.txt": "<none>", "before/log.txt": "elsewhere\n"})

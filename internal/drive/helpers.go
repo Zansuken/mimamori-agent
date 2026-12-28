@@ -337,7 +337,8 @@ func (m *Manager) callHelpers(ctx context.Context, key string, call HelperCall) 
 		// Read before the room is asked: the agent waits, so its branch stays where it is.
 		look, cancel := context.WithTimeout(ctx, gitTime)
 		a.commit, a.branch = changes.Head(look, dir), changes.Branch(look, dir)
-		a.dirty = !changes.Clean(look, dir, credentials.Dir(m.opts.Home))
+		// Nobody clicked for it: Git runs no program that the repository's settings name (decision 0113).
+		a.dirty = !changes.CleanUnasked(look, dir, credentials.Dir(m.opts.Home))
 		cancel()
 		if a.commit == "" || a.branch == "" {
 			return refused("A helper starts from the last commit of your branch: make a first commit on a branch, then ask again.")

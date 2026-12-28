@@ -59,7 +59,7 @@ const numbered = "one\ntwo\nthree\nfour\nfive\nsix\nseven\neight\n"
 
 func compare(t *testing.T, r repository, from string) Changes {
 	t.Helper()
-	got, err := Compare(context.Background(), r.dir, "", from, &mask.Masker{})
+	got, err := Compare(context.Background(), r.dir, "", from, false, &mask.Masker{})
 	if err != nil {
 		t.Fatal(err)
 	}

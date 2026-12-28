@@ -126,7 +126,16 @@ func Into(ctx context.Context, dir, base string) []string {
 // Settled tells whether removing the worktree at dir loses nothing: no change that isn't committed, and no commit that
 // is neither on a remote nor on base. Files Git ignores don't count, nor does own, mima's own folder. Any doubt says no.
 func Settled(ctx context.Context, dir, own, base string) bool {
-	if !Clean(ctx, dir, own) {
+	return settled(ctx, dir, base, Clean(ctx, dir, own))
+}
+
+// SettledUnasked is Settled when nobody clicked for it: Git runs no program that the repository's settings name.
+func SettledUnasked(ctx context.Context, dir, own, base string) bool {
+	return settled(ctx, dir, base, CleanUnasked(ctx, dir, own))
+}
+
+func settled(ctx context.Context, dir, base string, clean bool) bool {
+	if !clean {
 		return false
 	}
 	args := []string{"rev-list", "-n", "1", "HEAD", "--not", "--remotes"}
@@ -141,6 +150,18 @@ func Settled(ctx context.Context, dir, own, base string) bool {
 // or a link in it leads there. Any doubt says no.
 func Clean(ctx context.Context, dir, own string) bool {
 	return clean(ctx, dir, own, func(dir string, args ...string) (string, error) { return output(ctx, dir, nil, args...) })
+}
+
+// CleanUnasked is Clean when nobody clicked for it, as before a helper starts in a lead's folder: Git runs no program that
+// the repository's settings name (decision 0113). Any doubt says no.
+func CleanUnasked(ctx context.Context, dir, own string) bool {
+	tmp, err := os.MkdirTemp("", "mimamori-")
+	if err != nil {
+		return false
+	}
+	defer func() { _ = os.RemoveAll(tmp) }()
+	g, err := Unasked(ctx, dir, filepath.Join(tmp, "no-hooks"), nil)
+	return err == nil && g.Clean(ctx, dir, own)
 }
 
 // Remote is where branch is pushed: the remote Git would push it to, else origin, else the only one; "" without any.
@@ -250,13 +271,23 @@ func Pushed(ctx context.Context, dir, remote, branch string) bool {
 // Unshipped tells whether dir has something its branch on the remote doesn't: a change, as Clean counts them, or a commit
 // of its own.
 func Unshipped(ctx context.Context, dir, own, remote, branch, base string) bool {
-	if !Clean(ctx, dir, own) {
+	return unshipped(ctx, dir, remote, branch, base, Clean(ctx, dir, own))
+}
+
+// UnshippedUnasked is Unshipped when nobody clicked for it, as after each comparison: Git runs no program that the
+// repository's settings name.
+func UnshippedUnasked(ctx context.Context, dir, own, remote, branch, base string) bool {
+	return unshipped(ctx, dir, remote, branch, base, CleanUnasked(ctx, dir, own))
+}
+
+func unshipped(ctx context.Context, dir, remote, branch, base string, clean bool) bool {
+	if !clean {
 		return true
 	}
 	if Pushed(ctx, dir, remote, branch) {
 		return line(ctx, dir, "rev-list", "-n", "1", "HEAD", "--not", "refs/remotes/"+remote+"/"+branch) != ""
 	}
-	return !Settled(ctx, dir, own, base)
+	return !settled(ctx, dir, base, true)
 }
 
 // noHooks are the options of a command whose hooks nobody asked for, given a temporary folder of ours: the repository's
@@ -295,9 +326,10 @@ func Forget(ctx context.Context, dir, ref string) {
 
 // Snapshot is the files of dir's repository as they are now, as a tree: committed, staged, edited or new, without those
 // Git ignores, nor anything of own, mima's own folder, when the repository holds it. It works on a copy of the index, so
-// the member's is untouched. ref keeps the tree from Git's clean-up.
+// the member's is untouched. ref keeps the tree from Git's clean-up. Nobody clicked for it: Git runs no program that the
+// repository's settings name, and a file under a filter that is off then is kept as its bytes on disk (decision 0113).
 func Snapshot(ctx context.Context, dir, own, ref string) (string, error) {
-	tree, done, err := snapshot(ctx, dir, own, true)
+	tree, done, err := snapshot(ctx, dir, own, true, true)
 	if err != nil {
 		return "", err
 	}
@@ -316,10 +348,14 @@ type tree struct {
 	env []string
 	// own is mima's own folder, which is not in it.
 	own Own
+	// guard is how Git ran for it.
+	guard *Guard
 }
 
-// snapshot writes the tree, in the repository when keep, else in a temporary folder that done deletes.
-func snapshot(ctx context.Context, dir, folder string, keep bool) (tree, func(), error) {
+// snapshot writes the tree, in the repository when keep, else in a temporary folder that done deletes. asOnDisk keeps the
+// files under a filter that is off as they are on disk, also those Git thinks unchanged; without it they are what the
+// index has for them unless they changed.
+func snapshot(ctx context.Context, dir, folder string, keep, asOnDisk bool) (tree, func(), error) {
 	nothing := func() {}
 	out, err := output(ctx, dir, nil, "rev-parse", "--path-format=absolute", "--show-toplevel", "--git-path", "index", "--git-path", "objects")
 	if err != nil {
@@ -339,13 +375,18 @@ func snapshot(ctx context.Context, dir, folder string, keep bool) (tree, func(),
 		return tree{}, nothing, err
 	}
 	done := func() { _ = os.RemoveAll(tmp) }
+	g, err := Unasked(ctx, root, filepath.Join(tmp, "no-hooks"), nil)
+	if err != nil {
+		done()
+		return tree{}, nothing, err
+	}
 	own := filepath.Join(tmp, "index")
 	if err := copyIndex(theirs, own); err != nil {
 		done()
 		return tree{}, nothing, err
 	}
-	env := []string{"GIT_INDEX_FILE=" + own}
-	t := tree{root: root}
+	env := append(slices.Clone(g.Env()), "GIT_INDEX_FILE="+own)
+	t := tree{root: root, guard: g}
 	if !keep {
 		store := filepath.Join(tmp, "objects")
 		if err := os.Mkdir(store, 0o700); err != nil {
@@ -354,8 +395,9 @@ func snapshot(ctx context.Context, dir, folder string, keep bool) (tree, func(),
 		}
 		// Quoted, as Git reads a path that may hold its separator.
 		quoted := `"` + strings.NewReplacer(`\`, `\\`, `"`, `\"`).Replace(objects) + `"`
-		t.env = []string{"GIT_OBJECT_DIRECTORY=" + store, "GIT_ALTERNATE_OBJECT_DIRECTORIES=" + quoted}
-		env = append(env, t.env...)
+		objectsEnv := []string{"GIT_OBJECT_DIRECTORY=" + store, "GIT_ALTERNATE_OBJECT_DIRECTORIES=" + quoted}
+		t.env = append(slices.Clone(g.Env()), objectsEnv...)
+		env = append(env, objectsEnv...)
 	}
 	options := noHooks(tmp)
 	if held, err = held.Linked(func(args ...string) (string, error) { return output(ctx, root, env, args...) }); err != nil {
@@ -363,13 +405,20 @@ func snapshot(ctx context.Context, dir, folder string, keep bool) (tree, func(),
 		return tree{}, nothing, err
 	}
 	t.own = held
-	if err := (index{root: root, env: env, options: options, own: held}).without(ctx); err != nil {
+	x := index{root: root, env: env, options: options, own: held}
+	if err := x.without(ctx); err != nil {
 		done()
 		return tree{}, nothing, err
 	}
 	if err := held.add(ctx, root, env, append(slices.Clone(options), "-c", "core.safecrlf=false", "-c", "advice.addEmbeddedRepo=false")); err != nil {
 		done()
 		return tree{}, nothing, err
+	}
+	if asOnDisk {
+		if err := x.unfilter(ctx, g); err != nil {
+			done()
+			return tree{}, nothing, err
+		}
 	}
 	id, err := output(ctx, root, env, append(options, "write-tree")...)
 	if err != nil {

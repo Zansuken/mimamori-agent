@@ -4,6 +4,24 @@ What each `mima` release changes in what leaves the machine, and how it behaves.
 
 ## 0.1.35
 
+- **The Git commands `mima` runs by itself in every driven thread no longer start a program that only the repository's
+  config names (MIM-217, decision 0113).** MIM-211 did this for a helper's worktree and its commit. Now it covers the
+  snapshot of a folder when a thread starts and before each turn, the comparison after a turn or a look, the look at the
+  branch that follows it, `git status` in a lead's folder before a helper starts, the look at a worktree before it is
+  removed, and going back to a message. An agent that can write `.git/config` could otherwise name a filter,
+  `core.fsmonitor` or another program there, and `mima` would start it outside the thread's approvals.
+  - What you set in your global or system Git config runs as before, Git LFS installed globally included. The buttons
+    you click (Ship, Commit, Push, Merge) keep your hooks and filters, and the repository's.
+  - A file under a filter that only the repository sets (Git LFS installed with `--local`, git-crypt, a filter that
+    changes the content) is now kept in a snapshot as its bytes on disk, and going back writes those bytes: the file is
+    the same to the byte afterwards. A snapshot an older `mima` made goes back through the filters, as before.
+  - In a folder thread, such a file counts as changed only when its bytes changed. A worktree is compared with a
+    commit, whose copy went through the filter, so `mima` can't tell: a file Git sees as touched is left out of the
+    list, and the page says that some files under such a filter aren't listed. New on the wire: that flag alone
+    (`unsure: true`), never which files nor how many, sent only once the server says it takes it.
+  - It costs about 4 ms a turn on a repository of 2,400 files, and about 33 ms when the repository sets a filter of
+    its own.
+
 - **A machine that only runs Mimamori threads follows a release within the hour (MIM-219, decision 0124).** Until now only
   `mima flush`, started by the hooks of an agent, updated `mima`: with no agent started in a terminal, `mima serve` stayed
   on an old version. Mimamori now tells `mima serve` the latest release after it connects, then every half hour, and it

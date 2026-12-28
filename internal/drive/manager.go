@@ -115,6 +115,9 @@ type state struct {
 	Base   string `json:"base,omitempty"`
 	From   string `json:"from,omitempty"`
 	Branch string `json:"branch,omitempty"`
+	// OnDisk says that From is a snapshot holding the files under a filter that is off as their bytes on disk (decision
+	// 0113): not one an older mima made.
+	OnDisk bool `json:"onDisk,omitempty"`
 	// Rev numbers its reports of changes; Due says the room has not stored the latest.
 	Rev int  `json:"rev,omitempty"`
 	Due bool `json:"due,omitempty"`

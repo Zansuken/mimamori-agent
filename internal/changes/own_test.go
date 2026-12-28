@@ -117,7 +117,7 @@ func TestOwnFolderIsInNoSnapshotAndNoDiff(t *testing.T) {
 				t.Errorf("the snapshot has %q", names)
 			}
 			for _, from := range []string{start, "HEAD"} {
-				got, err := Compare(context.Background(), r.dir, own, from, &mask.Masker{})
+				got, err := Compare(context.Background(), r.dir, own, from, false, &mask.Masker{})
 				if err != nil {
 					t.Fatal(err)
 				}
@@ -277,7 +277,7 @@ func TestOwnFolderThatIsALink(t *testing.T) {
 		t.Errorf("the snapshot has %q", got)
 	}
 	r.noToken()
-	if _, err := Restore(context.Background(), r.dir, own, backRef, older); err != nil {
+	if _, err := Restore(context.Background(), r.dir, own, backRef, older, true); err != nil {
 		t.Fatal(err)
 	}
 	if got, err := os.ReadFile(filepath.Join(elsewhere, "credentials.json")); err != nil || string(got) != falseToken+"\n" {
@@ -317,7 +317,7 @@ func TestAWorktreeInsideOwnFolderIsWhole(t *testing.T) {
 		t.Errorf("the worktree's snapshot has %q", names)
 	}
 	w.remove("made.txt")
-	if _, err := Restore(context.Background(), tree, own, backRef, got); err != nil {
+	if _, err := Restore(context.Background(), tree, own, backRef, got, true); err != nil {
 		t.Fatal(err)
 	}
 	w.has(map[string]string{"made.txt": "made\n", ".mimamori/inside.txt": "a project may have a folder of that name\n"})
@@ -350,7 +350,7 @@ func TestARepositoryInOwnFoldersPlace(t *testing.T) {
 	if _, err := Snapshot(context.Background(), r.dir, r.dir, ""); !errors.Is(err, ErrOwn) {
 		t.Errorf("a snapshot: %v", err)
 	}
-	if _, err := Compare(context.Background(), r.dir, r.dir, "HEAD", &mask.Masker{}); err == nil {
+	if _, err := Compare(context.Background(), r.dir, r.dir, "HEAD", false, &mask.Masker{}); err == nil {
 		t.Error("a diff")
 	}
 	r.noToken()
@@ -374,7 +374,7 @@ func TestRestoreNeverTouchesOwnFolder(t *testing.T) {
 	r.write("made-since.txt", "newer\n")
 	before := r.index()
 
-	kept, err := Restore(context.Background(), r.dir, own, backRef, older)
+	kept, err := Restore(context.Background(), r.dir, own, backRef, older, true)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -390,7 +390,7 @@ func TestRestoreNeverTouchesOwnFolder(t *testing.T) {
 		t.Error("the member's index changed")
 	}
 	// And forth again, to what was kept.
-	if _, err := Restore(context.Background(), r.dir, own, backRef, kept); err != nil {
+	if _, err := Restore(context.Background(), r.dir, own, backRef, kept, true); err != nil {
 		t.Fatal(err)
 	}
 	r.has(map[string]string{"work.txt": "newer\n", "made-since.txt": "newer\n", ".mimamori/credentials.json": falseToken + "\n"})
@@ -407,7 +407,7 @@ func TestRestoreRefusesATreeThatNeedsOwnFoldersPlace(t *testing.T) {
 	r.write("home/notes.txt", "notes\n")
 	r.write("work.txt", "newer\n")
 	own := filepath.Join(r.dir, "home", ".mimamori")
-	if _, err := Restore(context.Background(), r.dir, own, backRef, older); err == nil || errors.Is(err, ErrHalfway) {
+	if _, err := Restore(context.Background(), r.dir, own, backRef, older, true); err == nil || errors.Is(err, ErrHalfway) {
 		t.Fatalf("got %v", err)
 	}
 	r.has(map[string]string{"home/.mimamori/credentials.json": falseToken + "\n", "home/notes.txt": "notes\n", "work.txt": "newer\n"})
@@ -427,10 +427,10 @@ func TestOwnFolderWithAFileThatCannotBeAdded(t *testing.T) {
 			if tree, err := Snapshot(context.Background(), r.dir, own, ""); err == nil {
 				t.Errorf("a snapshot of a part of the work: %q", r.names(tree))
 			}
-			if _, err := Compare(context.Background(), r.dir, own, "HEAD", &mask.Masker{}); err == nil {
+			if _, err := Compare(context.Background(), r.dir, own, "HEAD", false, &mask.Masker{}); err == nil {
 				t.Error("a diff of a part of the work")
 			}
-			if _, err := Restore(context.Background(), r.dir, own, backRef, "HEAD^{tree}"); err == nil {
+			if _, err := Restore(context.Background(), r.dir, own, backRef, "HEAD^{tree}", true); err == nil {
 				t.Error("going back with a part of the work kept")
 			}
 			r.has(map[string]string{"new.txt": "new\n"})

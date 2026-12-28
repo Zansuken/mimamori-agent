@@ -1,0 +1,32 @@
+{
+	"type": "thread-changes",
+	"thread": "0b9d6c1e-2f4a-4f0e-9a51-7f3c2d1e8a90",
+	"rev": 2,
+	"changes": {
+		"at": "2026-12-20T14:02:13.000Z",
+		"place": "worktree",
+		"branch": "mimamori/0b9d6c1e",
+		"base": "dev",
+		"into": [
+			"dev"
+		],
+		"pulls": false,
+		"files": [
+			{
+				"path": "src/login.ts",
+				"from": null,
+				"state": "modified",
+				"added": 1,
+				"removed": 1,
+				"patch": "@@ -1 +1 @@\n-old()\n+await old()\n",
+				"omitted": null
+			}
+		],
+		"more": 0,
+		"added": 1,
+		"removed": 1,
+		"masked": false,
+		"reason": null,
+		"unsure": false
+	}
+}

@@ -55,6 +55,8 @@ type point struct {
 	Place place `json:"place"`
 	// Tree is the snapshot of the worktree's files, "" without one.
 	Tree string `json:"tree,omitempty"`
+	// OnDisk says that Tree holds the files under a filter that is off as their bytes on disk (decision 0113).
+	OnDisk bool `json:"onDisk,omitempty"`
 	// LevelModel and LevelWas are the state's.
 	LevelModel string `json:"levelModel,omitempty"`
 	LevelWas   string `json:"levelWas,omitempty"`
@@ -76,8 +78,9 @@ type left struct {
 	Points     []point `json:"points"`
 	// Last is how a helper's last turn had ended (helpers.go).
 	Last *helperResult `json:"last,omitempty"`
-	// Tree is the snapshot of its files, "" without one.
-	Tree string `json:"tree,omitempty"`
+	// Tree is the snapshot of its files, "" without one, and OnDisk as a point's.
+	Tree   string `json:"tree,omitempty"`
+	OnDisk bool   `json:"onDisk,omitempty"`
 	// Late says another message came: the member can't undo it any more. It is kept while the copy is still to be made, for
 	// mima to return to if it can't be.
 	Late bool `json:"late,omitempty"`
@@ -297,7 +300,7 @@ func (m *Manager) moveBack(t *thread, st state, order backOrder, refusal string)
 	t.points.Going.Files = order.files
 	m.savePoints(t)
 	m.mu.Unlock()
-	kept, why := m.moveFiles(t, st, dir, seq, order.files, to.Tree)
+	kept, onDisk, why := m.moveFiles(t, st, dir, seq, order.files, to.Tree, to.OnDisk)
 	if why != "" {
 		return why
 	}
@@ -309,7 +312,7 @@ func (m *Manager) moveBack(t *thread, st state, order backOrder, refusal string)
 	// Another entry may have come meanwhile: Undo names the one written now.
 	t.points.Left = &left{Seq: t.state.Next, Session: t.state.Session, Started: t.state.Started, Fork: t.state.Fork,
 		LevelModel: t.state.LevelModel, LevelWas: t.state.LevelWas, Here: t.points.Here, Points: t.points.List, Last: t.state.Last, Tree: kept,
-		Before: t.points.Left}
+		OnDisk: onDisk, Before: t.points.Left}
 	t.went = true
 	t.points.List = slices.Clone(t.points.List[:i])
 	t.points.Here, t.points.Going = to.Place, nil
@@ -335,11 +338,12 @@ func (m *Manager) stopped(t *thread) bool {
 	return t.stopping || m.closing
 }
 
-// moveFiles keeps the worktree's files as they are under the entry seq, and puts tree back if restore. It returns the
-// snapshot of what was there, and why nothing moved, or not all of it. Outside a worktree it does nothing.
-func (m *Manager) moveFiles(t *thread, st state, dir string, seq int, restore bool, tree string) (kept, why string) {
+// moveFiles keeps the worktree's files as they are under the entry seq, and puts tree back if restore, by onDisk (a
+// point's). It returns the snapshot of what was there, whether it holds the bytes on disk, and why nothing moved, or not
+// all of it. Outside a worktree it does nothing.
+func (m *Manager) moveFiles(t *thread, st state, dir string, seq int, restore bool, tree string, onDisk bool) (kept string, keptOnDisk bool, why string) {
 	if !st.Worktree {
-		return "", ""
+		return "", false, ""
 	}
 	t.tree.Lock()
 	defer t.tree.Unlock()
@@ -352,18 +356,18 @@ func (m *Manager) moveFiles(t *thread, st state, dir string, seq int, restore bo
 		if err != nil {
 			m.opts.Log("thread %s: no snapshot of its files as it goes back", t.id)
 		}
-		return kept, ""
+		return kept, true, ""
 	}
-	kept, err := changes.Restore(ctx, dir, credentials.Dir(m.opts.Home), ref, tree)
+	kept, err := changes.Restore(ctx, dir, credentials.Dir(m.opts.Home), ref, tree, onDisk)
 	switch {
 	case errors.Is(err, changes.ErrHalfway):
 		m.opts.Log("thread %s: its files were put back in part", t.id)
-		return "", backHalfway
+		return "", false, backHalfway
 	case err != nil:
 		m.opts.Log("thread %s: its files were not put back", t.id)
-		return "", backFiles
+		return "", false, backFiles
 	}
-	return kept, ""
+	return kept, onDisk, ""
 }
 
 // UndoOnce returns the thread to what it was before the rewind numbered to, its worktree's files with it, as long as no
@@ -470,7 +474,7 @@ func (m *Manager) undo(t *thread, was left) {
 			seq := t.state.Next
 			m.mu.Unlock()
 			files = FilesRestored
-			_, why = m.moveFiles(t, st, dir, seq, true, was.Tree)
+			_, _, why = m.moveFiles(t, st, dir, seq, true, was.Tree, was.OnDisk)
 		}
 	}
 	m.mu.Lock()
@@ -514,7 +518,7 @@ func (m *Manager) notes(t *thread, msg message, seq int, dir string) {
 		if err != nil {
 			m.opts.Log("thread %s: no snapshot of its files", t.id)
 		} else {
-			p.Tree = tree
+			p.Tree, p.OnDisk = tree, true
 			repo = repositoryOf(ctx, dir).common
 		}
 	}

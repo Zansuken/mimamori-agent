@@ -362,6 +362,45 @@ func (g *Guard) unfiltered(ctx context.Context, root string) ([]string, error) {
 	return names, nil
 }
 
+// unfilter adds again, as they are on disk, the files of this index that a filter that is off covers. Git would keep
+// the copy it has of one it thinks unchanged, which went through the filter: a Git LFS pointer, say, where the file holds
+// its content. Going back writes what a snapshot holds, unfiltered too: the file must come back the same to the byte.
+func (x index) unfilter(ctx context.Context, g *Guard) error {
+	if !g.Off() {
+		return nil
+	}
+	staged, err := x.names(ctx, "ls-files", "-z", "--stage")
+	if err != nil {
+		return err
+	}
+	var files []string
+	for _, entry := range staged {
+		about, name, _ := strings.Cut(entry, "\t")
+		// A repository in this one goes through no filter.
+		if !strings.HasPrefix(about, "160000 ") && !slices.Contains(files, name) {
+			files = append(files, name)
+		}
+	}
+	if len(files) == 0 {
+		return nil
+	}
+	named, err := x.git(ctx, files, "check-attr", "-z", "--stdin", "filter")
+	if err != nil {
+		return err
+	}
+	var off []string
+	for fields := strings.Split(named, "\x00"); len(fields) >= 3; fields = fields[3:] {
+		if slices.Contains(g.off, fields[2]) {
+			off = append(off, ":(top,literal)"+fields[0])
+		}
+	}
+	if len(off) == 0 {
+		return nil
+	}
+	_, err = x.git(ctx, off, "add", "--renormalize", "--pathspec-from-file=-", "--pathspec-file-nul")
+	return err
+}
+
 // Left says whether Add left a file out: it changed, and a filter that is off covers it.
 func (g *Guard) Left() bool { return g.left }
 

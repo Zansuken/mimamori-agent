@@ -48,6 +48,8 @@ type Command struct {
 	Latest bool
 	// AgentsHelpers is an agents-ask's: this server takes `helpers: false` on an agent (MIM-218).
 	AgentsHelpers bool
+	// Unsure is a thread-changes-ack's: this server takes `unsure` in a report of changes (MIM-217).
+	Unsure bool
 	// Project is a logo's, an issue question's or a skills-list's: which linked project; or a thread-setup's. Hash is the SHA-256 of the copy the room holds,
 	// empty for none.
 	Project string
@@ -504,6 +506,7 @@ func parseThreadCommand(kind, text string) (Command, error) {
 		} `json:"helper"`
 		Ask     *string `json:"ask"`
 		Helpers *bool   `json:"helpers"`
+		Unsure  *bool   `json:"unsure"`
 	}
 	if err := strict(text, &v); err != nil {
 		return Command{}, err
@@ -623,6 +626,10 @@ func parseThreadCommand(kind, text string) (Command, error) {
 	if v.Always != nil && kind != "thread-answer" {
 		return Command{}, errors.New("a field of another command")
 	}
+	if v.Unsure != nil && (kind != "thread-changes-ack" || !*v.Unsure) {
+		return Command{}, errors.New("a field of another command")
+	}
+	cmd.Unsure = v.Unsure != nil
 	if (v.From != nil && kind != "thread-start") || (v.Base != nil && kind != "thread-start" && kind != "thread-fetch") {
 		return Command{}, errors.New("a field of another command")
 	}

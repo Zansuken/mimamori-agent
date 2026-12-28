@@ -320,9 +320,10 @@ func (m *Manager) follow(t *thread, st state) (pull *ship.Pull, failure *ship.Fa
 			m.readMerging(ctx, st.Dir, pull)
 		}
 	}
-	unshipped := changes.Unshipped(ctx, st.Dir, credentials.Dir(m.opts.Home), remote, branch, st.Base)
+	// Read after each comparison, which nobody clicked for (decision 0113).
+	unshipped := changes.UnshippedUnasked(ctx, st.Dir, credentials.Dir(m.opts.Home), remote, branch, st.Base)
 	if pull != nil && pull.State == "merged" && pull.Head == changes.Head(ctx, st.Dir) &&
-		changes.Clean(ctx, st.Dir, credentials.Dir(m.opts.Home)) {
+		changes.CleanUnasked(ctx, st.Dir, credentials.Dir(m.opts.Home)) {
 		unshipped = false
 	}
 	if ctx.Err() != nil {
@@ -379,7 +380,7 @@ func (m *Manager) view(ctx context.Context, dir, remote, branch string) (*ship.P
 
 // merged tells whether everything in the worktree went in with its pull request, however it was merged.
 func (m *Manager) merged(ctx context.Context, st state) bool {
-	if st.Ship == nil || st.Ship.Pull == nil || !changes.Clean(ctx, st.Dir, credentials.Dir(m.opts.Home)) {
+	if st.Ship == nil || st.Ship.Pull == nil || !changes.CleanUnasked(ctx, st.Dir, credentials.Dir(m.opts.Home)) {
 		return false
 	}
 	branch := changes.Branch(ctx, st.Dir)

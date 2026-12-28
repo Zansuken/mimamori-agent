@@ -72,6 +72,9 @@ type Changes struct {
 	Removed int           `json:"removed"`
 	Masked  bool          `json:"masked"`
 	Reason  *string       `json:"reason"`
+	// Unsure says that files under a filter that is off were left out, as mima can't tell whether they changed (decision
+	// 0113). Sent only to a server that takes it (serve's daemon).
+	Unsure bool `json:"unsure,omitempty"`
 }
 
 // Report is a thread's latest changes, not yet acked.
@@ -135,7 +138,7 @@ func (m *Manager) begins(t *thread, dir string) {
 		}
 	}
 	m.mu.Lock()
-	t.state.Base, t.state.From = base, from
+	t.state.Base, t.state.From, t.state.OnDisk = base, from, !st.Worktree
 	m.save(t)
 	m.mu.Unlock()
 }
@@ -241,6 +244,21 @@ func (m *Manager) AckChanges(id string, rev int) {
 	m.save(t)
 }
 
+// ReportAgain offers the thread's latest changes once more, under a new rev, when they say that files were left out: the
+// report went without it to a server that had not yet said it takes it.
+func (m *Manager) ReportAgain(id string) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	t, ok := m.threads[id]
+	if !ok || t.changes == nil || !t.changes.Unsure {
+		return
+	}
+	t.state.Rev++
+	t.state.Due = true
+	m.save(t)
+	m.signal()
+}
+
 // Look compares the thread's folder again: its owner looks at its changes.
 func (m *Manager) Look(id string) {
 	m.mu.Lock()
@@ -285,12 +303,12 @@ func (m *Manager) compare(st state, masker *mask.Masker) (Changes, bool) {
 		c.Reason = &failed
 		return c, true
 	}
-	found, err := changes.Compare(ctx, st.Dir, credentials.Dir(m.opts.Home), from, masker)
+	found, err := changes.Compare(ctx, st.Dir, credentials.Dir(m.opts.Home), from, !st.Worktree && st.OnDisk, masker)
 	if err != nil {
 		c.Reason = &failed
 		return c, true
 	}
-	c.More, c.Added, c.Removed, c.Masked = found.More, found.Added, found.Removed, found.Masked
+	c.More, c.Added, c.Removed, c.Masked, c.Unsure = found.More, found.Added, found.Removed, found.Masked, found.Unsure
 	for _, f := range found.Files {
 		c.Files = append(c.Files, ChangedFile{Path: f.Path, From: orNull(f.From), State: f.State, Added: f.Added, Removed: f.Removed,
 			Patch: f.Patch, Omitted: orNull(f.Omitted)})
@@ -429,7 +447,7 @@ func (m *Manager) tidy(id string, st state) bool {
 	if _, err := os.Stat(st.Dir); errors.Is(err, os.ErrNotExist) {
 		return gone()
 	}
-	if !changes.Settled(ctx, st.Dir, credentials.Dir(m.opts.Home), st.Base) && !m.merged(ctx, st) {
+	if !changes.SettledUnasked(ctx, st.Dir, credentials.Dir(m.opts.Home), st.Base) && !m.merged(ctx, st) {
 		m.opts.Log("thread %s: its worktree stays: it holds work that is nowhere else", id)
 		return false
 	}

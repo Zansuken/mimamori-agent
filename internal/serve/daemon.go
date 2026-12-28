@@ -409,12 +409,13 @@ func session(ctx context.Context, opts Options, api, token string, threads *driv
 	// Then each thread's latest changes, and where its ship stands, that the room has not stored (decision 0088).
 	reported, shipped, watched, limited := map[string]int{}, map[string]int{}, map[string]int{}, map[string]int{}
 	ran := map[string]int{}
+	unsure := &unsureGate{}
 	sendReports := func() error {
 		for _, r := range threads.Reports() {
 			if reported[r.Thread] == r.Rev {
 				continue
 			}
-			message, _ := json.Marshal(NewThreadChanges(r))
+			message, _ := json.Marshal(NewThreadChanges(unsure.out(r)))
 			if err := conn.Write(ctx, string(message)); err != nil {
 				return err
 			}
@@ -625,6 +626,11 @@ func session(ctx context.Context, opts Options, api, token string, threads *driv
 			case command.Type == "agents-ask":
 				helpersTold = helpersTold || command.AgentsHelpers
 				agents.ask()
+			case command.Type == "thread-changes-ack" && command.Unsure && !unsure.told:
+				runThreadCommand(opts, threads, command)
+				for _, id := range unsure.tell() {
+					threads.ReportAgain(id)
+				}
 			case command.Type == "release":
 				opts.follow.offer(command.Release)
 			case command.Type == "links":
@@ -790,6 +796,33 @@ func session(ctx context.Context, opts Options, api, token string, threads *driv
 			return errors.New("no pong")
 		}
 	}
+}
+
+// unsureGate holds back that files were left out of a comparison until this connection's server has said, on its acks,
+// that it takes it (MIM-217): an older server refuses the field, and closes the channel. A report that went without it
+// goes again then.
+type unsureGate struct {
+	told bool
+	held []string
+}
+
+// out is the report as this server may have it.
+func (g *unsureGate) out(r drive.Report) drive.Report {
+	if r.Changes.Unsure && !g.told {
+		r.Changes.Unsure = false
+		if !slices.Contains(g.held, r.Thread) {
+			g.held = append(g.held, r.Thread)
+		}
+	}
+	return r
+}
+
+// tell says the server takes it, and returns the threads whose report went without it.
+func (g *unsureGate) tell() []string {
+	g.told = true
+	held := g.held
+	g.held = nil
+	return held
 }
 
 // withoutLatest is the report with no folder marked as used last, its own left as it was.

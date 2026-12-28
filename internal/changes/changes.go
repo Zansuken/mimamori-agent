@@ -7,6 +7,7 @@ import (
 	"context"
 	"errors"
 	"path"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -48,20 +49,38 @@ type Changes struct {
 	Added, Removed int
 	// Masked says a secret was masked in a path or a patch.
 	Masked bool
+	// Unsure says that files under a filter that is off were left out: they may have changed, mima can't tell.
+	Unsure bool
 }
 
 // Compare lists what changed in dir's repository from a commit or a tree to its files as they are now. It writes nothing
-// in the repository. Nothing of own, mima's own folder, is compared when the repository holds it.
-func Compare(ctx context.Context, dir, own, from string, masker *mask.Masker) (Changes, error) {
-	now, done, err := snapshot(ctx, dir, own, false)
+// in the repository. Nothing of own, mima's own folder, is compared when the repository holds it. Nobody clicked for it:
+// Git runs no program that the repository's settings name (decision 0113). asOnDisk says that from is a Snapshot, which
+// holds the files under a filter that is off as their bytes on disk: such a file is compared by its bytes. Otherwise
+// from's copy went through the filter, and one Git sees as touched is left out, which Unsure says.
+func Compare(ctx context.Context, dir, own, from string, asOnDisk bool, masker *mask.Masker) (Changes, error) {
+	now, done, err := snapshot(ctx, dir, own, false, asOnDisk)
 	if err != nil {
 		return Changes{}, err
 	}
 	defer done()
+	var touched, left []string
+	if !asOnDisk {
+		if touched, err = now.guard.unfiltered(ctx, now.root); err != nil {
+			return Changes{}, err
+		}
+	}
 	// The same options each time, so the three lists have the same files in the same order.
 	diff := func(format ...string) []string {
 		args := []string{"-c", "diff.suppressBlankEmpty=false", "diff-tree", "-r", "-M", "--no-ext-diff", "--no-textconv", "--no-color"}
-		return append(append(append(args, format...), from, now.id), now.own.Rest()...)
+		args = append(append(append(args, format...), from, now.id), now.own.Rest()...)
+		if len(left) > 0 && !now.own.Held() {
+			args = append(args, "--", ":/")
+		}
+		for _, name := range left {
+			args = append(args, ":(top,exclude,literal)"+name)
+		}
+		return args
 	}
 	raw, err := output(ctx, now.root, now.env, diff("--raw", "-z")...)
 	if err != nil {
@@ -84,7 +103,24 @@ func Compare(ctx context.Context, dir, own, from string, masker *mask.Masker) (C
 	if err != nil {
 		return Changes{}, err
 	}
-	c := Changes{Files: files}
+	for _, f := range files {
+		// Added or deleted, it changed whatever its bytes are.
+		if (f.State == "modified" || f.State == "renamed") && slices.Contains(touched, f.Path) {
+			left = append(left, f.Path)
+		}
+	}
+	if len(left) > 0 {
+		if raw, err = output(ctx, now.root, now.env, diff("--raw", "-z")...); err != nil {
+			return Changes{}, err
+		}
+		if stat, err = output(ctx, now.root, now.env, diff("--numstat", "-z")...); err != nil {
+			return Changes{}, err
+		}
+		if files, sections, err = list(raw, stat); err != nil {
+			return Changes{}, err
+		}
+	}
+	c := Changes{Files: files, Unsure: len(left) > 0}
 	for _, f := range files {
 		c.Added += f.Added
 		c.Removed += f.Removed

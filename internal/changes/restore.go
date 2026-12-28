@@ -89,8 +89,10 @@ func SnapshotWorktree(ctx context.Context, dir, own, ref string) (string, error)
 // ignores them. Any other file Git ignores by the rules of `to` stays. An error means that nothing changed, unless it is
 // ErrHalfway. Nothing of own, mima's own folder, is kept, written or removed when the repository holds it, whatever
 // `to` has there: a tree that needs its place is refused. So is one that would write or remove anything through a link Git
-// walks into, wherever it leads.
-func Restore(ctx context.Context, dir, own, ref, to string) (string, error) {
+// walks into, wherever it leads. asOnDisk says that `to` is a snapshot of this mima's, which holds the files under a
+// filter that is off as their bytes on disk: Git then runs no program that the repository's settings name, writes those
+// bytes, and keeps them so in ref (decision 0113). An older mima's went through the filters, and goes back through them.
+func Restore(ctx context.Context, dir, own, ref, to string, asOnDisk bool) (string, error) {
 	out, err := output(ctx, dir, nil, "rev-parse", "--path-format=absolute", "--show-toplevel", "--git-path", "index")
 	places := strings.Split(strings.TrimRight(out, "\r\n"), "\n")
 	if err != nil {
@@ -111,9 +113,18 @@ func Restore(ctx context.Context, dir, own, ref, to string) (string, error) {
 		return "", err
 	}
 	defer func() { _ = os.RemoveAll(tmp) }()
+	var g *Guard
+	if asOnDisk {
+		if g, err = Unasked(ctx, strings.TrimSpace(places[0]), filepath.Join(tmp, "no-hooks"), nil); err != nil {
+			return "", err
+		}
+	}
 	named := func(name string) index {
-		return index{root: strings.TrimSpace(places[0]), env: []string{"GIT_INDEX_FILE=" + filepath.Join(tmp, name)}, options: noHooks(tmp),
-			own: held}
+		env := []string{"GIT_INDEX_FILE=" + filepath.Join(tmp, name)}
+		if g != nil {
+			env = append(slices.Clone(g.Env()), env...)
+		}
+		return index{root: strings.TrimSpace(places[0]), env: env, options: noHooks(tmp), own: held}
 	}
 	if held.Held() {
 		// The tree without the folder: an older mima may have taken it.
@@ -142,6 +153,11 @@ func Restore(ctx context.Context, dir, own, ref, to string) (string, error) {
 	}
 	if err := held.add(ctx, work.root, work.env, work.settings()); err != nil {
 		return "", err
+	}
+	if g != nil {
+		if err := work.unfilter(ctx, g); err != nil {
+			return "", err
+		}
 	}
 	if err := work.addInTheWay(ctx, to); err != nil {
 		return "", err

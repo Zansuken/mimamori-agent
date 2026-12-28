@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 
@@ -214,6 +215,9 @@ func TestThreadChangesMatchTheContract(t *testing.T) {
 				{Path: ".env", State: "modified", Added: 1, Removed: 1, Omitted: text("secret")}}}},
 		"thread-changes-none": {Rev: 1, Changes: drive.Changes{At: "2026-12-20T14:02:13.000Z", Place: "folder", Into: []string{},
 			Files: []drive.ChangedFile{}, Reason: text("no-git")}},
+		"thread-changes-unsure": {Rev: 2, Changes: drive.Changes{At: "2026-12-20T14:02:13.000Z", Place: "worktree", Branch: text("mimamori/0b9d6c1e"),
+			Base: text("dev"), Into: []string{"dev"}, Added: 1, Removed: 1, Unsure: true, Files: []drive.ChangedFile{
+				{Path: "src/login.ts", State: "modified", Added: 1, Removed: 1, Patch: text("@@ -1 +1 @@\n-old()\n+await old()\n")}}}},
 	} {
 		r.Thread = threadID
 		got, _ := json.Marshal(NewThreadChanges(r))
@@ -231,8 +235,10 @@ func TestThreadChangesMatchTheContract(t *testing.T) {
 func TestParseChangesCommands(t *testing.T) {
 	for text, want := range map[string]Command{
 		`{"type":"thread-changes-ack","thread":"` + threadID + `","rev":3}`: {Type: "thread-changes-ack", Thread: threadID, Rev: 3},
-		`{"type":"thread-look","thread":"` + threadID + `"}`:                {Type: "thread-look", Thread: threadID},
-		`{"type":"thread-rest","thread":"` + threadID + `","gone":true}`:    {Type: "thread-rest", Thread: threadID, Gone: true},
+		`{"type":"thread-changes-ack","thread":"` + threadID + `","rev":3,"unsure":true}`: {Type: "thread-changes-ack", Thread: threadID, Rev: 3,
+			Unsure: true},
+		`{"type":"thread-look","thread":"` + threadID + `"}`:             {Type: "thread-look", Thread: threadID},
+		`{"type":"thread-rest","thread":"` + threadID + `","gone":true}`: {Type: "thread-rest", Thread: threadID, Gone: true},
 	} {
 		if cmd, err := ParseCommand(text); err != nil || !reflect.DeepEqual(cmd, want) {
 			t.Errorf("%s: %+v %v", text, cmd, err)
@@ -312,5 +318,30 @@ func TestThreadShipStateMatchesTheContract(t *testing.T) {
 		if json.Unmarshal(got, &a) != nil || json.Unmarshal(want, &b) != nil || !reflect.DeepEqual(a, b) {
 			t.Errorf("%s:\n got %s\nwant %s", name, got, want)
 		}
+	}
+}
+
+// That files were left out of a comparison waits for the server's word (MIM-217): an older server refuses the field. The
+// reports that went without it go again once it is said.
+func TestUnsureWaitsForTheServer(t *testing.T) {
+	g := &unsureGate{}
+	r := drive.Report{Thread: threadID, Rev: 1, Changes: drive.Changes{Unsure: true}}
+	if got := g.out(r); got.Changes.Unsure {
+		t.Error("sent before the server took it")
+	}
+	sent, _ := json.Marshal(NewThreadChanges(g.out(r)))
+	if strings.Contains(string(sent), "unsure") {
+		t.Errorf("sent %s", sent)
+	}
+	other := drive.Report{Thread: "1c2d3e4f-0000-4000-8000-000000000000", Rev: 4}
+	g.out(other)
+	if again := g.tell(); !slices.Equal(again, []string{threadID}) {
+		t.Errorf("again %q", again)
+	}
+	if got := g.out(r); !got.Changes.Unsure {
+		t.Error("held back once the server took it")
+	}
+	if again := g.tell(); len(again) > 0 {
+		t.Errorf("again %q", again)
 	}
 }
