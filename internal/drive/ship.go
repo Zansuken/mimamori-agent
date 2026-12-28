@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/Zansuken/mimamori-agent/internal/changes"
+	"github.com/Zansuken/mimamori-agent/internal/credentials"
 	"github.com/Zansuken/mimamori-agent/internal/ship"
 )
 
@@ -235,7 +236,7 @@ func (m *Manager) ship(ctx context.Context, t *thread, now Ship, order ShipOrder
 
 	if failure := step(func(ctx context.Context) (failure *ship.Failure) {
 		var hash string
-		hash, failure = ship.Commit(ctx, dir, order.Message)
+		hash, failure = ship.Commit(ctx, dir, credentials.Dir(m.opts.Home), order.Message)
 		now.Commit = orNull(hash)
 		return failure
 	}); failure != nil {

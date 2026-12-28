@@ -114,32 +114,56 @@ func failed(ctx context.Context, said string, err error) *Failure {
 }
 
 // Commit commits everything in dir that Git does not ignore, and says the commit it is on, shortened. With nothing to
-// commit, that is the one already there.
-func Commit(ctx context.Context, dir, message string) (string, *Failure) {
-	return commit(ctx, dir, message)
+// commit, that is the one already there. Nothing of own, mima's own folder, is committed when the repository holds it.
+func Commit(ctx context.Context, dir, own, message string) (string, *Failure) {
+	return commit(ctx, dir, own, message)
 }
 
 // CommitWithoutHooks is Commit with every hook of the repository off, those that --no-verify leaves on too: empty is a
 // folder of mima's own that holds nothing, where Git looks for them instead.
-func CommitWithoutHooks(ctx context.Context, dir, message, empty string) (string, *Failure) {
-	return commit(ctx, dir, message, changes.HooksIn(empty)...)
+func CommitWithoutHooks(ctx context.Context, dir, own, message, empty string) (string, *Failure) {
+	return commit(ctx, dir, own, message, changes.HooksIn(empty)...)
 }
 
-func commit(ctx context.Context, dir, message string, options ...string) (string, *Failure) {
+// What a commit is refused for when the repository holds mima's own folder (MIM-209): no path, no file's name.
+const (
+	ownUnknown = "mima can't tell this repository from its own folder, ~/.mimamori, so it commits nothing here."
+	ownStaged  = "Something in ~/.mimamori is staged in this repository, and mima never commits that folder. Unstage it, then commit again."
+)
+
+func commit(ctx context.Context, dir, folder, message string, options ...string) (string, *Failure) {
 	git := func(ctx context.Context, dir, stdin string, args ...string) (string, string, error) {
 		return git(ctx, dir, stdin, append(slices.Clone(options), args...)...)
 	}
-	if files, said, err := git(ctx, dir, "", "diff", "--name-only", "--diff-filter=U"); err != nil {
+	root, said, err := git(ctx, dir, "", "rev-parse", "--path-format=absolute", "--show-toplevel")
+	if err != nil {
+		return "", failed(ctx, said, err)
+	}
+	own, err := changes.OwnAt(strings.TrimSpace(root), folder)
+	if err != nil {
+		return "", &Failure{CommitRefused, ownUnknown}
+	}
+	var exit *exec.ExitError
+	if own.Held() {
+		// What the member staged of it themselves would go into the commit: it is theirs to commit, or to unstage.
+		_, said, err := git(ctx, dir, "", append([]string{"diff", "--cached", "--quiet"}, own.Only()...)...)
+		if errors.As(err, &exit) && exit.ExitCode() == 1 {
+			return "", &Failure{CommitRefused, ownStaged}
+		}
+		if err != nil {
+			return "", failed(ctx, said, err)
+		}
+	}
+	if files, said, err := git(ctx, dir, "", append([]string{"diff", "--name-only", "--diff-filter=U"}, own.Rest()...)...); err != nil {
 		return "", failed(ctx, said, err)
 	} else if files = strings.TrimSpace(files); files != "" {
 		// `git add` would take the conflict markers for the answer.
 		return "", &Failure{CommitRefused, "These files still have conflicts:\n" + files}
 	}
-	if _, said, err := git(ctx, dir, "", "add", "-A"); err != nil {
+	if _, said, err := git(ctx, dir, "", append([]string{"add", "-A"}, own.Rest()...)...); own.Added(err) != nil {
 		return "", failed(ctx, said, err)
 	}
-	_, said, err := git(ctx, dir, "", "diff", "--cached", "--quiet")
-	var exit *exec.ExitError
+	_, said, err = git(ctx, dir, "", "diff", "--cached", "--quiet")
 	if err != nil && (!errors.As(err, &exit) || exit.ExitCode() != 1) {
 		return "", failed(ctx, said, err)
 	}

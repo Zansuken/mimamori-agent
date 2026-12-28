@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/Zansuken/mimamori-agent/internal/changes"
+	"github.com/Zansuken/mimamori-agent/internal/credentials"
 	"github.com/Zansuken/mimamori-agent/internal/ship"
 )
 
@@ -174,7 +175,7 @@ func (m *Manager) push(ctx context.Context, t *thread, now Ship, expected, messa
 	}
 	commitCtx, cancel := context.WithTimeout(ctx, shipStep)
 	defer cancel()
-	hash, stopped := ship.Commit(commitCtx, dir, message)
+	hash, stopped := ship.Commit(commitCtx, dir, credentials.Dir(m.opts.Home), message)
 	now.Commit = orNull(hash)
 	if stopped != nil {
 		return now, stopped

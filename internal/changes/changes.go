@@ -51,9 +51,9 @@ type Changes struct {
 }
 
 // Compare lists what changed in dir's repository from a commit or a tree to its files as they are now. It writes nothing
-// in the repository.
-func Compare(ctx context.Context, dir, from string, masker *mask.Masker) (Changes, error) {
-	now, done, err := snapshot(ctx, dir, false)
+// in the repository. Nothing of own, mima's own folder, is compared when the repository holds it.
+func Compare(ctx context.Context, dir, own, from string, masker *mask.Masker) (Changes, error) {
+	now, done, err := snapshot(ctx, dir, own, false)
 	if err != nil {
 		return Changes{}, err
 	}
@@ -61,7 +61,7 @@ func Compare(ctx context.Context, dir, from string, masker *mask.Masker) (Change
 	// The same options each time, so the three lists have the same files in the same order.
 	diff := func(format ...string) []string {
 		args := []string{"-c", "diff.suppressBlankEmpty=false", "diff-tree", "-r", "-M", "--no-ext-diff", "--no-textconv", "--no-color"}
-		return append(append(args, format...), from, now.id)
+		return append(append(append(args, format...), from, now.id), now.rest...)
 	}
 	raw, err := output(ctx, now.root, now.env, diff("--raw", "-z")...)
 	if err != nil {

@@ -34,7 +34,9 @@ func Command(ctx context.Context, program, dir string, env []string, args ...str
 	for _, v := range os.Environ() {
 		name, _, _ := strings.Cut(v, "=")
 		switch name {
-		case "GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_OBJECT_DIRECTORY", "GIT_ALTERNATE_OBJECT_DIRECTORIES", "GIT_PREFIX", "GIT_COMMON_DIR":
+		case "GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_OBJECT_DIRECTORY", "GIT_ALTERNATE_OBJECT_DIRECTORIES", "GIT_PREFIX", "GIT_COMMON_DIR",
+			// They would change how the paths that leave mima's own folder out are read (MIM-209).
+			"GIT_LITERAL_PATHSPECS", "GIT_GLOB_PATHSPECS", "GIT_NOGLOB_PATHSPECS", "GIT_ICASE_PATHSPECS":
 			continue
 		}
 		cmd.Env = append(cmd.Env, v)
@@ -300,9 +302,10 @@ func Forget(ctx context.Context, dir, ref string) {
 }
 
 // Snapshot is the files of dir's repository as they are now, as a tree: committed, staged, edited or new, without those
-// Git ignores. It works on a copy of the index, so the member's is untouched. ref keeps the tree from Git's clean-up.
-func Snapshot(ctx context.Context, dir, ref string) (string, error) {
-	tree, done, err := snapshot(ctx, dir, true)
+// Git ignores, nor anything of own, mima's own folder, when the repository holds it. It works on a copy of the index, so
+// the member's is untouched. ref keeps the tree from Git's clean-up.
+func Snapshot(ctx context.Context, dir, own, ref string) (string, error) {
+	tree, done, err := snapshot(ctx, dir, own, true)
 	if err != nil {
 		return "", err
 	}
@@ -319,10 +322,12 @@ type tree struct {
 	id, root string
 	// env reads the tree's objects, when they were not written to the repository.
 	env []string
+	// rest ends a command that compares it: everything but mima's own folder, when the repository holds it.
+	rest []string
 }
 
 // snapshot writes the tree, in the repository when keep, else in a temporary folder that done deletes.
-func snapshot(ctx context.Context, dir string, keep bool) (tree, func(), error) {
+func snapshot(ctx context.Context, dir, folder string, keep bool) (tree, func(), error) {
 	nothing := func() {}
 	out, err := output(ctx, dir, nil, "rev-parse", "--path-format=absolute", "--show-toplevel", "--git-path", "index", "--git-path", "objects")
 	if err != nil {
@@ -332,19 +337,23 @@ func snapshot(ctx context.Context, dir string, keep bool) (tree, func(), error) 
 	if len(places) != 3 {
 		return tree{}, nothing, errors.New("git did not say where the repository is")
 	}
-	root, index, objects := strings.TrimSpace(places[0]), strings.TrimSpace(places[1]), strings.TrimSpace(places[2])
+	root, theirs, objects := strings.TrimSpace(places[0]), strings.TrimSpace(places[1]), strings.TrimSpace(places[2])
+	held, err := OwnAt(root, folder)
+	if err != nil {
+		return tree{}, nothing, err
+	}
 	tmp, err := os.MkdirTemp("", "mimamori-")
 	if err != nil {
 		return tree{}, nothing, err
 	}
 	done := func() { _ = os.RemoveAll(tmp) }
 	own := filepath.Join(tmp, "index")
-	if err := copyIndex(index, own); err != nil {
+	if err := copyIndex(theirs, own); err != nil {
 		done()
 		return tree{}, nothing, err
 	}
 	env := []string{"GIT_INDEX_FILE=" + own}
-	t := tree{root: root}
+	t := tree{root: root, rest: held.Rest()}
 	if !keep {
 		store := filepath.Join(tmp, "objects")
 		if err := os.Mkdir(store, 0o700); err != nil {
@@ -357,7 +366,11 @@ func snapshot(ctx context.Context, dir string, keep bool) (tree, func(), error) 
 		env = append(env, t.env...)
 	}
 	options := noHooks(tmp)
-	if _, err := output(ctx, root, env, append(options, "-c", "core.safecrlf=false", "-c", "advice.addEmbeddedRepo=false", "add", "-A")...); err != nil {
+	if err := (index{root: root, env: env, options: options, own: held}).without(ctx); err != nil {
+		done()
+		return tree{}, nothing, err
+	}
+	if err := held.add(ctx, root, env, append(slices.Clone(options), "-c", "core.safecrlf=false", "-c", "advice.addEmbeddedRepo=false")); err != nil {
 		done()
 		return tree{}, nothing, err
 	}

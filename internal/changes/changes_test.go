@@ -59,7 +59,7 @@ const numbered = "one\ntwo\nthree\nfour\nfive\nsix\nseven\neight\n"
 
 func compare(t *testing.T, r repository, from string) Changes {
 	t.Helper()
-	got, err := Compare(context.Background(), r.dir, from, &mask.Masker{})
+	got, err := Compare(context.Background(), r.dir, "", from, &mask.Masker{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -91,7 +91,7 @@ func TestOnlyWhatChangedSinceTheSnapshot(t *testing.T) {
 	r.git("add", "a.txt")
 	before := r.git("status", "--porcelain")
 
-	from, err := Snapshot(context.Background(), r.dir, "refs/mimamori/0b9d6c1e")
+	from, err := Snapshot(context.Background(), r.dir, "", "refs/mimamori/0b9d6c1e")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -302,7 +302,7 @@ func TestNoRepository(t *testing.T) {
 	if InRepository(context.Background(), dir) {
 		t.Error("not a repository")
 	}
-	if _, err := Snapshot(context.Background(), dir, ""); err == nil {
+	if _, err := Snapshot(context.Background(), dir, "", ""); err == nil {
 		t.Error("a snapshot of no repository")
 	}
 }

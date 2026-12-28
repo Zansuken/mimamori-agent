@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/Zansuken/mimamori-agent/internal/changes"
+	"github.com/Zansuken/mimamori-agent/internal/credentials"
 )
 
 // Going back in a thread (MIM-138, decision 0116). Before each prompt that begins a turn, mima notes where its agent's
@@ -346,13 +347,13 @@ func (m *Manager) moveFiles(t *thread, st state, dir string, seq int, restore bo
 	defer cancel()
 	ref := backRefs(t.id) + fmt.Sprint(seq)
 	if !restore {
-		kept, err := changes.SnapshotWorktree(ctx, dir, ref)
+		kept, err := changes.SnapshotWorktree(ctx, dir, credentials.Dir(m.opts.Home), ref)
 		if err != nil {
 			m.opts.Log("thread %s: no snapshot of its files as it goes back", t.id)
 		}
 		return kept, ""
 	}
-	kept, err := changes.Restore(ctx, dir, ref, tree)
+	kept, err := changes.Restore(ctx, dir, credentials.Dir(m.opts.Home), ref, tree)
 	switch {
 	case errors.Is(err, changes.ErrHalfway):
 		m.opts.Log("thread %s: its files were put back in part", t.id)
@@ -508,7 +509,7 @@ func (m *Manager) notes(t *thread, msg message, seq int, dir string) {
 	if st.Worktree && !p.Theirs {
 		ctx, cancel := context.WithTimeout(m.ctx, gitTime)
 		defer cancel()
-		tree, err := changes.SnapshotWorktree(ctx, dir, turnRefs(t.id)+fmt.Sprint(seq))
+		tree, err := changes.SnapshotWorktree(ctx, dir, credentials.Dir(m.opts.Home), turnRefs(t.id)+fmt.Sprint(seq))
 		if err != nil {
 			m.opts.Log("thread %s: no snapshot of its files", t.id)
 		} else {

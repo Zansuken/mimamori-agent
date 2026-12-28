@@ -24,12 +24,12 @@ type index struct {
 	env  []string
 	// options go before Git's command.
 	options []string
+	// own is mima's own folder, when the repository holds it.
+	own Own
 }
 
 func (x index) git(ctx context.Context, stdin []string, args ...string) (string, error) {
-	options := append(slices.Clone(x.options), "-c", "core.safecrlf=false", "-c", "submodule.recurse=false",
-		"-c", "advice.addEmbeddedRepo=false")
-	cmd := git(ctx, x.root, x.env, append(options, args...)...)
+	cmd := git(ctx, x.root, x.env, append(x.settings(), args...)...)
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &stdout, &stderr
 	if stdin != nil {
@@ -42,6 +42,12 @@ func (x index) git(ctx context.Context, stdin []string, args ...string) (string,
 		return stdout.String(), err
 	}
 	return stdout.String(), nil
+}
+
+// settings are the options of every command on this index.
+func (x index) settings() []string {
+	return append(slices.Clone(x.options), "-c", "core.safecrlf=false", "-c", "submodule.recurse=false",
+		"-c", "advice.addEmbeddedRepo=false")
 }
 
 // names runs a command that lists paths, with -z.
@@ -71,18 +77,19 @@ func isRoot(dir, root string) bool {
 }
 
 // SnapshotWorktree is Snapshot for a worktree's own folder: any other is refused.
-func SnapshotWorktree(ctx context.Context, dir, ref string) (string, error) {
+func SnapshotWorktree(ctx context.Context, dir, own, ref string) (string, error) {
 	if root := line(ctx, dir, "rev-parse", "--path-format=absolute", "--show-toplevel"); !isRoot(dir, root) {
 		return "", errNotRoot
 	}
-	return Snapshot(ctx, dir, ref)
+	return Snapshot(ctx, dir, own, ref)
 }
 
 // Restore makes the files of the worktree at dir those of the tree `to`, new and deleted ones included. What was there
 // is kept first in ref, whose tree it returns, with the files it writes over, or whose folder it removes, even when Git
 // ignores them. Any other file Git ignores by the rules of `to` stays. An error means that nothing changed, unless it is
-// ErrHalfway.
-func Restore(ctx context.Context, dir, ref, to string) (string, error) {
+// ErrHalfway. Nothing of own, mima's own folder, is kept, written or removed when the repository holds it, whatever
+// `to` has there: a tree that needs its place is refused.
+func Restore(ctx context.Context, dir, own, ref, to string) (string, error) {
 	out, err := output(ctx, dir, nil, "rev-parse", "--path-format=absolute", "--show-toplevel", "--git-path", "index")
 	places := strings.Split(strings.TrimRight(out, "\r\n"), "\n")
 	if err != nil {
@@ -94,19 +101,41 @@ func Restore(ctx context.Context, dir, ref, to string) (string, error) {
 	if !isRoot(dir, strings.TrimSpace(places[0])) {
 		return "", errNotRoot
 	}
+	held, err := OwnAt(strings.TrimSpace(places[0]), own)
+	if err != nil {
+		return "", err
+	}
 	tmp, err := os.MkdirTemp("", "mimamori-")
 	if err != nil {
 		return "", err
 	}
 	defer func() { _ = os.RemoveAll(tmp) }()
 	named := func(name string) index {
-		return index{root: strings.TrimSpace(places[0]), env: []string{"GIT_INDEX_FILE=" + filepath.Join(tmp, name)}, options: noHooks(tmp)}
+		return index{root: strings.TrimSpace(places[0]), env: []string{"GIT_INDEX_FILE=" + filepath.Join(tmp, name)}, options: noHooks(tmp),
+			own: held}
+	}
+	if held.Held() {
+		// The tree without the folder: an older mima may have taken it.
+		goal := named("to")
+		if _, err := goal.git(ctx, nil, "read-tree", to); err != nil {
+			return "", err
+		}
+		if err := goal.without(ctx); err != nil {
+			return "", err
+		}
+		if to, err = goal.git(ctx, nil, "write-tree"); err != nil {
+			return "", err
+		}
+		to = strings.TrimSpace(to)
 	}
 	work := named("work")
 	if err := copyIndex(strings.TrimSpace(places[1]), filepath.Join(tmp, "work")); err != nil {
 		return "", err
 	}
-	if _, err := work.git(ctx, nil, "add", "-A"); err != nil {
+	if err := work.without(ctx); err != nil {
+		return "", err
+	}
+	if err := held.add(ctx, work.root, work.env, work.settings()); err != nil {
 		return "", err
 	}
 	if err := work.addInTheWay(ctx, to); err != nil {
@@ -130,6 +159,9 @@ func Restore(ctx context.Context, dir, ref, to string) (string, error) {
 	written, err := work.names(ctx, "diff-tree", "-r", "-z", "--no-renames", "--name-only", "--diff-filter=A", from, to)
 	if err != nil {
 		return "", err
+	}
+	if held.through(gone) || held.through(written) {
+		return "", errInOwn
 	}
 	err = work.become(ctx, from, to, gone, written)
 	if err == nil {
@@ -171,6 +203,9 @@ func (x index) addInTheWay(ctx context.Context, tree string) error {
 	}
 	if len(add) == 0 {
 		return nil
+	}
+	if x.own.through(add) {
+		return errInOwn
 	}
 	known, err := x.names(ctx, "ls-files", "-z")
 	if err != nil {

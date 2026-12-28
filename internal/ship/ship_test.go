@@ -101,7 +101,7 @@ func TestCommitPushAndOpen(t *testing.T) {
 	p, ctx := newPlace(t), context.Background()
 	p.write("a.txt", "two\n")
 	p.write("new.txt", "x\n")
-	hash, failure := Commit(ctx, p.dir, "Fix it\n\n# Not a comment\n")
+	hash, failure := Commit(ctx, p.dir, "", "Fix it\n\n# Not a comment\n")
 	ok(t, failure)
 	if got := p.git(p.dir, "log", "-1", "--format=%B"); got != "Fix it\n\n# Not a comment" {
 		t.Errorf("message %q", got)
@@ -124,7 +124,7 @@ func TestCommitPushAndOpen(t *testing.T) {
 	}
 
 	// Again: nothing to commit, nothing to push, and the same pull request.
-	again, failure := Commit(ctx, p.dir, "Fix it")
+	again, failure := Commit(ctx, p.dir, "", "Fix it")
 	ok(t, failure)
 	_, failure = Push(ctx, p.dir, "origin", "mimamori/1")
 	ok(t, failure)
@@ -143,14 +143,14 @@ func TestCommitFailures(t *testing.T) {
 		p.git(p.dir, "config", "--unset", "user.email")
 		p.git(p.dir, "config", "user.useConfigOnly", "true")
 		p.write("a.txt", "two\n")
-		_, failure := Commit(ctx, p.dir, "Fix it")
+		_, failure := Commit(ctx, p.dir, "", "Fix it")
 		is(t, failure, Identity, "")
 	})
 	t.Run("a hook refuses", func(t *testing.T) {
 		p := newPlace(t)
 		p.hook("pre-commit", "echo 'lint: 2 errors' >&2\nexit 1\n")
 		p.write("a.txt", "two\n")
-		_, failure := Commit(ctx, p.dir, "Fix it")
+		_, failure := Commit(ctx, p.dir, "", "Fix it")
 		is(t, failure, CommitRefused, "lint: 2 errors")
 	})
 	t.Run("conflicts left", func(t *testing.T) {
@@ -162,12 +162,12 @@ func TestCommitFailures(t *testing.T) {
 		p.git(p.dir, "commit", "-q", "-am", "theirs")
 		p.git(p.dir, "switch", "-q", "mimamori/1")
 		_ = exec.Command("git", "-C", p.dir, "merge", "dev").Run()
-		_, failure := Commit(ctx, p.dir, "Merge")
+		_, failure := Commit(ctx, p.dir, "", "Merge")
 		is(t, failure, CommitRefused, "a.txt")
 		// Resolved to what was there: no line changes, and the merge still has to be committed.
 		p.write("a.txt", "mine\n")
 		p.git(p.dir, "add", "a.txt")
-		_, failure = Commit(ctx, p.dir, "Merge dev")
+		_, failure = Commit(ctx, p.dir, "", "Merge dev")
 		ok(t, failure)
 		if got := p.git(p.dir, "log", "-1", "--format=%s"); got != "Merge dev" {
 			t.Errorf("the merge is not committed: %s", got)
@@ -178,7 +178,7 @@ func TestCommitFailures(t *testing.T) {
 func TestPushFailures(t *testing.T) {
 	p, ctx := newPlace(t), context.Background()
 	p.write("a.txt", "two\n")
-	_, failure := Commit(ctx, p.dir, "Fix it")
+	_, failure := Commit(ctx, p.dir, "", "Fix it")
 	ok(t, failure)
 
 	p.hook("pre-push", "echo 'tests failed' >&2\nexit 1\n")

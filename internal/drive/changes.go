@@ -123,7 +123,7 @@ func (m *Manager) begins(t *thread, dir string) {
 		from = countedFrom(ctx, dir, st, base, changes.Head(ctx, dir))
 	} else {
 		var err error
-		if from, err = changes.Snapshot(ctx, dir, snapshotRef(t.id)); err != nil {
+		if from, err = changes.Snapshot(ctx, dir, credentials.Dir(m.opts.Home), snapshotRef(t.id)); err != nil {
 			m.opts.Log("thread %s: no snapshot of its folder", t.id)
 			return
 		}
@@ -279,7 +279,7 @@ func (m *Manager) compare(st state, masker *mask.Masker) (Changes, bool) {
 		c.Reason = &failed
 		return c, true
 	}
-	found, err := changes.Compare(ctx, st.Dir, from, masker)
+	found, err := changes.Compare(ctx, st.Dir, credentials.Dir(m.opts.Home), from, masker)
 	if err != nil {
 		c.Reason = &failed
 		return c, true

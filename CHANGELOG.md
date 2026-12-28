@@ -48,6 +48,10 @@ What each `mima` release changes in what leaves the machine, and how it behaves.
     OpenCode doesn't run the call, nor does Claude Code from 2.1.295. An older Claude Code and Codex run it.
   - In a driven thread, Claude Code's hooks run even if you or the project turned them all off (`disableAllHooks`): a
     cloned project's own hooks too.
+- **`mima`'s own Git commands leave `~/.mimamori` out (MIM-209, decision 0121).** If your project is a repository that
+  holds the folder, as a home folder kept in Git does, the thread's diff, going back to a message and the commit a thread
+  makes no longer take it, whatever your `.gitignore` says. If you staged something of it yourself, the commit is refused
+  and says so: unstage it first. Tried on Windows.
 - **Codex asks you before it writes outside the project, on Windows too (MIM-202, decision 0121).** In "Accept edits" on
   Windows, Codex gave such requests to a reviewer of its own, which said yes in your place. `mima` now names you as the
   one who approves, on every thread.

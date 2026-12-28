@@ -40,7 +40,7 @@ func (r repository) remove(path string) {
 
 func (r repository) snapshot(ref string) string {
 	r.t.Helper()
-	tree, err := Snapshot(context.Background(), r.dir, ref)
+	tree, err := Snapshot(context.Background(), r.dir, "", ref)
 	if err != nil {
 		r.t.Fatal(err)
 	}
@@ -49,7 +49,7 @@ func (r repository) snapshot(ref string) string {
 
 func (r repository) restore(tree string) string {
 	r.t.Helper()
-	kept, err := Restore(context.Background(), r.dir, backRef, tree)
+	kept, err := Restore(context.Background(), r.dir, "", backRef, tree)
 	if err != nil {
 		r.t.Fatal(err)
 	}
@@ -202,7 +202,7 @@ func TestRestoreIsAllOrNothing(t *testing.T) {
 	}
 	defer func() { _ = held.Close() }()
 
-	if _, err := Restore(context.Background(), r.dir, backRef, before); err == nil || err == ErrHalfway {
+	if _, err := Restore(context.Background(), r.dir, "", backRef, before); err == nil || err == ErrHalfway {
 		t.Fatalf("it says %v", err)
 	}
 	r.has(map[string]string{"a.txt": "by the turn", "m.txt": "by the turn", "z.txt": "<none>", "new.txt": "new"})
@@ -219,7 +219,7 @@ func TestRestoreIsAllOrNothing(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer func() { _ = opened.Close() }()
-	if _, err := Restore(context.Background(), r.dir, backRef, before); err == nil || err == ErrHalfway {
+	if _, err := Restore(context.Background(), r.dir, "", backRef, before); err == nil || err == ErrHalfway {
 		t.Fatalf("it says %v", err)
 	}
 	r.has(map[string]string{"a.txt": "by the turn", "new.txt": "new"})
@@ -274,7 +274,7 @@ func TestRestoreKeepsWhatIsIgnoredInAFolderInTheWay(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer func() { _ = held.Close() }()
-	if _, err := Restore(context.Background(), r.dir, backRef, before); err == nil || err == ErrHalfway {
+	if _, err := Restore(context.Background(), r.dir, "", backRef, before); err == nil || err == ErrHalfway {
 		t.Fatalf("it says %v", err)
 	}
 	r.has(now)
@@ -293,7 +293,7 @@ func TestRestoreLeavesARepositoryInTheWay(t *testing.T) {
 	r.write("out/lib/x.txt", "x")
 	r.write("a.txt", "b")
 	r.git("init", "-q", filepath.Join(r.dir, "out", "lib"))
-	if _, err := Restore(context.Background(), r.dir, backRef, before); err == nil || err == ErrHalfway {
+	if _, err := Restore(context.Background(), r.dir, "", backRef, before); err == nil || err == ErrHalfway {
 		t.Fatalf("it says %v", err)
 	}
 	r.has(map[string]string{"out/lib/x.txt": "x", "a.txt": "b", ".gitignore": "out/\n"})
@@ -312,17 +312,17 @@ func TestOnlyAWorktreesOwnFilesMove(t *testing.T) {
 	before := r.snapshot(turnRef)
 	r.write("a.txt", "the member's")
 	tree := filepath.Join(r.dir, "tree")
-	if _, err := Restore(context.Background(), tree, backRef, before); err == nil {
+	if _, err := Restore(context.Background(), tree, "", backRef, before); err == nil {
 		t.Error("it put back the files of the repository around it")
 	}
-	if _, err := SnapshotWorktree(context.Background(), tree, "refs/mimamori/turn/0b9d6c1e/4"); err == nil {
+	if _, err := SnapshotWorktree(context.Background(), tree, "", "refs/mimamori/turn/0b9d6c1e/4"); err == nil {
 		t.Error("it kept the files of the repository around it")
 	}
 	r.has(map[string]string{"a.txt": "the member's"})
 	if got := r.git("for-each-ref", "--format=%(refname)", "refs/mimamori"); got != turnRef {
 		t.Errorf("refs %q", got)
 	}
-	if _, err := SnapshotWorktree(context.Background(), r.dir, turnRef); err != nil {
+	if _, err := SnapshotWorktree(context.Background(), r.dir, "", turnRef); err != nil {
 		t.Errorf("at its root: %v", err)
 	}
 }

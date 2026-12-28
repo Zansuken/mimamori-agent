@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/Zansuken/mimamori-agent/internal/changes"
+	"github.com/Zansuken/mimamori-agent/internal/credentials"
 	"github.com/Zansuken/mimamori-agent/internal/ship"
 )
 
@@ -600,7 +601,7 @@ func (m *Manager) commitWork(ctx context.Context, dir, message string) bool {
 		return false
 	}
 	defer done()
-	_, failure := ship.CommitWithoutHooks(ctx, dir, message, empty)
+	_, failure := ship.CommitWithoutHooks(ctx, dir, credentials.Dir(m.opts.Home), message, empty)
 	return failure == nil
 }
 
