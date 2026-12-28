@@ -2,7 +2,7 @@
 
 What each `mima` release changes in what leaves the machine, and how it behaves.
 
-## 0.1.33
+## 0.1.33 (2026-12-28)
 
 - **Pi's subagents start on Windows (MIM-210).** With Pi installed by npm, its `subagent` tool failed with
   `spawn pi ENOENT`. It now starts the same Pi that runs the turn, on every system, without a shell: the text a model
