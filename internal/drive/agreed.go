@@ -104,8 +104,8 @@ func (m *Manager) projectOf(st state) string {
 }
 
 // follow takes the room's word on the project of a thread that has none written down, one a mima before this one started.
-// It decides nothing by itself: projectOf still asks the link, and the owner is asked about that project's text. Called
-// with the lock held.
+// It decides nothing by itself: projectOf still asks the link, and the owner is asked about that project's text. Where one
+// is written down it stays, and what the room names another for does not run (tryRun, setUp). Called with the lock held.
 func (t *thread) follow(project string) {
 	if t.state.Project == "" {
 		t.state.Project = project

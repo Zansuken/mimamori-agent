@@ -23,6 +23,7 @@ type setting struct {
 	// claim is the question to the room, sent once on each connection until it is answered.
 	claim          string
 	sent, answered bool
+	project        string
 	texts          CommandTexts
 	skip           bool
 	wake           chan struct{}
@@ -76,7 +77,7 @@ func (m *Manager) Setup(id, claim, project string, texts CommandTexts) {
 		t.follow(project)
 		m.save(t)
 	}
-	t.setting.answered, t.setting.texts = true, texts
+	t.setting.answered, t.setting.project, t.setting.texts = true, project, texts
 	t.setting.poke()
 }
 
@@ -139,7 +140,7 @@ func (m *Manager) setUp(t *thread) (trouble string, ok bool) {
 			}
 			return "", m.settled(t)
 		}
-		order := RunOrder{Key: KeySetup, Texts: s.texts}
+		order := RunOrder{Key: KeySetup, Project: s.project, Texts: s.texts}
 		switch {
 		case !s.answered:
 		case order.Texts.here() == "":
@@ -148,7 +149,7 @@ func (m *Manager) setUp(t *thread) (trouble string, ok bool) {
 		case s.skip:
 			m.putRun(t, m.newRun(t, order, RunSkipped, ""))
 			return "", m.settled(t)
-		case m.projectOf(t.state) == "":
+		case order.Project != t.state.Project || m.projectOf(t.state) == "":
 			m.putRun(t, m.newRun(t, order, RunSkipped, whyNoFolder))
 			return "", m.settled(t)
 		case m.leadChanged(t) && (t.state.Lead == "" || m.agreed(m.agreementTo(t.state, KeySetup, order.Texts.here()))):

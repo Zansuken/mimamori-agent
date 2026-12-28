@@ -524,6 +524,50 @@ func TestAThreadWithNoProjectWrittenDown(t *testing.T) {
 	}
 }
 
+// The room names another project than the one written down as the thread started, linked again at that very moment. Its
+// text is not asked about as this project's, nor run on a yes to the same text here.
+func TestACommandOfAnotherProject(t *testing.T) {
+	for name, agreed := range map[string]bool{"asks": false, "agreed": true} {
+		t.Run(name, func(t *testing.T) {
+			c := newCommanded(t)
+			c.ready()
+			for _, key := range []string{testsKey, KeySetup} {
+				if agreed {
+					c.yes(key, marks)
+				}
+				c.m.RunOnce(newUUID(), id, RunOrder{Key: key, Name: "Tests", Project: otherProject, Texts: both(marks)})
+				if run := c.last(key); run.State != RunFailed || run.why() != whyNoFolder {
+					t.Fatalf("%s: %+v", key, run)
+				}
+			}
+			if made(c.tree()) != 0 {
+				t.Fatal("it ran")
+			}
+		})
+	}
+}
+
+func TestASetupOfAnotherProject(t *testing.T) {
+	for name, agreed := range map[string]bool{"asks": false, "agreed": true} {
+		t.Run(name, func(t *testing.T) {
+			c := newCommanded(t)
+			if agreed {
+				c.yes(KeySetup, marks)
+			}
+			c.start("reply")
+			var claims []SetupClaim
+			c.until("a question on the setup", func() bool { claims = c.m.SetupClaims(); return len(claims) > 0 })
+			c.m.Setup(id, claims[0].Claim, otherProject, both(marks))
+			// The agent starts without it, and its owner is asked nothing.
+			c.waitTurns(id, 1)
+			c.quiet(id)
+			if run := c.last(KeySetup); run.State != RunSkipped || run.why() != whyNoFolder || made(c.tree()) != 0 {
+				t.Fatalf("run %+v", run)
+			}
+		})
+	}
+}
+
 // The setup of a thread nobody waits for in a turn: a question to a former text goes, one to the same text stays.
 func TestAChangedSetupTakesItsOldQuestionAway(t *testing.T) {
 	c := newCommanded(t)
@@ -553,7 +597,7 @@ func TestACommandRunsOnceAtATime(t *testing.T) {
 	// Another one runs beside it, and an order that comes twice runs once.
 	order := newUUID()
 	for range 2 {
-		c.m.RunOnce(order, id, RunOrder{Key: testsKey, Name: "Tests", Texts: both(marks)})
+		c.m.RunOnce(order, id, RunOrder{Key: testsKey, Name: "Tests", Project: projectID, Texts: both(marks)})
 		c.reaches(testsKey, RunPassed)
 	}
 	if made(c.tree()) != 1 {

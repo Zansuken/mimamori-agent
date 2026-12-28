@@ -107,7 +107,7 @@ func (c CommandTexts) here() string {
 // RunOrder is a command the thread's owner starts, as the project's settings hold it.
 type RunOrder struct {
 	Key, Name string
-	// Project is the thread's, as the room says it (follow).
+	// Project is the one these texts are of, as the room says it: they run in no thread of another (follow).
 	Project string
 	Texts   CommandTexts
 }
@@ -351,7 +351,7 @@ func (m *Manager) tryRun(t *thread, order RunOrder) {
 	switch {
 	case t.setting != nil || t.lives[KeySetup] != nil:
 		m.putRun(t, m.newRun(t, order, RunFailed, whySetupFirst))
-	case !m.standing(t):
+	case order.Project != t.state.Project || !m.standing(t):
 		m.putRun(t, m.newRun(t, order, RunFailed, whyNoFolder))
 	case !m.agreed(m.agreementTo(t.state, order.Key, order.Texts.here())):
 		m.putRun(t, m.newRun(t, order, RunAsking, ""))
@@ -440,7 +440,7 @@ func (m *Manager) agreeTo(t *thread, run *kept, text string) {
 	if run.Key == KeySetup && t.setting != nil {
 		return
 	}
-	order := RunOrder{Key: run.Key, Texts: CommandTexts{Windows: text, Unix: text}}
+	order := RunOrder{Key: run.Key, Project: yes.Project, Texts: CommandTexts{Windows: text, Unix: text}}
 	if run.Name != nil {
 		order.Name = *run.Name
 	}
