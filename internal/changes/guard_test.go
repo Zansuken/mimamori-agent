@@ -316,7 +316,8 @@ func TestAGlobalLFSStartsNothingOfTheRepository(t *testing.T) {
 			one.set(g)
 			g.ran()
 			_ = exec.Command("git", "-C", g.dir, "worktree", "add", "-b", "plain", g.tree("plain")).Run()
-			if got := g.ran(); !slices.Equal(got, []string{"evil"}) {
+			// Git LFS 3.7 falls for the hidden one, 3.8 no longer does. The guard has to hold with both.
+			if got := g.ran(); !slices.Equal(got, []string{"evil"}) && (name != "hidden in a value" || len(got) > 0) {
 				t.Errorf("without the guard, ran %q", got)
 			}
 			guard, err := g.make("safe")
