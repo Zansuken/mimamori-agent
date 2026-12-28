@@ -93,7 +93,7 @@ func TestRunAnswersALogoAsk(t *testing.T) {
 		go func() {
 			conn.reads <- readResult{text: `{"type":"logo","project":"elsewhere","hash":null}`}
 			conn.reads <- readResult{text: `{"type":"logo","project":"p1","hash":null}`}
-			waitFor(t, func() bool { return countPrefix(conn.wrote(), `{"type":"logo"`) == 1 })
+			h.waitFor(func() bool { return countPrefix(conn.wrote(), `{"type":"logo"`) == 1 })
 			conn.reads <- readResult{err: errors.New("network gone")}
 		}()
 		return conn, 0, nil

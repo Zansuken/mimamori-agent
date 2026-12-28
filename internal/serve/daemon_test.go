@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"runtime"
 	"strings"
 	"sync"
 	"testing"
@@ -106,11 +107,19 @@ type harness struct {
 	// pi and progressEvery too.
 	pi            func() (string, error)
 	progressEvery time.Duration
-	// ping is how often the daemon pings, and how long it waits for the answer; zero is 20 ms.
-	ping time.Duration
+	// ping is how often the daemon pings; zero is 20 ms. pong is how long it waits for the answer; zero is waitLimit.
+	ping, pong time.Duration
 	// sleep stands for a wait that lasts; nil lasts no time.
 	sleep func(ctx context.Context, d time.Duration) bool
+
+	// waits are what the test's goroutines wait for now; over, that the test ended.
+	waiting sync.Mutex
+	waits   []func() bool
+	over    bool
 }
+
+// waitLimit is for a loaded machine: only what never comes takes that long.
+const waitLimit = time.Minute
 
 func newHarness(t *testing.T, runner string) *harness {
 	t.Helper()
@@ -118,11 +127,48 @@ func newHarness(t *testing.T, runner string) *harness {
 	if err := credentials.Save(home, credentials.Credentials{API: "https://mimamori.test", Token: "mima_machine", RunnerToken: runner}); err != nil {
 		t.Fatal(err)
 	}
-	return &harness{t: t, home: home, now: time.Now, stopAfter: 1000}
+	h := &harness{t: t, home: home, now: time.Now, stopAfter: 1000}
+	t.Cleanup(h.end)
+	return h
+}
+
+// waitFor waits until ok, in the goroutine that plays the server. Failing a test that already ended would panic, and take
+// the whole package with it: a goroutine left behind ends here, and end fails the test in its place.
+func (h *harness) waitFor(ok func() bool) {
+	h.t.Helper()
+	h.waiting.Lock()
+	defer h.waiting.Unlock()
+	at := len(h.waits)
+	h.waits = append(h.waits, ok)
+	for deadline := time.Now().Add(waitLimit); !h.over && !ok(); {
+		if time.Now().After(deadline) {
+			h.t.Error("timed out")
+			break
+		}
+		h.waiting.Unlock()
+		time.Sleep(5 * time.Millisecond)
+		h.waiting.Lock()
+	}
+	if h.over {
+		runtime.Goexit()
+	}
+	h.waits[at] = nil
+}
+
+// end fails a test that ended before what one of its goroutines waited for.
+func (h *harness) end() {
+	h.waiting.Lock()
+	defer h.waiting.Unlock()
+	h.over = true
+	for _, ok := range h.waits {
+		if ok != nil && !ok() {
+			h.t.Error("the test ended before what it waited for")
+		}
+	}
 }
 
 func (h *harness) run() error {
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), 2*waitLimit)
 	h.cancel = cancel
 	defer cancel()
 	claude := h.claude
@@ -142,6 +188,10 @@ func (h *harness) run() error {
 	ping := h.ping
 	if ping == 0 {
 		ping = 20 * time.Millisecond
+	}
+	pong := h.pong
+	if pong == 0 {
+		pong = waitLimit
 	}
 	return Run(ctx, Options{
 		Home:    h.home,
@@ -180,7 +230,7 @@ func (h *harness) run() error {
 		Now:         func() time.Time { return h.now() },
 		Jitter:      func(d time.Duration) time.Duration { return d },
 		PingEvery:   ping,
-		PongWait:    ping,
+		PongWait:    pong,
 		Scan:        h.scan,
 		Claude:      claude,
 		Antigravity: claude,
@@ -405,6 +455,7 @@ func TestLockedTeamWaitsTheLongest(t *testing.T) {
 func TestNoPongReconnects(t *testing.T) {
 	h := newHarness(t, "mimr_one")
 	h.stopAfter = 1
+	h.pong = 20 * time.Millisecond
 	h.next = func(n int) (Conn, int, error) {
 		if n == 1 {
 			return silentConn{newFakeConn()}, 0, nil

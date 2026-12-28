@@ -107,13 +107,13 @@ func TestIssuesAreReadOverTheChannel(t *testing.T) {
 		go func() {
 			conn.reads <- readResult{text: `{"type":"links","links":[{"project":"prj_1","path":"~/code/api"}]}`}
 			ask("issues-list", `"project":"prj_1","search":"PRIVATE-WORDS"`)
-			waitFor(t, func() bool {
+			h.waitFor(func() bool {
 				return countPrefix(conn.wrote(), `{"type":"issues","command":"`+commandUUID+`","issues":[]}`) == 1
 			})
 			ask("issue-read", `"project":"prj_1","number":7`)
-			waitFor(t, func() bool { return countPrefix(conn.wrote(), `{"type":"issue",`) == 1 })
+			h.waitFor(func() bool { return countPrefix(conn.wrote(), `{"type":"issue",`) == 1 })
 			ask("issues-list", `"project":"prj_other"`)
-			waitFor(t, func() bool {
+			h.waitFor(func() bool {
 				return countPrefix(conn.wrote(), `{"type":"issues","command":"`+commandUUID+`","failure":"not-linked"}`) == 1
 			})
 			conn.reads <- readResult{err: errors.New("network gone")}

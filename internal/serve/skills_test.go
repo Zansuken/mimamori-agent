@@ -89,9 +89,9 @@ func TestSkillsAreListedOverTheChannel(t *testing.T) {
 		go func() {
 			conn.reads <- readResult{text: `{"type":"links","links":[{"project":"prj_1","path":"~/code/api"}]}`}
 			ask(`"project":"prj_1"`)
-			waitFor(t, func() bool { return countPrefix(conn.wrote(), listed) == 1 })
+			h.waitFor(func() bool { return countPrefix(conn.wrote(), listed) == 1 })
 			ask(`"project":"prj_other"`)
-			waitFor(t, func() bool { return countPrefix(conn.wrote(), refused) == 1 })
+			h.waitFor(func() bool { return countPrefix(conn.wrote(), refused) == 1 })
 			conn.reads <- readResult{err: errors.New("network gone")}
 		}()
 		return conn, 0, nil

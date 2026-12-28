@@ -79,9 +79,9 @@ func TestTheAgentsAreReported(t *testing.T) {
 			reports := func(n int) func() bool {
 				return func() bool { return countPrefix(conn.wrote(), `{"type":"agents"`) == n }
 			}
-			waitFor(t, reports(1))
+			h.waitFor(reports(1))
 			conn.reads <- readResult{text: `{"type":"agents-ask"}`}
-			waitFor(t, reports(2))
+			h.waitFor(reports(2))
 			conn.reads <- readResult{err: errors.New("network gone")}
 		}()
 		return conn, 0, nil

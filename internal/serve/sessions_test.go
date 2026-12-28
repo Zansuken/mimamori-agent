@@ -89,7 +89,7 @@ func TestASessionIsFoundOverTheChannel(t *testing.T) {
 		go func() {
 			conn.reads <- readResult{text: `{"type":"links","links":[{"project":"prj_1","path":"~/code/api"}]}`}
 			conn.reads <- readResult{text: `{"type":"session-find","command":"` + commandID + `","session":"` + terminalSession + `"}`}
-			waitFor(t, func() bool { return countPrefix(conn.wrote(), answer) == 1 })
+			h.waitFor(func() bool { return countPrefix(conn.wrote(), answer) == 1 })
 			conn.reads <- readResult{err: errors.New("network gone")}
 		}()
 		return conn, 0, nil

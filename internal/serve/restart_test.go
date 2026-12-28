@@ -22,7 +22,7 @@ func TestAReplacedBinaryEndsTheDaemon(t *testing.T) {
 			t.Error("reconnected on the old binary")
 		}
 		go func() {
-			waitFor(t, func() bool { return countPrefix(conn.wrote(), ping) > 0 })
+			h.waitFor(func() bool { return countPrefix(conn.wrote(), ping) > 0 })
 			replaced.Store(true)
 		}()
 		return conn, 0, nil
@@ -94,7 +94,7 @@ func TestARunningTurnIsNotCutByAnUpdate(t *testing.T) {
 			<-started
 			replaced.Store(true)
 			before := countPrefix(conn.wrote(), ping)
-			waitFor(t, func() bool { return countPrefix(conn.wrote(), ping) >= before+3 })
+			h.waitFor(func() bool { return countPrefix(conn.wrote(), ping) >= before+3 })
 			finished.Store(true)
 			close(finish)
 		}()

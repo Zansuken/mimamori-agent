@@ -9,7 +9,6 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
-	"time"
 
 	"github.com/Zansuken/mimamori-agent/internal/gitfolders"
 )
@@ -108,13 +107,13 @@ func TestRunReportsFoldersAndKeepsLinks(t *testing.T) {
 	h.next = func(n int) (Conn, int, error) {
 		if n == 1 {
 			go func() {
-				waitFor(t, func() bool { return countPrefix(conn.wrote(), `{"type":"git-folders"`) == 1 })
+				h.waitFor(func() bool { return countPrefix(conn.wrote(), `{"type":"git-folders"`) == 1 })
 				conn.reads <- readResult{text: `{"type":"scan"}`}
-				waitFor(t, func() bool { return countPrefix(conn.wrote(), `{"type":"git-folders"`) == 2 })
+				h.waitFor(func() bool { return countPrefix(conn.wrote(), `{"type":"git-folders"`) == 2 })
 				conn.reads <- readResult{text: `{"type":"links","links":[{"project":"p1","path":"~/code/api"}]}`}
 				conn.reads <- readResult{text: `{"type":"start-thread"}`}
 				conn.reads <- readResult{text: `{"type":"links","links":[{"project":"p1","path":"/etc"}]}`}
-				waitFor(t, func() bool { return len(LoadLinks(h.home)) == 1 })
+				h.waitFor(func() bool { return len(LoadLinks(h.home)) == 1 })
 				conn.reads <- readResult{err: errors.New("network gone")}
 			}()
 			return conn, 0, nil
@@ -150,11 +149,11 @@ func TestRunMarksTheLatestFolderOnlyOnceAsked(t *testing.T) {
 	h.next = func(n int) (Conn, int, error) {
 		if n == 1 {
 			go func() {
-				waitFor(t, func() bool { return countPrefix(conn.wrote(), `{"type":"git-folders"`) == 1 })
+				h.waitFor(func() bool { return countPrefix(conn.wrote(), `{"type":"git-folders"`) == 1 })
 				conn.reads <- readResult{text: `{"type":"scan"}`}
-				waitFor(t, func() bool { return countPrefix(conn.wrote(), `{"type":"git-folders"`) == 2 })
+				h.waitFor(func() bool { return countPrefix(conn.wrote(), `{"type":"git-folders"`) == 2 })
 				conn.reads <- readResult{text: `{"type":"scan","latest":true}`}
-				waitFor(t, func() bool { return countPrefix(conn.wrote(), `{"type":"git-folders"`) == 3 })
+				h.waitFor(func() bool { return countPrefix(conn.wrote(), `{"type":"git-folders"`) == 3 })
 				conn.reads <- readResult{err: errors.New("network gone")}
 			}()
 			return conn, 0, nil
@@ -194,16 +193,4 @@ func countPrefix(texts []string, prefix string) int {
 		}
 	}
 	return n
-}
-
-func waitFor(t *testing.T, ok func() bool) {
-	t.Helper()
-	deadline := time.Now().Add(5 * time.Second)
-	for !ok() {
-		if time.Now().After(deadline) {
-			t.Error("timed out")
-			return
-		}
-		time.Sleep(5 * time.Millisecond)
-	}
 }

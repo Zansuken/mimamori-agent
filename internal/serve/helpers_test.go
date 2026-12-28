@@ -128,7 +128,7 @@ func TestHelpersTravelOverTheChannel(t *testing.T) {
 		go func() {
 			conn.reads <- readResult{text: start}
 			var claim HelperClaim
-			waitFor(t, func() bool {
+			h.waitFor(func() bool {
 				for _, text := range conn.wrote() {
 					if strings.HasPrefix(text, `{"type":"thread-helper-claim"`) {
 						return json.Unmarshal([]byte(text), &claim) == nil
@@ -137,7 +137,7 @@ func TestHelpersTravelOverTheChannel(t *testing.T) {
 				return false
 			})
 			conn.reads <- readResult{text: `{"type":"thread-helper-go","thread":"` + helperLead + `","claim":"` + claim.Claim + `","ok":true,"model":"default","mode":"ask"}`}
-			waitFor(t, func() bool { return countPrefix(conn.wrote(), `{"type":"thread-entry"`) == 2 })
+			h.waitFor(func() bool { return countPrefix(conn.wrote(), `{"type":"thread-entry"`) == 2 })
 			conn.reads <- readResult{err: errors.New("network gone")}
 		}()
 		return conn, 0, nil

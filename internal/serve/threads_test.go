@@ -127,7 +127,7 @@ func TestACommandIsConfirmedAndRunsOnce(t *testing.T) {
 		go func() {
 			conn.reads <- readResult{text: plain}
 			conn.reads <- readResult{text: send}
-			waitFor(t, func() bool {
+			h.waitFor(func() bool {
 				return countPrefix(conn.wrote(), confirmed) == 1 && countPrefix(conn.wrote(), `{"type":"thread-entry"`) >= 2
 			})
 			conn.reads <- readResult{err: errors.New("network gone")}
@@ -158,9 +158,9 @@ func TestThreadEntriesTravelAndResendAfterHello(t *testing.T) {
 		case 1:
 			go func() {
 				first.reads <- readResult{text: `{"type":"thread-start","thread":"` + threadID + `","path":"~/code/api","worktree":false,"prompt":"Fix it","model":"default","mode":"plan"}`}
-				waitFor(t, func() bool { return countPrefix(first.wrote(), `{"type":"thread-entry"`) == 2 })
+				h.waitFor(func() bool { return countPrefix(first.wrote(), `{"type":"thread-entry"`) == 2 })
 				first.reads <- readResult{text: `{"type":"thread-ack","thread":"` + threadID + `","seq":0}`}
-				waitFor(t, func() bool {
+				h.waitFor(func() bool {
 					raw, _ := os.ReadFile(filepath.Join(h.home, ".mimamori", "threads", threadID+".journal"))
 					return strings.Count(string(raw), "\n") == 1
 				})
@@ -169,7 +169,7 @@ func TestThreadEntriesTravelAndResendAfterHello(t *testing.T) {
 			return first, 0, nil
 		case 2:
 			go func() {
-				waitFor(t, func() bool { return countPrefix(second.wrote(), `{"type":"thread-entry"`) == 1 })
+				h.waitFor(func() bool { return countPrefix(second.wrote(), `{"type":"thread-entry"`) == 1 })
 				second.reads <- readResult{err: errors.New("network gone")}
 			}()
 			return second, 0, nil
@@ -261,16 +261,16 @@ func TestChangesTravelAndResendAfterHello(t *testing.T) {
 			switch n {
 			case 1:
 				conn.reads <- readResult{text: `{"type":"thread-start","thread":"` + threadID + `","path":"~/code/api","worktree":false,"prompt":"Go","model":"default","mode":"plan"}`}
-				waitFor(t, func() bool { return countPrefix(conn.wrote(), prefix) == 1 })
+				h.waitFor(func() bool { return countPrefix(conn.wrote(), prefix) == 1 })
 			case 2:
-				waitFor(t, func() bool { return countPrefix(conn.wrote(), prefix) == 1 })
+				h.waitFor(func() bool { return countPrefix(conn.wrote(), prefix) == 1 })
 				conn.reads <- readResult{text: `{"type":"thread-changes-ack","thread":"` + threadID + `","rev":1}`}
-				waitFor(t, func() bool {
+				h.waitFor(func() bool {
 					raw, _ := os.ReadFile(filepath.Join(h.home, ".mimamori", "threads", threadID+".json"))
 					return len(raw) > 0 && !strings.Contains(string(raw), `"due":true`)
 				})
 			case 3:
-				waitFor(t, func() bool { return countPrefix(conn.wrote(), `{"type":"git-folders"`) == 1 })
+				h.waitFor(func() bool { return countPrefix(conn.wrote(), `{"type":"git-folders"`) == 1 })
 			}
 			conn.reads <- readResult{err: errors.New("network gone")}
 		}()

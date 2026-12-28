@@ -71,7 +71,7 @@ func TestProgressIsSentNowAndThen(t *testing.T) {
 			conn.reads <- readResult{text: `{"type":"links","links":[{"project":"p1","path":"~/code/api"}]}`}
 			conn.reads <- readResult{text: `{"type":"thread-start","thread":"` + threadID + `","path":"~/code/api","worktree":false,"prompt":"Go","model":"default","mode":"ask","agent":"pi"}`}
 			// The prompt, the reply and the turn.
-			waitFor(t, func() bool { return countPrefix(conn.wrote(), `{"type":"thread-entry"`) == 3 })
+			h.waitFor(func() bool { return countPrefix(conn.wrote(), `{"type":"thread-entry"`) == 3 })
 			conn.reads <- readResult{err: errors.New("network gone")}
 		}()
 		return conn, 0, nil

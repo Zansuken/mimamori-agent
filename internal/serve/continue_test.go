@@ -40,7 +40,7 @@ func TestAFetchIsAnsweredOverTheChannel(t *testing.T) {
 		}
 		go func() {
 			conn.reads <- readResult{text: `{"type":"thread-fetch","thread":"` + threadID + `","command":"` + commandID + `","path":"~/code/api","branch":"main"}`}
-			waitFor(t, func() bool { return countPrefix(conn.wrote(), answer) == 1 })
+			h.waitFor(func() bool { return countPrefix(conn.wrote(), answer) == 1 })
 			conn.reads <- readResult{err: errors.New("network gone")}
 		}()
 		return conn, 0, nil
