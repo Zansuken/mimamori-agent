@@ -153,7 +153,11 @@ func Restore(ctx context.Context, dir, own, ref, to string, asOnDisk bool) (stri
 	if err := work.without(ctx); err != nil {
 		return "", err
 	}
-	if err := held.add(ctx, work.root, work.env, work.settings(), g.offSpecs()...); err != nil {
+	except, err := work.offSpecs(ctx, g)
+	if err != nil {
+		return "", err
+	}
+	if err := held.add(ctx, work.root, work.env, work.settings(), except...); err != nil {
 		return "", err
 	}
 	if err := work.unfilter(ctx, g, true); err != nil {

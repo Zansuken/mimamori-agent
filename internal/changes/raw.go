@@ -8,7 +8,6 @@ import (
 	"os"
 	"path"
 	"path/filepath"
-	"regexp"
 	"runtime"
 	"slices"
 	"strings"
@@ -128,19 +127,29 @@ func (g *Guard) touched(ctx context.Context, root string) bool {
 	return false
 }
 
-// offSpecs are pathspecs that leave out of `git add` the files a filter that is off covers: Git would convert them, and
-// may refuse one (an encoding it can't read). unfilter adds them. A filter whose name a pathspec can't hold is left in.
-func (g *Guard) offSpecs() []string {
-	var specs []string
-	for _, name := range g.off {
-		if plainName.MatchString(name) {
-			specs = append(specs, ":(top,exclude,attr:filter="+name+")")
-		}
+// offSpecs are pathspecs that leave out of `git add` the new and changed files a filter that is off covers: Git would
+// convert them, and may refuse one (an encoding it can't read). unfilter adds them. They are named one by one: before
+// 2.44, `git add` takes no pathspec by attribute.
+func (x index) offSpecs(ctx context.Context, g *Guard) ([]string, error) {
+	if !g.Off() {
+		return nil, nil
 	}
-	return specs
+	changed, err := x.names(ctx, append([]string{"ls-files", "-z", "--modified", "--others", "--exclude-standard"}, x.own.Rest()...)...)
+	if err != nil {
+		return nil, err
+	}
+	// A folder is a repository in this one, which goes through no filter.
+	changed = slices.DeleteFunc(changed, func(name string) bool { return strings.HasSuffix(name, "/") })
+	off, err := x.offNames(ctx, g, changed)
+	if err != nil {
+		return nil, err
+	}
+	specs := make([]string, len(off))
+	for i, name := range off {
+		specs[i] = ":(top,exclude,literal)" + name
+	}
+	return specs, nil
 }
-
-var plainName = regexp.MustCompile(`^[A-Za-z0-9._-]+$`)
 
 // unfilter makes this index hold, for each file under a filter that is off, its bytes on disk: Git would keep the copy
 // it has of one it thinks unchanged, which went through the filter (a Git LFS pointer where the file holds its content),

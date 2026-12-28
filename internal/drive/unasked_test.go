@@ -34,6 +34,8 @@ func (s *setup) touch(path string) {
 // A worktree's files are compared with a commit, whose copy went through the filter: a file Git sees touched is left
 // out, and the report says so. A report that went without it to a server that did not take it goes again.
 func TestAWorktreeLeavesOutWhatItCantTell(t *testing.T) {
+	// A Git LFS installed for the whole system, as on GitHub's runners, would be the member's own filter: it then runs.
+	ownConfig(t)
 	s := newRepo(t)
 	s.filtered()
 	s.m.Start(id, "~/code/api", true, "edit", "default", "accept-all")
@@ -60,6 +62,7 @@ func TestAWorktreeLeavesOutWhatItCantTell(t *testing.T) {
 
 // A folder thread's start is a snapshot of the bytes on disk: such a file counts as changed only when they changed.
 func TestAFolderComparesTheBytesOfAFilteredFile(t *testing.T) {
+	ownConfig(t)
 	s := newRepo(t)
 	s.filtered()
 	s.m.Start(id, "~/code/api", false, "edit", "default", "accept-all")
