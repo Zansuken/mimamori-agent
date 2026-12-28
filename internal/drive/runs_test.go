@@ -12,9 +12,10 @@ import (
 )
 
 const (
-	projectID = "a3d4e5f6-0718-4293-8a4b-5c6d7e8f9012"
-	serverKey = "c5f60718-293a-4b4c-8d5e-6f7081929304"
-	testsKey  = "d6071829-3a4b-4c5d-9e6f-708192930415"
+	projectID    = "a3d4e5f6-0718-4293-8a4b-5c6d7e8f9012"
+	otherProject = "ffffffff-0718-4293-8a4b-5c6d7e8f9012"
+	serverKey    = "c5f60718-293a-4b4c-8d5e-6f7081929304"
+	testsKey     = "d6071829-3a4b-4c5d-9e6f-708192930415"
 
 	// Lines both shells read the same.
 	marks = "echo ran>> made.txt"
@@ -41,6 +42,12 @@ func newCommanded(t *testing.T) *commanded {
 	return c
 }
 
+func (c *commanded) relink(to string) {
+	c.m.mu.Lock()
+	defer c.m.mu.Unlock()
+	c.project = to
+}
+
 func (c *commanded) quick() { c.m.runPulse = 10 * time.Millisecond }
 
 func both(text string) CommandTexts { return CommandTexts{Windows: text, Unix: text} }
@@ -48,7 +55,7 @@ func both(text string) CommandTexts { return CommandTexts{Windows: text, Unix: t
 // yes has the owner agree to text beforehand, for a thread in a worktree.
 func (c *commanded) yes(key, text string) {
 	c.t.Helper()
-	if err := c.m.agree(c.m.agreementTo(state{Path: "~/code/api", Worktree: true}, key, text)); err != nil {
+	if err := c.m.agree(c.m.agreementTo(state{Path: "~/code/api", Project: projectID, Worktree: true}, key, text)); err != nil {
 		c.t.Fatal(err)
 	}
 }
@@ -61,7 +68,7 @@ func (c *commanded) says(thread, text string) string {
 	if len(claims) != 1 || claims[0].Thread != thread {
 		c.t.Fatalf("claims %+v", claims)
 	}
-	c.m.Setup(thread, claims[0].Claim, both(text))
+	c.m.Setup(thread, claims[0].Claim, projectID, both(text))
 	return claims[0].Claim
 }
 
@@ -89,7 +96,7 @@ func (c *commanded) reaches(key, state string) CommandRun {
 }
 
 func (c *commanded) runs(key, text string) {
-	c.m.RunOnce(newUUID(), id, RunOrder{Key: key, Name: "Dev server", Texts: both(text)})
+	c.m.RunOnce(newUUID(), id, RunOrder{Key: key, Name: "Dev server", Project: projectID, Texts: both(text)})
 }
 
 func (c *commanded) answers(run CommandRun, do, text string) {
@@ -190,7 +197,7 @@ func TestASetupNobodyAgreedToAsks(t *testing.T) {
 	if made(c.tree()) != 1 || c.last(KeySetup).State != RunPassed {
 		t.Fatalf("run %+v", c.last(KeySetup))
 	}
-	if !c.m.agreed(c.m.agreementTo(state{Path: "~/code/api", Worktree: true}, KeySetup, marks)) {
+	if !c.m.agreed(c.m.agreementTo(state{Path: "~/code/api", Project: projectID, Worktree: true}, KeySetup, marks)) {
 		t.Fatal("the yes was not kept")
 	}
 }
@@ -200,7 +207,7 @@ func TestASetupThatChangedWhileItAsksAsksForTheNewOne(t *testing.T) {
 	c.start("reply")
 	c.says(id, marks)
 	first := c.reaches(KeySetup, RunAsking)
-	c.m.Setup(id, "", both("echo other>> other.txt"))
+	c.m.Setup(id, "", projectID, both("echo other>> other.txt"))
 	c.until("the new text", func() bool { return c.last(KeySetup).text() != marks })
 	c.answers(first, "agree", marks)
 	time.Sleep(30 * time.Millisecond)
@@ -208,7 +215,7 @@ func TestASetupThatChangedWhileItAsksAsksForTheNewOne(t *testing.T) {
 		t.Fatal("a yes to the former text")
 	}
 	// Taken out of the project: nothing to wait for.
-	c.m.Setup(id, "", CommandTexts{})
+	c.m.Setup(id, "", projectID, CommandTexts{})
 	c.waitTurns(id, 1)
 	if made(c.tree()) != 0 || c.last(KeySetup).ID != "" {
 		t.Fatalf("run %+v", c.last(KeySetup))
@@ -453,6 +460,85 @@ func TestAProjectNoLongerLinkedRunsNothing(t *testing.T) {
 	}
 }
 
+// Asked for one project, answered once the folder is linked to another: the yes is written for neither, and nothing runs,
+// then or later, on the yes that other project has.
+func TestAYesIsForTheProjectItWasAskedFor(t *testing.T) {
+	for _, key := range []string{testsKey, KeySetup} {
+		t.Run(key[:5], func(t *testing.T) {
+			c := newCommanded(t)
+			if key == KeySetup {
+				c.start("reply")
+				c.says(id, marks)
+			} else {
+				c.ready()
+				c.runs(key, marks)
+			}
+			asking := c.reaches(key, RunAsking)
+			c.relink(otherProject)
+			c.answers(asking, "agree", marks)
+			c.waitTurns(id, 1)
+			c.quiet(id)
+			if exists(c.m.agreedPath()) || made(c.tree()) != 0 {
+				t.Fatal("the yes was kept or ran")
+			}
+			run := c.last(key)
+			if key == KeySetup && (run.State != RunSkipped || run.why() != whyNoFolder) || key != KeySetup && run.ID != "" {
+				t.Fatalf("run %+v", run)
+			}
+			other := agreement{Project: otherProject, Folder: "~/code/api", Kind: kindNamed, Place: placeWorktree, System: runtime.GOOS, Text: marks}
+			if err := c.m.agree(other); err != nil {
+				t.Fatal(err)
+			}
+			c.m.RunOnce(newUUID(), id, RunOrder{Key: testsKey, Name: "Tests", Project: otherProject, Texts: both(marks)})
+			if run := c.last(testsKey); run.State != RunFailed || run.why() != whyNoFolder {
+				t.Fatalf("of the other project: %+v", run)
+			}
+			// Linked to its own again, it is asked anew.
+			c.relink(projectID)
+			c.runs(testsKey, marks)
+			c.reaches(testsKey, RunAsking)
+		})
+	}
+}
+
+// A thread an earlier mima started has no project written down: it is the one the room says, if the folder is still
+// linked to it.
+func TestAThreadWithNoProjectWrittenDown(t *testing.T) {
+	for name, tt := range map[string]struct{ said, linked, state string }{
+		"same":  {projectID, projectID, RunAsking},
+		"other": {projectID, otherProject, RunFailed},
+		"none":  {"", projectID, RunFailed},
+	} {
+		t.Run(name, func(t *testing.T) {
+			c := newCommanded(t)
+			c.ready()
+			c.m.mu.Lock()
+			c.m.threads[id].state.Project = ""
+			c.m.mu.Unlock()
+			c.relink(tt.linked)
+			c.m.RunOnce(newUUID(), id, RunOrder{Key: testsKey, Name: "Tests", Project: tt.said, Texts: both(marks)})
+			if run := c.last(testsKey); run.State != tt.state {
+				t.Fatalf("run %+v", run)
+			}
+		})
+	}
+}
+
+// The setup of a thread nobody waits for in a turn: a question to a former text goes, one to the same text stays.
+func TestAChangedSetupTakesItsOldQuestionAway(t *testing.T) {
+	c := newCommanded(t)
+	c.ready()
+	c.runs(KeySetup, marks)
+	c.m.Setup(id, "", projectID, both(marks))
+	if c.last(KeySetup).State != RunAsking {
+		t.Fatal("the question went")
+	}
+	c.m.Setup(id, "", projectID, both("echo other"))
+	if run := c.last(KeySetup); run.ID != "" {
+		t.Fatalf("still asks %+v", run)
+	}
+}
+
 func TestACommandRunsOnceAtATime(t *testing.T) {
 	c := newCommanded(t)
 	c.ready()
@@ -496,6 +582,73 @@ func TestNoCommandWhileTheSetupRuns(t *testing.T) {
 	}
 	c.answers(asking, "skip", "")
 	c.waitTurns(id, 1)
+}
+
+// Agreed to while the setup runs or waits, a command keeps its yes and starts later, on its owner's order.
+func TestAYesWhileTheSetupRunsStartsNothing(t *testing.T) {
+	c := newCommanded(t)
+	c.ready()
+	c.runs(testsKey, marks)
+	asking := c.last(testsKey)
+	c.yes(KeySetup, lasts())
+	c.runs(KeySetup, lasts())
+	setup := c.reaches(KeySetup, RunRunning)
+	c.answers(asking, "agree", marks)
+	if run := c.last(testsKey); run.State != RunFailed || run.why() != whySetupFirst || run.EndedAt == nil {
+		t.Fatalf("run %+v", run)
+	}
+	c.answers(setup, "stop", "")
+	c.reaches(KeySetup, RunStopped)
+	if made(c.tree()) != 0 {
+		t.Fatal("it ran beside the setup")
+	}
+	c.runs(testsKey, marks)
+	c.reaches(testsKey, RunPassed)
+}
+
+// Ended before its process is there, or while it is made: no process, and it says how it was ended.
+func TestARunEndedBeforeItStartsNeverStarts(t *testing.T) {
+	c := newCommanded(t)
+	c.ready()
+	c.yes(testsKey, marks)
+	for range 5 {
+		c.m.mu.Lock()
+		thread := c.m.threads[id]
+		l := c.m.launchRun(thread, c.m.newRun(thread, RunOrder{Key: testsKey, Name: "Tests", Texts: both(marks)}, RunRunning, ""))
+		c.m.endRun(thread, testsKey, RunStopped, whyDrivingOff)
+		c.m.mu.Unlock()
+		<-l.done
+		if run := c.last(testsKey); l.process != nil || run.State != RunStopped || run.why() != whyDrivingOff || run.EndedAt == nil {
+			t.Fatalf("process %v, run %+v", l.process, run)
+		}
+	}
+	if made(c.tree()) != 0 {
+		t.Fatal("it ran")
+	}
+}
+
+// Agreed for the worktree, never run where a link put in its place leads.
+func TestAWorktreeThatIsALinkRunsNothing(t *testing.T) {
+	c := newCommanded(t)
+	c.ready()
+	c.yes(testsKey, marks)
+	c.yes(KeySetup, marks)
+	c.git(c.folder, "worktree", "remove", "--force", c.tree())
+	linked(t, c.tree(), c.folder)
+	c.runs(testsKey, marks)
+	c.runs(KeySetup, marks)
+	c.m.mu.Lock()
+	thread := c.m.threads[id]
+	c.m.launchRun(thread, c.m.newRun(thread, RunOrder{Key: serverKey, Name: "Tests", Texts: both(marks)}, RunRunning, ""))
+	c.m.mu.Unlock()
+	for _, key := range []string{testsKey, KeySetup, serverKey} {
+		if run := c.last(key); run.State != RunFailed || run.why() != whyNoFolder {
+			t.Fatalf("%s: %+v", key, run)
+		}
+	}
+	if made(c.folder) != 0 {
+		t.Fatal("ran in the project's folder")
+	}
 }
 
 // Each end of a server: what it started is over before the thread says so.
@@ -817,7 +970,7 @@ func TestHelperFiles(t *testing.T) {
 			if tt.waiting != nil {
 				tt.waiting(l)
 			}
-			c.m.Setup(helper, claims[0].Claim, both(marks))
+			c.m.Setup(helper, claims[0].Claim, projectID, both(marks))
 			c.waitTurns(helper, 1)
 			c.m.mu.Lock()
 			run := c.m.threads[helper].runOf(KeySetup).CommandRun

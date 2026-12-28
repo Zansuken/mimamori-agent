@@ -26,8 +26,11 @@ What each `mima` release changes in what leaves the machine, and how it behaves.
     was made or works in "Accept everything". Else it starts without, and its thread says why.
   - The others start from a thread, by its owner, 8 hours at most. They end when you stop them, when the thread is archived
     or deleted, before its worktree is cleaned up, when driving is turned off and when `mima serve` stops. Ending one ends
-    everything it started. After a crash, the next `mima serve` ends what was left.
+    the processes it started, but for a program that detaches itself on purpose on macOS and Linux, or that a service
+    starts for it on Windows. After a crash, the next `mima serve` ends what was left.
+  - They run nothing once the thread's folder is linked to another project, or its worktree replaced by a link.
   - They get your environment without `mima`'s tokens or any `MIMAMORI_` variable, and the agent has no way to reach them.
+    On Windows, a script of the folder needs its path (`.\setup.bat`), so none can pass for a program of your `PATH`.
   - New on the wire, in a project with commands only: of each command's last run in a thread, its text, where it ran, how
     it ended, when, its exit code and its last 200 lines, masked. An update of `mima` waits for a running command.
   - Tried on Windows. Its tests also pass on Linux. Not tried on macOS.

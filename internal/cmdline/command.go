@@ -9,6 +9,7 @@ import (
 	"os"
 	"os/exec"
 	"regexp"
+	"runtime"
 	"strings"
 	"sync"
 	"time"
@@ -17,6 +18,8 @@ import (
 )
 
 const (
+	windows = runtime.GOOS == "windows"
+
 	// MaxText and MaxName bound a line and a name (packages/protocol commands.ts), in UTF-16 units as zod counts.
 	MaxText = 1000
 	MaxName = 40
@@ -28,7 +31,7 @@ const (
 var hidden = &unicode.RangeTable{
 	R16: []unicode.Range16{
 		{Lo: 0x034F, Hi: 0x034F, Stride: 1}, {Lo: 0x115F, Hi: 0x1160, Stride: 1}, {Lo: 0x17B4, Hi: 0x17B5, Stride: 1},
-		{Lo: 0x180B, Hi: 0x180F, Stride: 1}, {Lo: 0x2800, Hi: 0x2800, Stride: 1}, {Lo: 0x3164, Hi: 0x3164, Stride: 1},
+		{Lo: 0x180B, Hi: 0x180F, Stride: 1}, {Lo: 0x2065, Hi: 0x2065, Stride: 1}, {Lo: 0x2800, Hi: 0x2800, Stride: 1}, {Lo: 0x3164, Hi: 0x3164, Stride: 1},
 		{Lo: 0xFE00, Hi: 0xFE0F, Stride: 1}, {Lo: 0xFFA0, Hi: 0xFFA0, Stride: 1}, {Lo: 0xFFF0, Hi: 0xFFFD, Stride: 1},
 	},
 	R32: []unicode.Range32{{Lo: 0xE0000, Hi: 0xE0FFF, Stride: 1}},
@@ -51,16 +54,24 @@ func Shown(s string, limit int) bool {
 // ours is one of `mima`'s tokens, wherever it stands.
 var ours = regexp.MustCompile(`mim[arv]_[A-Za-z0-9_\-]{20,}`)
 
+// pathOnly has Windows look for a program in the PATH alone, never first in the folder the command runs in: there, a
+// `git.bat` an agent wrote would stand for git.
+const pathOnly = "NoDefaultCurrentDirectoryInExePath"
+
 // Env is the member's environment without anything of `mima`'s: no variable it names, none that holds a token of its own.
+// On Windows it has pathOnly besides.
 func Env(environ []string) []string {
-	kept := make([]string, 0, len(environ))
+	kept := make([]string, 0, len(environ)+1)
 	for _, v := range environ {
 		// Windows keeps each drive's folder in variables whose name starts with "=".
 		name, _, _ := strings.Cut(strings.TrimPrefix(v, "="), "=")
-		if strings.HasPrefix(strings.ToUpper(name), "MIMAMORI_") || ours.MatchString(v) {
+		if strings.HasPrefix(strings.ToUpper(name), "MIMAMORI_") || ours.MatchString(v) || (windows && strings.EqualFold(name, pathOnly)) {
 			continue
 		}
 		kept = append(kept, v)
+	}
+	if windows {
+		kept = append(kept, pathOnly+"=1")
 	}
 	return kept
 }

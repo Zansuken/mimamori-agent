@@ -2,6 +2,7 @@ package cmdline
 
 import (
 	"bufio"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
@@ -14,6 +15,7 @@ import (
 	"sync"
 	"testing"
 	"time"
+	"unicode"
 )
 
 // The test binary is every program these tests start: role names the variable that says which. It is no name of `mima`'s, so Env keeps
@@ -250,8 +252,37 @@ func TestTheEnvironmentHoldsNothingOfMimas(t *testing.T) {
 	token := "mimr_" + strings.Repeat("a1", 16)
 	got := Env([]string{"PATH=/bin", "MIMAMORI_THREAD=1", "mimamori_driven=1", "MIMAMORI_=", "OTHER=" + token,
 		"NOTE=x " + strings.Replace(token, "mimr", "mima", 1), "=C:=C:\\work", "HOME=/home/mimamori"})
-	if want := []string{"PATH=/bin", "=C:=C:\\work", "HOME=/home/mimamori"}; !slices.Equal(got, want) {
+	want := []string{"PATH=/bin", "=C:=C:\\work", "HOME=/home/mimamori"}
+	if windows {
+		want = append(want, "NoDefaultCurrentDirectoryInExePath=1")
+	}
+	if !slices.Equal(got, want) {
 		t.Errorf("env %q", got)
+	}
+}
+
+// Every character of Unicode, against the list packages/protocol checks too: both refuse the same ones.
+func TestTheSameCharactersAreRefusedOnBothSides(t *testing.T) {
+	raw, err := os.ReadFile("../../testdata/contract/hidden-characters.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var want, got [][2]string
+	if err := json.Unmarshal(raw, &want); err != nil {
+		t.Fatal(err)
+	}
+	from := rune(-1)
+	for r := rune(0); r <= unicode.MaxRune+1; r++ {
+		refused := r <= unicode.MaxRune && !Shown("a"+string(r)+"b", MaxText)
+		if refused && from < 0 {
+			from = r
+		}
+		if !refused && from >= 0 {
+			got, from = append(got, [2]string{fmt.Sprintf("%04X", from), fmt.Sprintf("%04X", r-1)}), -1
+		}
+	}
+	if !slices.Equal(got, want) {
+		t.Errorf("refused here: %v\nwant %v", got, want)
 	}
 }
 

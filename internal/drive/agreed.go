@@ -94,9 +94,27 @@ func (m *Manager) agree(a agreement) error {
 	return bare(writeAtomic(m.commandsDir(), m.agreedPath(), raw))
 }
 
+// projectOf is the project st's thread was started for, "" when that is not known or its folder is not linked to it any
+// more: nothing asked or agreed to for one project runs for another.
+func (m *Manager) projectOf(st state) string {
+	if st.Project == "" || st.Project != m.opts.Project(st.Path) {
+		return ""
+	}
+	return st.Project
+}
+
+// follow takes the room's word on the project of a thread that has none written down, one a mima before this one started.
+// It decides nothing by itself: projectOf still asks the link, and the owner is asked about that project's text. Called
+// with the lock held.
+func (t *thread) follow(project string) {
+	if t.state.Project == "" {
+		t.state.Project = project
+	}
+}
+
 // agreementTo is what running that text in the thread needs.
 func (m *Manager) agreementTo(st state, key, text string) agreement {
-	a := agreement{Project: m.opts.Project(st.Path), Folder: st.Path, Kind: kindNamed, Place: placeOf(st), System: runtime.GOOS, Text: text}
+	a := agreement{Project: m.projectOf(st), Folder: st.Path, Kind: kindNamed, Place: placeOf(st), System: runtime.GOOS, Text: text}
 	if key == KeySetup {
 		a.Kind = kindSetup
 	}

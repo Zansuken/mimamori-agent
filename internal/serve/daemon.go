@@ -909,7 +909,7 @@ func runThreadCommand(opts Options, threads *drive.Manager, command Command) boo
 	case "thread-limit-ack":
 		threads.AckLimit(command.Thread, command.Rev)
 	case "thread-setup":
-		threads.Setup(command.Thread, command.Claim, command.Setup)
+		threads.Setup(command.Thread, command.Claim, command.Project, command.Setup)
 	case "thread-run":
 		opts.Log("thread %s: run a command", command.Thread)
 		threads.RunOnce(command.ID, command.Thread, command.Run)

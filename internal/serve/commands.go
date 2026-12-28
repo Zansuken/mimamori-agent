@@ -60,12 +60,15 @@ func (s sentTexts) read() (drive.CommandTexts, error) {
 	return texts, nil
 }
 
+func validProject(id string) bool { return id != "" && len(id) <= maxProjectID }
+
 func parseSetup(text string) (Command, error) {
 	var v struct {
 		Type   string  `json:"type"`
 		Thread string  `json:"thread"`
 		Claim  *string `json:"claim"`
 		Setup  *struct {
+			Project string  `json:"project"`
 			Windows *string `json:"windows"`
 			Unix    *string `json:"unix"`
 		} `json:"setup"`
@@ -85,7 +88,10 @@ func parseSetup(text string) (Command, error) {
 		if err != nil {
 			return Command{}, err
 		}
-		cmd.Setup = texts
+		if !validProject(v.Setup.Project) {
+			return Command{}, errors.New("a setup without its project")
+		}
+		cmd.Project, cmd.Setup = v.Setup.Project, texts
 	}
 	return cmd, nil
 }
@@ -95,6 +101,7 @@ func parseRun(text string) (Command, error) {
 		Type    string  `json:"type"`
 		Thread  string  `json:"thread"`
 		Command string  `json:"command"`
+		Project string  `json:"project"`
 		Key     string  `json:"key"`
 		Name    *string `json:"name"`
 		Windows *string `json:"windows"`
@@ -106,6 +113,9 @@ func parseRun(text string) (Command, error) {
 	if !drive.ValidID(v.Thread) || !drive.ValidID(v.Command) || !drive.ValidKey(v.Key) {
 		return Command{}, errors.New("not a thread id, an order id or a command's key")
 	}
+	if !validProject(v.Project) {
+		return Command{}, errors.New("a command without its project")
+	}
 	if (v.Key == drive.KeySetup) != (v.Name == nil) || (v.Name != nil && !drive.ValidName(*v.Name)) {
 		return Command{}, errors.New("a name goes with any command but the setup")
 	}
@@ -113,7 +123,7 @@ func parseRun(text string) (Command, error) {
 	if err != nil {
 		return Command{}, err
 	}
-	order := drive.RunOrder{Key: v.Key, Texts: texts}
+	order := drive.RunOrder{Key: v.Key, Project: v.Project, Texts: texts}
 	if v.Name != nil {
 		order.Name = *v.Name
 	}

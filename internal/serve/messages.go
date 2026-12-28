@@ -44,7 +44,7 @@ type Command struct {
 	Links []Link
 	// Latest is a scan's: mark the folder used last (decision 0095).
 	Latest bool
-	// Project is a logo's, an issue question's or a skills-list's: which linked project; Hash is the SHA-256 of the copy the room holds,
+	// Project is a logo's, an issue question's or a skills-list's: which linked project; or a thread-setup's. Hash is the SHA-256 of the copy the room holds,
 	// empty for none.
 	Project string
 	Hash    string
@@ -120,7 +120,7 @@ type Command struct {
 	// Resume is a thread-resume's order, and ResumeGo the answer a thread-resume-go brings (decision 0115).
 	Resume   drive.ResumeOrder
 	ResumeGo drive.ResumeGo
-	// Setup is what a thread-setup says the project's is, empty for none, and Claim the question it answers. Run is a
+	// Setup is what a thread-setup says Project's is, both empty for none, and Claim the question it answers. Run is a
 	// thread-run's order, and RunAnswer a thread-run-answer's (decision 0123).
 	Claim     string
 	Setup     drive.CommandTexts

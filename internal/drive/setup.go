@@ -53,13 +53,28 @@ func (m *Manager) SetupClaims() []SetupClaim {
 	return all
 }
 
-// Setup is the room's word on it: claim is empty when the project's setup changed while the thread waits for its owner.
-func (m *Manager) Setup(id, claim string, texts CommandTexts) {
+// Setup is the room's word on it, and on the thread's project (follow): claim is empty when the project's setup changed
+// since the thread's owner was asked.
+func (m *Manager) Setup(id, claim, project string, texts CommandTexts) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	t, ok := m.threads[id]
-	if !ok || t.setting == nil || (claim != "" && claim != t.setting.claim) {
+	if !ok {
 		return
+	}
+	if t.setting == nil {
+		if run := t.runOf(KeySetup); claim == "" && run != nil && run.text() != texts.here() {
+			// No turn waits for it: its owner reads the new one when they run it again.
+			m.unask(t)
+		}
+		return
+	}
+	if claim != "" && claim != t.setting.claim {
+		return
+	}
+	if project != "" {
+		t.follow(project)
+		m.save(t)
 	}
 	t.setting.answered, t.setting.texts = true, texts
 	t.setting.poke()
@@ -133,6 +148,9 @@ func (m *Manager) setUp(t *thread) (trouble string, ok bool) {
 		case s.skip:
 			m.putRun(t, m.newRun(t, order, RunSkipped, ""))
 			return "", m.settled(t)
+		case m.projectOf(t.state) == "":
+			m.putRun(t, m.newRun(t, order, RunSkipped, whyNoFolder))
+			return "", m.settled(t)
 		case m.leadChanged(t) && (t.state.Lead == "" || m.agreed(m.agreementTo(t.state, KeySetup, order.Texts.here()))):
 			m.opts.Log("thread %s: started without its setup: its lead may have changed the files", t.id)
 			m.putRun(t, m.newRun(t, order, RunSkipped, whyLeadChanged))
@@ -140,7 +158,7 @@ func (m *Manager) setUp(t *thread) (trouble string, ok bool) {
 		case m.agreed(m.agreementTo(t.state, KeySetup, order.Texts.here())):
 			m.launchRun(t, m.newRun(t, order, RunRunning, ""))
 			if t.lives[KeySetup] == nil {
-				// The agreement went between the two looks.
+				// The agreement went between the two looks, or the worktree is not one.
 				return "", m.settled(t)
 			}
 			continue
@@ -200,8 +218,7 @@ func (m *Manager) settled(t *thread) bool {
 // unask forgets a setup that waits for its owner. Called with the lock held.
 func (m *Manager) unask(t *thread) {
 	if run := t.runOf(KeySetup); run != nil && run.State == RunAsking {
-		t.runs.List = deleteRun(t.runs.List, run.ID)
-		m.offerRuns(t)
+		m.dropRun(t, run.ID)
 	}
 }
 

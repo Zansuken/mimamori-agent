@@ -17,6 +17,7 @@ const (
 	commandOrder  = "5e8f1a2b-3c4d-4e5f-8a6b-7c8d9e0f1a2b"
 	commandClaim  = "9a1b3c5d-7e2f-4b6a-8d0c-1f3e5a7b9c2d"
 	commandKey    = "c5f60718-293a-4b4c-8d5e-6f7081929304"
+	commandFor    = "a3d4e5f6-0718-4293-8a4b-5c6d7e8f9012"
 	commandRun    = "d6071829-3a4b-4c5d-9e6f-708192930415"
 )
 
@@ -87,20 +88,20 @@ func TestParseCommandReadsAProjectsCommands(t *testing.T) {
 	}
 	const unix = "pnpm install && cp -n ../api/.env.example .env"
 	texts := drive.CommandTexts{Windows: "pnpm install", Unix: unix}
-	if cmd := read("thread-setup"); cmd.Thread != commandThread || cmd.Claim != commandClaim || cmd.Setup != texts || cmd.ID != "" {
+	if cmd := read("thread-setup"); cmd.Thread != commandThread || cmd.Claim != commandClaim || cmd.Project != commandFor || cmd.Setup != texts || cmd.ID != "" {
 		t.Errorf("setup %+v", cmd)
 	}
 	if cmd := read("thread-setup-none"); cmd.Claim != commandClaim || cmd.Setup != (drive.CommandTexts{}) {
 		t.Errorf("no setup %+v", cmd)
 	}
-	if cmd := read("thread-setup-changed"); cmd.Claim != "" || cmd.Setup != texts {
+	if cmd := read("thread-setup-changed"); cmd.Claim != "" || cmd.Project != commandFor || cmd.Setup != texts {
 		t.Errorf("changed %+v", cmd)
 	}
-	dev := drive.RunOrder{Key: commandKey, Name: "Dev server", Texts: drive.CommandTexts{Windows: "pnpm dev", Unix: "pnpm dev"}}
+	dev := drive.RunOrder{Key: commandKey, Name: "Dev server", Project: commandFor, Texts: drive.CommandTexts{Windows: "pnpm dev", Unix: "pnpm dev"}}
 	if cmd := read("thread-run"); cmd.ID != commandOrder || cmd.Run != dev {
 		t.Errorf("run %+v", cmd)
 	}
-	again := drive.RunOrder{Key: drive.KeySetup, Texts: drive.CommandTexts{Windows: "pnpm dev"}}
+	again := drive.RunOrder{Key: drive.KeySetup, Project: commandFor, Texts: drive.CommandTexts{Windows: "pnpm dev"}}
 	if cmd := read("thread-run-setup"); cmd.Run != again {
 		t.Errorf("setup again %+v", cmd)
 	}

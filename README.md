@@ -191,13 +191,15 @@ read, and it runs nothing and asks. Delete an entry, or the file, to be asked ag
 worktree before the agent, 15 minutes at most, never in the project folder; if it fails, the agent gets the end of its
 output with your message, masked and marked as data. A helper gets the setup only if you agreed to it, and if the agent
 that started it has committed nothing since its own worktree was made or works in "Accept everything": what an install
-command runs is in those files. The others run when you start them, 8 hours at most, and end with the
-thread, its worktree, driving or `mima serve`. Ending one ends every process it started: a job object on Windows, the
-session and the processes seen under it on macOS and Linux, where a program that detaches itself on purpose can get away.
-After a crash, the next `mima serve` ends what the last one had started, by process number and start time. A command gets
-your environment without `mima`'s tokens or any `MIMAMORI_` variable. Mimamori receives the last run of each: its text,
-how it ended, when, and its last 200 lines, masked. The agent has no way to start, stop, change or read them. Not tried on
-macOS.
+command runs is in those files. The others run when you start them, 8 hours at most, and end with the thread, its
+worktree, driving or `mima serve`. Ending one ends the processes it started: a job object on Windows, where one that a
+service starts for it (WMI, a scheduled task) is not included and goes on; the session and the processes seen under it
+on macOS and Linux, where a program that detaches itself on purpose can get away. After a crash, the next `mima serve`
+ends what the last one had started, by process number and start time. A command gets your environment without `mima`'s
+tokens or any `MIMAMORI_` variable. On Windows, `NoDefaultCurrentDirectoryInExePath` is set: a script of the folder
+needs its path (`.\setup.bat`), so none can pass for a program of your `PATH`. Mimamori receives the last run of each:
+its text, how it ended, when, and its last 200 lines, masked. The agent has no way to start, stop, change or read them.
+Not tried on macOS.
 
 On your order in Mimamori, `mima serve` ships a worktree: `git add -A` and a commit, a push of the thread's branch, then
 `gh pr create` when the remote is on GitHub. It runs your own `git` and `gh`, signed in as you, with the repository's

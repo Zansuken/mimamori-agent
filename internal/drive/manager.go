@@ -75,7 +75,9 @@ type Options struct {
 // state is a thread's file, ~/.mimamori/threads/<id>.json.
 type state struct {
 	// Path is the home-relative folder the thread was started in, as the room sent it.
-	Path     string `json:"path,omitempty"`
+	Path string `json:"path,omitempty"`
+	// Project is the one that folder was linked to then (agreed.go), "" for a thread a mima before this one started.
+	Project  string `json:"project,omitempty"`
 	Worktree bool   `json:"worktree"`
 	// Dir is the folder its turns run in, once ready: the linked folder or its worktree.
 	Dir string `json:"dir,omitempty"`
@@ -574,6 +576,7 @@ func (m *Manager) start(id string, from state, msg message) {
 		return
 	}
 	delete(m.brought, id)
+	from.Project = m.opts.Project(from.Path)
 	t := &thread{id: id, state: from}
 	m.threads[id] = t
 	m.begin(t, msg)

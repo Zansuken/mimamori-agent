@@ -2,6 +2,7 @@
 	"type": "thread-setup",
 	"thread": "0b9d6c1e-2f4a-4f0e-9a51-7f3c2d1e8a90",
 	"setup": {
+		"project": "a3d4e5f6-0718-4293-8a4b-5c6d7e8f9012",
 		"windows": "pnpm install",
 		"unix": "pnpm install && cp -n ../api/.env.example .env"
 	}

@@ -107,7 +107,9 @@ func (c CommandTexts) here() string {
 // RunOrder is a command the thread's owner starts, as the project's settings hold it.
 type RunOrder struct {
 	Key, Name string
-	Texts     CommandTexts
+	// Project is the thread's, as the room says it (follow).
+	Project string
+	Texts   CommandTexts
 }
 
 // RunAnswer is what the owner says of a run: "agree" to Text, "skip" it, or "stop" it.
@@ -116,6 +118,8 @@ type RunAnswer struct{ Run, Do, Text string }
 // kept is a run on disk, with the processes it started: the next `mima` ends them after a crash.
 type kept struct {
 	CommandRun
+	// Asked is all a yes to it would be to, as it was when its owner was asked (agreeTo).
+	Asked     *agreement       `json:"asked,omitempty"`
 	Processes []cmdline.Member `json:"processes,omitempty"`
 }
 
@@ -135,6 +139,16 @@ type live struct {
 	// as and why are how it ends when it is ended, "" while nobody ended it.
 	as, why string
 	done    chan struct{}
+}
+
+var errEnded = errors.New("ended before it started")
+
+// ended writes on run how it was ended. Called with the lock held.
+func (l *live) ended(run *kept) {
+	run.State, run.Code = l.as, nil
+	if l.why != "" {
+		run.Why = &l.why
+	}
 }
 
 func (m *Manager) runsPath(id string) string {
@@ -275,7 +289,11 @@ func (m *Manager) newRun(t *thread, order RunOrder, state, why string) CommandRu
 // putRun makes run the last of its command, and tells the room. Called with the lock held.
 func (m *Manager) putRun(t *thread, run CommandRun) {
 	t.runs.List = slices.DeleteFunc(t.runs.List, func(old kept) bool { return old.Key == run.Key })
-	t.runs.List = append(t.runs.List, kept{CommandRun: run})
+	next := kept{CommandRun: run}
+	if run.State == RunAsking {
+		next.Asked = ptr(m.agreementTo(t.state, run.Key, run.text()))
+	}
+	t.runs.List = append(t.runs.List, next)
 	// The oldest of those that are over go, once there are more than a project has.
 	for over := len(t.runs.List) - (namedRuns + 1); over > 0; over-- {
 		i := slices.IndexFunc(t.runs.List[:len(t.runs.List)-1], func(old kept) bool {
@@ -311,6 +329,7 @@ func (m *Manager) RunOnce(id, thread string, order RunOrder) {
 	t.take(id)
 	// Its owner uses it: an archive this machine still believes in is over.
 	t.state.Rest, t.state.At = "", m.opts.Now().UnixMilli()
+	t.follow(order.Project)
 	m.save(t)
 	if order.Texts.here() == "" || (order.Key == KeySetup && !t.state.Worktree) {
 		m.opts.Log("thread %s: nothing to run here", thread)
@@ -324,6 +343,11 @@ func (m *Manager) RunOnce(id, thread string, order RunOrder) {
 		m.opts.Log("thread %s: too many commands run", thread)
 		return
 	}
+	m.tryRun(t, order)
+}
+
+// tryRun starts order in the thread, or says what is in its way. Called with the lock held.
+func (m *Manager) tryRun(t *thread, order RunOrder) {
 	switch {
 	case t.setting != nil || t.lives[KeySetup] != nil:
 		m.putRun(t, m.newRun(t, order, RunFailed, whySetupFirst))
@@ -336,13 +360,16 @@ func (m *Manager) RunOnce(id, thread string, order RunOrder) {
 	}
 }
 
-// standing says whether the thread's folder is there, and its project still linked here.
+// standing says whether the thread's folder is there, and still linked to its project here.
 func (m *Manager) standing(t *thread) bool {
-	if t.state.Dir == "" || t.cleaning || !isDir(t.state.Dir) || m.opts.Project(t.state.Path) == "" {
+	if t.state.Dir == "" || t.cleaning || !isDir(t.state.Dir) || m.projectOf(t.state) == "" {
 		return false
 	}
 	if t.state.Worktree {
-		return true
+		// Never through a link put in its place: the yes was to the worktree, not to where that leads. A junction of
+		// Windows has another type too.
+		info, err := os.Lstat(t.state.Dir)
+		return err == nil && info.Mode().Type() == fs.ModeDir
 	}
 	folder, ok := m.linked(t.state.Path)
 	return ok && folder == t.state.Dir
@@ -372,8 +399,7 @@ func (m *Manager) AnswerRunOnce(id, thread string, answer RunAnswer) {
 			t.setting.poke()
 			return
 		}
-		t.runs.List = slices.DeleteFunc(t.runs.List, func(old kept) bool { return old.ID == answer.Run })
-		m.offerRuns(t)
+		m.dropRun(t, answer.Run)
 	case answer.Do == "skip" && run.State == RunRunning && run.Key == KeySetup && t.setting != nil:
 		m.endRun(t, KeySetup, RunSkipped, "")
 	case answer.Do == "stop" && run.State == RunRunning && run.Key == KeySetup && t.setting != nil:
@@ -384,14 +410,24 @@ func (m *Manager) AnswerRunOnce(id, thread string, answer RunAnswer) {
 	}
 }
 
-// agreeTo writes the owner's yes down, when it is to the very text this machine asks about, then starts it. Called with
-// the lock held.
+// agreeTo writes the owner's yes down, when it is to all this machine asked about, then starts it. Called with the lock
+// held.
 func (m *Manager) agreeTo(t *thread, run *kept, text string) {
 	if text == "" || run.text() != text {
 		m.opts.Log("thread %s: a yes to another text than the one asked about", t.id)
 		return
 	}
-	if err := m.agree(m.agreementTo(t.state, run.Key, text)); err != nil {
+	yes := m.agreementTo(t.state, run.Key, text)
+	if run.Asked == nil || *run.Asked != yes || yes.Project == "" {
+		// The folder was linked to another project since. Nothing is written, nothing runs, and the question goes.
+		m.opts.Log("thread %s: a yes to what is no longer there", t.id)
+		m.dropRun(t, run.ID)
+		if t.setting != nil {
+			t.setting.poke()
+		}
+		return
+	}
+	if err := m.agree(yes); err != nil {
 		m.opts.Log("thread %s: the agreement could not be kept: %v", t.id, err)
 		return
 	}
@@ -404,27 +440,36 @@ func (m *Manager) agreeTo(t *thread, run *kept, text string) {
 	if run.Key == KeySetup && t.setting != nil {
 		return
 	}
-	next := run.CommandRun
-	next.ID = newUUID()
-	if !m.standing(t) {
-		next.State, next.Why = RunFailed, ptr(whyNoFolder)
-		m.putRun(t, next)
-		return
+	order := RunOrder{Key: run.Key, Texts: CommandTexts{Windows: text, Unix: text}}
+	if run.Name != nil {
+		order.Name = *run.Name
 	}
-	next.State = RunRunning
-	m.launchRun(t, next)
+	m.tryRun(t, order)
 }
 
-// launchRun starts run in the thread's folder, once more only if it was agreed to: this is the one place a project's
-// command starts. Called with the lock held.
+// dropRun forgets a run. Called with the lock held.
+func (m *Manager) dropRun(t *thread, id string) {
+	t.runs.List = deleteRun(t.runs.List, id)
+	m.offerRuns(t)
+}
+
+// launchRun starts run in the thread's folder, once more only if that stands and it was agreed to: this is the one place a
+// project's command starts. Called with the lock held.
 func (m *Manager) launchRun(t *thread, run CommandRun) *live {
 	now := m.opts.Now()
 	l := &live{run: run.ID, limit: m.runTime, began: now, done: make(chan struct{})}
 	if run.Key == KeySetup {
 		l.limit = m.setupTime
 	}
-	if !m.agreed(m.agreementTo(t.state, run.Key, run.text())) {
-		run.State, run.Why = RunFailed, ptr(whyNotAgreed)
+	no := ""
+	switch {
+	case !m.agreed(m.agreementTo(t.state, run.Key, run.text())):
+		no = whyNotAgreed
+	case !m.standing(t):
+		no = whyNoFolder
+	}
+	if no != "" {
+		run.State, run.Why, run.EndedAt = RunFailed, &no, ptr(stamp(now))
 		m.putRun(t, run)
 		close(l.done)
 		return l
@@ -446,16 +491,30 @@ func (m *Manager) launchRun(t *thread, run CommandRun) *live {
 
 // play runs a command to its end, off the lock.
 func (m *Manager) play(t *thread, l *live, run CommandRun) {
-	dir := func() string { m.mu.Lock(); defer m.mu.Unlock(); return t.state.Dir }()
+	m.mu.Lock()
+	dir, over := t.state.Dir, l.as != ""
+	m.mu.Unlock()
+	if over {
+		m.finishRun(t, l, l.ended)
+		return
+	}
 	process, err := cmdline.Start(run.text(), dir, cmdline.Env(os.Environ()), func(all []cmdline.Member) error {
 		m.mu.Lock()
 		defer m.mu.Unlock()
+		if l.process == nil && l.as != "" {
+			// Ended while its process was made: its text never runs.
+			return errEnded
+		}
 		if kept := t.runAt(l.run); kept != nil {
 			kept.Processes = all
 			return m.saveRuns(t)
 		}
 		return nil
 	})
+	if errors.Is(err, errEnded) {
+		m.finishRun(t, l, l.ended)
+		return
+	}
 	if err != nil {
 		m.opts.Log("thread %s: a command could not start: %v", t.id, bare(err))
 		m.finishRun(t, l, func(run *kept) { run.State, run.Why = RunFailed, ptr(whyNotStarted) })
@@ -507,10 +566,7 @@ func (m *Manager) play(t *thread, l *live, run CommandRun) {
 		run.Output, run.Cut, run.Code = text, cut, process.Code()
 		switch {
 		case l.as != "":
-			run.State, run.Code = l.as, nil
-			if l.why != "" {
-				run.Why = &l.why
-			}
+			l.ended(run)
 		case run.Code != nil && *run.Code == 0:
 			run.State = RunPassed
 		default:

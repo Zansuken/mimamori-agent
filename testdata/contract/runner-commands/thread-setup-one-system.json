@@ -3,6 +3,7 @@
 	"thread": "0b9d6c1e-2f4a-4f0e-9a51-7f3c2d1e8a90",
 	"claim": "9a1b3c5d-7e2f-4b6a-8d0c-1f3e5a7b9c2d",
 	"setup": {
+		"project": "a3d4e5f6-0718-4293-8a4b-5c6d7e8f9012",
 		"windows": null,
 		"unix": "make setup"
 	}
