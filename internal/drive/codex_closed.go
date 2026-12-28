@@ -23,8 +23,18 @@ import (
 const (
 	codexLoose = "Codex didn't confirm the permissions Mimamori asked for, so your message didn't run. Update Codex on this machine, then send it again."
 	codexOpen  = "Codex's sandbox on this machine can't keep Mimamori's own files closed, so your message didn't run. Update Codex and Windows, then send it again."
-	codexNoTry = "Codex on this machine didn't take the check that keeps agents out of Mimamori's own files, so your message didn't run. Update Codex, then send it again."
+	// It names nothing of what is there, nor how much: the thread's readers see it too.
+	codexCrowded = "Codex could not start in time. Too many files and folders sit at the top of this machine's home folder or disk, and Codex's sandbox goes through each of them. Move some into one folder, then send your message again."
+	codexNoTry   = "Codex on this machine didn't take the check that keeps agents out of Mimamori's own files, so your message didn't run. Update Codex, then send it again."
 )
+
+// codexOpening bounds all that comes before Codex runs a turn, its thread's opening and the turn's own start together
+// (MIM-212). Codex goes through a profile's list at both, in a time that grows with the square of its length: with 3,000
+// entries on a quiet machine, 25 seconds each.
+var codexOpening = 2 * time.Minute
+
+// codexCrowd is how long a list has to be for a wait to be its fault: 500 entries cost under 2 seconds each time.
+const codexCrowd = 1000
 
 // codexWay is one way to open a thread: what is asked, and what Codex must say it took.
 type codexWay struct {
@@ -33,6 +43,8 @@ type codexWay struct {
 	policy, profile, sandbox string
 	// checked: it only holds with the hook. edits: Codex asks for every edit, and mima lets those of the project go.
 	checked, edits bool
+	// crowded: it lists more than codexCrowd.
+	crowded bool
 }
 
 // codexMember is what of the member's own settings the thread's must carry on.
@@ -141,7 +153,8 @@ func (p *codexTurn) ways(mode string, member codexMember) []codexWay {
 	}
 	profiled := func(name string, profile, config map[string]any) codexWay {
 		config["permissions."+name] = profile
-		return codexWay{policy: policy, profile: name, params: map[string]any{
+		files, _ := profile["filesystem"].(map[string]any)
+		return codexWay{policy: policy, profile: name, crowded: len(files) > codexCrowd, params: map[string]any{
 			"approvalPolicy": policy, "approvalsReviewer": "user", "permissions": name, "config": config,
 		}}
 	}
@@ -204,7 +217,9 @@ func (p *codexTurn) open(ctx context.Context, method string, params map[string]a
 		}
 		asked["config"] = config
 		opened = codexOpened{}
-		err := setupCall(ctx, p.client, method, asked, &opened)
+		p.crowded = way.crowded
+		// Not a quick step's minute: a long list takes more.
+		err := p.client.Call(ctx, method, asked, &opened)
 		if err == nil {
 			if !way.took(opened) {
 				return opened, shownError(codexLoose)

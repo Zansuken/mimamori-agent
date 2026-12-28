@@ -93,6 +93,9 @@ func playCodex(record string) int {
 			f.say(fmt.Sprintf(`{"id":%s,"error":{"code":%d,"message":%s}}`, line.ID, code, quote(words)))
 		}
 		opened := `{"thread":{"id":"` + codexThreadID + `","path":"/SECRET/rollout.jsonl"},"model":"gpt-6.3-astra","cwd":"/x",` + codexTakes(line.Params, broken) + `}`
+		if line.Method == os.Getenv("MIMA_FAKE_CODEX_STUCK") {
+			continue
+		}
 		switch line.Method {
 		case "initialize":
 			experimental = strings.Contains(string(line.Params), `"experimentalApi":true`)

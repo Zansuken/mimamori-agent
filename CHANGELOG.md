@@ -58,6 +58,8 @@ What each `mima` release changes in what leaves the machine, and how it behaves.
   - In "Accept everything", and on a Windows without that sandbox, Codex can no longer type into a program that runs.
   - Codex no longer adds the project to the trusted ones in your `config.toml` when a driven thread starts.
   - Elsewhere on your machine, Codex and Pi still read without asking.
+  - Codex's sandbox goes through each file and folder at the top of your home folder. With thousands of them it starts
+    slowly. If it hasn't started after two minutes, the turn ends and the thread says why and what to do (MIM-212).
 - Tried on Windows with Claude Code, Codex, OpenCode and Pi. Not tried on macOS or Linux, nor with Antigravity and Grok
   Build: both refuse the folder too, by unit tests only. Nothing new leaves your machine.
 

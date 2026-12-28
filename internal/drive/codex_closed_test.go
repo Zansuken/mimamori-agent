@@ -2,11 +2,13 @@ package drive
 
 import (
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/Zansuken/mimamori-agent/internal/credentials"
 )
@@ -324,6 +326,44 @@ func TestCodexWithoutTheSandboxForIt(t *testing.T) {
 	s.startCodex("hello", "ask")
 	if last := lastOf(s.waitTurns(id, 1)); last.Error == nil || *last.Error != codexOpen {
 		t.Errorf("no sandbox at all: %+v", last)
+	}
+}
+
+// Codex goes through each thing a profile lists, twice before a turn runs: a crowded home may take it past any wait. The
+// turn then ends, and says so without telling what is there (MIM-212).
+func TestACodexThatTakesTooLongToOpenIsNotWaitedForWithoutEnd(t *testing.T) {
+	was := codexOpening
+	t.Cleanup(func() { codexOpening = was })
+	for _, c := range []struct {
+		name, mode, stuck string
+		entries           int
+		want              string
+	}{
+		{"a crowded home, as the thread opens", "ask", "thread/start", codexCrowd + 1, codexCrowded},
+		{"a crowded home, as the turn starts", "accept-edits", "turn/start", codexCrowd + 1, codexCrowded},
+		{"an ordinary home", "ask", "thread/start", 0, codexSilent},
+		{"nothing listed", "accept-all", "turn/start", codexCrowd + 1, codexSilent},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			s := newCodexSetup(t)
+			for i := range c.entries {
+				if err := os.WriteFile(filepath.Join(s.home, fmt.Sprintf("entry-%d", i)), nil, 0o600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			codexOpening = 3 * time.Second
+			t.Setenv("MIMA_FAKE_CODEX_STUCK", c.stuck)
+			s.startCodex("hello", c.mode)
+			if last := lastOf(s.waitTurns(id, 1)); last.Status != StatusFailed || last.Error == nil || *last.Error != c.want {
+				t.Errorf("turn %+v", last)
+			}
+			if len(s.asks(c.stuck)) != 1 {
+				t.Errorf("asked %s", methods(s.told()))
+			}
+		})
+	}
+	if len(codexCrowded) > MaxTurnError || strings.ContainsAny(codexCrowded, `0123456789/\~`) {
+		t.Errorf("the sentence tells too much: %s", codexCrowded)
 	}
 }
 

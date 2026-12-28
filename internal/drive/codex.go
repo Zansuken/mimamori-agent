@@ -234,6 +234,8 @@ func (d codex) turn(t *thread, msg message, dir string) (string, string) {
 			return StatusFailed, exitFailure("codex", ended)
 		case errors.Is(failed, acp.ErrClosed):
 			return StatusFailed, codexNoResult
+		case errors.Is(failed, context.DeadlineExceeded) && play.crowded:
+			return StatusFailed, codexCrowded
 		case errors.Is(failed, context.DeadlineExceeded):
 			return StatusFailed, codexSilent
 		case errors.As(failed, &refusal):
@@ -398,6 +400,8 @@ type codexTurn struct {
 	word   string
 	// edits: Codex asks for each edit, and those of the project go ahead.
 	edits bool
+	// crowded: the permissions last asked for list so much that Codex may not go through it in time.
+	crowded bool
 	// windows are read by the turn once ended has told: Codex sends them before.
 	windows codexWindows
 }
@@ -453,7 +457,8 @@ func codexAccount(ctx context.Context, client *acp.Client) (*bool, error) {
 
 // converse opens the thread and plays the prompt until Codex ends the turn.
 func (p *codexTurn) converse(msg message, files []string) (codexEnd, error) {
-	ctx := context.Background()
+	ctx, cancel := context.WithTimeout(context.Background(), codexOpening)
+	defer cancel()
 	// A thread's own permissions are refused without it.
 	if err := openCodexWith(ctx, p.client, map[string]any{"experimentalApi": true}); err != nil {
 		return codexEnd{}, err
@@ -535,7 +540,8 @@ func (p *codexTurn) converse(msg message, files []string) (codexEnd, error) {
 	if msg.level != "" {
 		turn["effort"] = msg.level
 	}
-	if err := setupCall(ctx, p.client, "turn/start", turn, &started); err != nil {
+	// Codex goes through the thread's permissions again here: all the time that is left.
+	if err := p.client.Call(ctx, "turn/start", turn, &started); err != nil {
 		return codexEnd{}, err
 	}
 	p.m.mu.Lock()
