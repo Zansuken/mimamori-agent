@@ -4,6 +4,14 @@ What each `mima` release changes in what leaves the machine, and how it behaves.
 
 ## 0.1.35
 
+- **A lead may give a helper a short name when it starts it (MIM-220, decision 0126).** The `start_helper` tool takes an
+  optional `name`, on one line and 60 characters at most, which becomes the helper's title in Mimamori in place of the
+  one made from its task. Without one, the title is made as before.
+  - New on the wire: that name, masked like the task, with the start request, and nothing else. `mima` sends it only
+    after the server has said, on its `agents-ask`, that it takes a name (`helperNames: true`). With an older server the
+    name is dropped on the machine and the helper starts as before; an older `mima` doesn't offer the field, and its
+    helpers are titled from their task.
+
 - **The Git commands `mima` runs by itself in every driven thread no longer start a program that only the repository's
   config names (MIM-217, decision 0113).** MIM-211 did this for a helper's worktree and its commit. Now it covers the
   snapshot of a folder when a thread starts and before each turn, the comparison after a turn or a look, the look at the

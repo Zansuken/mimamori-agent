@@ -48,6 +48,8 @@ type Command struct {
 	Latest bool
 	// AgentsHelpers is an agents-ask's: this server takes `helpers: false` on an agent (MIM-218).
 	AgentsHelpers bool
+	// AgentsHelperNames is an agents-ask's: this server takes a `name` on a helper's start (MIM-220, decision 0126).
+	AgentsHelperNames bool
 	// Unsure is a thread-changes-ack's: this server takes `unsure` in a report of changes (MIM-217).
 	Unsure bool
 	// Project is a logo's, an issue question's or a skills-list's: which linked project; or a thread-setup's. Hash is the SHA-256 of the copy the room holds,
@@ -164,11 +166,13 @@ func ParseCommand(text string) (Command, error) {
 			Type string `json:"type"`
 			// Helpers says the server takes `helpers: false` on an agent (MIM-218).
 			Helpers gitfolders.Flag `json:"helpers"`
+			// HelperNames says the server takes `name` on a helper's start (MIM-220).
+			HelperNames gitfolders.Flag `json:"helperNames"`
 		}
 		if err := strict(text, &ask); err != nil {
 			return Command{}, err
 		}
-		return Command{Type: head.Type, AgentsHelpers: bool(ask.Helpers)}, nil
+		return Command{Type: head.Type, AgentsHelpers: bool(ask.Helpers), AgentsHelperNames: bool(ask.HelperNames)}, nil
 	case "links":
 		var links struct {
 			Type  string `json:"type"`

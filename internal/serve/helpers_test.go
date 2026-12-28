@@ -23,7 +23,7 @@ const (
 func TestHelperMessagesMatchTheContract(t *testing.T) {
 	ask := func(action string, number int, more drive.HelperAsk) HelperAsk {
 		more.Thread, more.Ask, more.Action, more.Helper = helperLead, helperAsk, action, number
-		return NewHelperAsk(more)
+		return NewHelperAsk(more, true)
 	}
 	prompt := func(thread string, seq int, text, from string) ThreadEntry {
 		return NewThreadEntry(drive.Numbered{Thread: thread, Seq: seq, Entry: drive.Entry{Kind: drive.KindPrompt,
@@ -32,6 +32,7 @@ func TestHelperMessagesMatchTheContract(t *testing.T) {
 	const task = "Write the tests of the parser."
 	for name, message := range map[string]any{
 		"thread-helper-ask-start-plain": ask("start", 0, drive.HelperAsk{Text: task}),
+		"thread-helper-ask-start-named": ask("start", 0, drive.HelperAsk{Text: task, Name: "Parser tests"}),
 		"thread-helper-ask-start": ask("start", 0, drive.HelperAsk{Text: task, Agent: "codex", Model: "default",
 			Mode: "accept-edits"}),
 		"thread-helper-ask-message":       ask("message", 2, drive.HelperAsk{Text: "Cover empty input too."}),
@@ -156,5 +157,56 @@ func TestHelpersTravelOverTheChannel(t *testing.T) {
 	defer mu.Unlock()
 	if said := strings.Join(log, "\n"); strings.Contains(said, "PRIVATE") || strings.Contains(said, "code/api") {
 		t.Errorf("log %s", said)
+	}
+}
+
+// MIM-220, decision 0126: a helper's name leaves only for a server that has said it takes it, and only on a start.
+func TestAHelperNameGoesOnlyToAServerThatTakesIt(t *testing.T) {
+	start := drive.HelperAsk{Thread: helperLead, Ask: helperAsk, Action: "start", Text: "Write the tests.", Name: "Parser tests"}
+	for name, c := range map[string]struct {
+		ask   drive.HelperAsk
+		names bool
+		want  bool
+	}{
+		"a server that takes it":  {start, true, true},
+		"an older server":         {start, false, false},
+		"a message never has one": {drive.HelperAsk{Thread: helperLead, Ask: helperAsk, Action: "message", Helper: 1, Text: "x", Name: "n"}, true, false},
+		"a start with no name":    {drive.HelperAsk{Thread: helperLead, Ask: helperAsk, Action: "start", Text: "x"}, true, false},
+	} {
+		raw, err := json.Marshal(NewHelperAsk(c.ask, c.names))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := strings.Contains(string(raw), `"name"`); got != c.want {
+			t.Errorf("%s: %s", name, raw)
+		}
+	}
+}
+
+func TestParseCommandReadsWhatTheServerTakes(t *testing.T) {
+	for file, want := range map[string][2]bool{
+		"agents-ask":                   {false, false},
+		"agents-ask-helpers":           {true, false},
+		"agents-ask-helper-names":      {false, true},
+		"agents-ask-helpers-and-names": {true, true},
+	} {
+		raw, err := os.ReadFile(filepath.Join(contract, "runner-commands", file+".json"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		cmd, err := ParseCommand(string(raw))
+		if err != nil {
+			t.Fatalf("%s: %v", file, err)
+		}
+		if cmd.AgentsHelpers != want[0] || cmd.AgentsHelperNames != want[1] {
+			t.Errorf("%s: %+v", file, cmd)
+		}
+	}
+	raw, err := os.ReadFile(filepath.Join(contract, "runner-commands-invalid", "agents-ask-helper-names-false.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := ParseCommand(string(raw)); err == nil {
+		t.Error("a false flag was read")
 	}
 }

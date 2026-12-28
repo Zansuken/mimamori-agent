@@ -21,12 +21,18 @@ type HelperAsk struct {
 	Model  string `json:"model,omitempty"`
 	Mode   string `json:"mode,omitempty"`
 	Text   string `json:"text,omitempty"`
+	Name   string `json:"name,omitempty"`
 }
 
-// NewHelperAsk wraps an ask for the channel.
-func NewHelperAsk(a drive.HelperAsk) HelperAsk {
-	return HelperAsk{Type: "thread-helper-ask", Thread: a.Thread, Ask: a.Ask, Action: a.Action, Helper: a.Helper,
+// NewHelperAsk wraps an ask for the channel. The name of a start goes only to a server that has said it takes it
+// (decision 0126): an older one refuses the field.
+func NewHelperAsk(a drive.HelperAsk, names bool) HelperAsk {
+	ask := HelperAsk{Type: "thread-helper-ask", Thread: a.Thread, Ask: a.Ask, Action: a.Action, Helper: a.Helper,
 		Agent: a.Agent, Model: a.Model, Mode: a.Mode, Text: a.Text}
+	if names && a.Action == "start" {
+		ask.Name = a.Name
+	}
+	return ask
 }
 
 // HelperClaim asks the room whether an idle lead may have a turn for its helpers' results.

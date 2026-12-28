@@ -483,9 +483,11 @@ func session(ctx context.Context, opts Options, api, token string, threads *driv
 		return nil
 	}
 	// What the leads' agents ask, and which idle leads have results to read (decision 0113): each asked once.
+	// A helper's name goes only once this connection's server has said it takes it (decision 0126).
+	namesTold := false
 	sendHelpers := func() error {
 		for _, a := range threads.HelperAsks() {
-			message, _ := json.Marshal(NewHelperAsk(a))
+			message, _ := json.Marshal(NewHelperAsk(a, namesTold))
 			if err := conn.Write(ctx, string(message)); err != nil {
 				return err
 			}
@@ -625,6 +627,7 @@ func session(ctx context.Context, opts Options, api, token string, threads *driv
 				scan.ask()
 			case command.Type == "agents-ask":
 				helpersTold = helpersTold || command.AgentsHelpers
+				namesTold = namesTold || command.AgentsHelperNames
 				agents.ask()
 			case command.Type == "thread-changes-ack" && command.Unsure && !unsure.told:
 				runThreadCommand(opts, threads, command)

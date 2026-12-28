@@ -27,6 +27,7 @@ type toolField struct {
 	Description string   `json:"description"`
 	Enum        []string `json:"enum,omitempty"`
 	Minimum     int      `json:"minimum,omitempty"`
+	MaxLength   int      `json:"maxLength,omitempty"`
 	Maximum     int      `json:"maximum,omitempty"`
 }
 
@@ -37,7 +38,7 @@ type helperTool struct {
 }
 
 var helperTools = []helperTool{
-	{name: "start_helper", action: helperStart, needs: []string{"task"}, may: []string{"agent", "model", "mode"},
+	{name: "start_helper", action: helperStart, needs: []string{"task"}, may: []string{"agent", "model", "mode", "name"},
 		does: "Start a helper: another agent on one task, in its own folder and branch made from your last commit. Returns its number and branch at once, not its result."},
 	{name: "message_helper", action: helperMessage, needs: []string{"helper", "message"}, may: []string{"model", "mode"},
 		does: "Send a message to one of your helpers. It starts a turn, or waits for the running one to end."},
@@ -53,9 +54,11 @@ func toolFields() map[string]toolField {
 	return map[string]toolField{
 		"task":    {Type: "string", Description: "The whole task, with all the helper needs to know: it does not see your conversation."},
 		"message": {Type: "string", Description: "What to tell the helper."},
-		"helper":  {Type: "integer", Description: "The helper's number.", Minimum: 1, Maximum: MaxHelpers},
-		"agent":   {Type: "string", Description: "Which agent does the task. Left out: the same as you. It must be installed and signed in on this machine.", Enum: Agents},
-		"model":   {Type: "string", Description: "A model id of that agent. Left out: its default."},
+		"name": {Type: "string", MaxLength: MaxHelperName,
+			Description: "A short name for the helper, on one line, 60 characters at most. It is the helper's title in Mimamori: name each one so the helpers of a same task can be told apart. Left out: the title is made from the task."},
+		"helper": {Type: "integer", Description: "The helper's number.", Minimum: 1, Maximum: MaxHelpers},
+		"agent":  {Type: "string", Description: "Which agent does the task. Left out: the same as you. It must be installed and signed in on this machine.", Enum: Agents},
+		"model":  {Type: "string", Description: "A model id of that agent. Left out: its default."},
 		"mode": {Type: "string", Enum: modeOrder,
 			Description: "How much it may do without asking your owner. Left out: the same as you. It is never looser than yours."},
 	}
@@ -177,6 +180,7 @@ func readCall(params json.RawMessage) (HelperCall, error) {
 		Agent   string `json:"agent"`
 		Model   string `json:"model"`
 		Mode    string `json:"mode"`
+		Name    string `json:"name"`
 	}
 	given := map[string]json.RawMessage{}
 	if len(v.Args) > 0 && string(v.Args) != "null" {
@@ -195,5 +199,5 @@ func readCall(params json.RawMessage) (HelperCall, error) {
 		}
 	}
 	return HelperCall{Action: tool.action, Helper: args.Helper, Agent: strings.TrimSpace(args.Agent),
-		Model: strings.TrimSpace(args.Model), Mode: strings.TrimSpace(args.Mode), Text: args.Task + args.Message}, nil
+		Model: strings.TrimSpace(args.Model), Mode: strings.TrimSpace(args.Mode), Text: args.Task + args.Message, Name: strings.TrimSpace(args.Name)}, nil
 }

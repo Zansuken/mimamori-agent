@@ -26,6 +26,8 @@ const (
 	maxHelpersAtOnce = 3
 	// MaxHelperWhy bounds the room's reason (packages/protocol MAX_HELPER_WHY).
 	MaxHelperWhy = 500
+	// MaxHelperName bounds the name a lead gives a helper, in UTF-16 units (packages/protocol MAX_HELPER_NAME, decision 0126).
+	MaxHelperName = 60
 
 	// FromHelper and FromLead are who wrote a prompt its owner did not (packages/protocol PromptEntry.from).
 	FromHelper = "helper"
@@ -81,6 +83,8 @@ type HelperAsk struct {
 	Helper              int
 	Agent, Model, Mode  string
 	Text                string
+	// Name is a start's: the helper's title, masked and cut (decision 0126). Whether it is sent is the daemon's.
+	Name string
 }
 
 // HelperAnswer is the room's to an ask it gives no thread command for: packages/protocol RunnerHelperAnswer.
@@ -291,6 +295,8 @@ type HelperCall struct {
 	Model  string `json:"model,omitempty"`
 	Mode   string `json:"mode,omitempty"`
 	Text   string `json:"text,omitempty"`
+	// Name is what a lead calls the helper it starts (decision 0126).
+	Name string `json:"name,omitempty"`
 }
 
 // check says what is wrong with a call, in words its agent can act on.
@@ -306,6 +312,12 @@ func (c HelperCall) check() string {
 	case text && strings.HasPrefix(strings.TrimSpace(c.Text), "/"):
 		// An agent may read it as a command of its own, which nobody could be asked about.
 		return "Start the text with a word, not with a slash command."
+	case c.Name != "" && c.Action != helperStart:
+		return "Only a start takes a name."
+	case Length(strings.TrimSpace(c.Name)) > MaxHelperName:
+		return fmt.Sprintf("This name is too long: %d characters at most.", MaxHelperName)
+	case strings.ContainsAny(c.Name, "\r\n\u2028\u2029"):
+		return "A name is one line."
 	case c.Agent != "" && !ValidAgent(c.Agent):
 		return "Unknown agent. Use one of: " + strings.Join(Agents, ", ") + "."
 	case c.Mode != "" && !ValidMode(c.Mode):
@@ -363,6 +375,10 @@ func (m *Manager) callHelpers(ctx context.Context, key string, call HelperCall) 
 	}
 	if call.Action == helperStart || call.Action == helperMessage {
 		a.Text = cut(t.masker.Text(call.Text), MaxText)
+	}
+	if call.Action == helperStart {
+		// Masked like the task, and cut again: a mask may make it longer (decision 0126).
+		a.Name = strings.TrimSpace(cut(t.masker.Text(strings.TrimSpace(call.Name)), MaxHelperName))
 	}
 	t.asking = append(t.asking, a)
 	m.signal()
