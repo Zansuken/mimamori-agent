@@ -519,7 +519,10 @@ func TestAgainstAWebSocketServer(t *testing.T) {
 	_ = credentials.Save(home, credentials.Credentials{API: server.URL, Token: "mima_machine", RunnerToken: "mimr_real"})
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
-	err := Run(ctx, Options{Home: home, Version: "dev", OS: "darwin", Dial: Dial, PingEvery: 50 * time.Millisecond})
+	// The real ones would look for this computer's agents, and still write in home once Run is over.
+	agents := func(context.Context) []drive.MachineAgent { return nil }
+	scan := func() gitfolders.Report { return gitfolders.Report{} }
+	err := Run(ctx, Options{Home: home, Version: "dev", OS: "darwin", Dial: Dial, PingEvery: 50 * time.Millisecond, Agents: agents, Scan: scan})
 	if err != nil {
 		t.Fatal(err)
 	}
