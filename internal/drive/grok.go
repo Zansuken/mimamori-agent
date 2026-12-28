@@ -939,7 +939,7 @@ func probeGrok(ctx context.Context, home string, find func() (string, error)) Ma
 	if err != nil {
 		return agent
 	}
-	agent.Installed = true
+	agent.Installed, agent.unsaid = true, true
 	// A folder of its own: no project of the member's is opened.
 	dir := filepath.Join(credentials.Dir(home), "agents")
 	if os.MkdirAll(dir, 0o700) != nil {
@@ -960,7 +960,7 @@ func probeGrok(ctx context.Context, home string, find func() (string, error)) Ma
 	}
 	if out, err := says("models"); err == nil {
 		signedIn := !strings.Contains(string(out), "You are not authenticated")
-		agent.SignedIn = &signedIn
+		agent.SignedIn, agent.unsaid = &signedIn, false
 		if signedIn {
 			agent.Models = grokModels(string(out))
 		}

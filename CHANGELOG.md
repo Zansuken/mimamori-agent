@@ -13,6 +13,10 @@ What each `mima` release changes in what leaves the machine, and how it behaves.
 - **Many worktrees removed at once (MIM-213).** Those of one repository now go one after the other: when driving was turned
   off for a team, Git could fail one that met another's half-removed. One that waits more than two minutes for its turn goes
   at the next daily clean-up.
+- **A slow agent keeps its models (MIM-213, decision 0079).** An agent that takes more than 15 seconds to say what it offers,
+  or fails to, as on a busy machine, no longer loses its list of models: `mima serve` gives the one it last said, for 7 days
+  at most, from `~/.mimamori/models.json`. One that answers with none, is signed out or is gone has none. Nothing new leaves
+  your machine.
 
 ## 0.1.32 (2026-12-28)
 

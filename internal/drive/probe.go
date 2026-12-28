@@ -48,6 +48,8 @@ type MachineAgent struct {
 	// SignedIn is nil when it can't be told.
 	SignedIn *bool        `json:"signedIn"`
 	Models   []AgentModel `json:"models"`
+	// unsaid: it is there and did not say its models, too slow or failing. Not that it has none.
+	unsaid bool
 }
 
 // claudeModels are the aliases Claude Code takes, its own default first.
@@ -95,6 +97,7 @@ func Probe(ctx context.Context, home string, findClaude, findAntigravity, findPi
 	all.Go(func() { agents[4] = probeOpenCode(ctx, home, findOpenCode) })
 	all.Go(func() { agents[5] = probeGrok(ctx, home, findGrok) })
 	all.Wait()
+	lastModels(home, agents, time.Now())
 	return agents
 }
 
@@ -115,6 +118,7 @@ func probeClaude(ctx context.Context, home string, find func() (string, error)) 
 		}
 	}
 	levels := claudeLevels(ctx, home, path)
+	agent.unsaid = levels == nil
 	agent.Models = slices.Clone(claudeModels)
 	for i, model := range agent.Models {
 		agent.Models[i].Levels = levels[model.ID]
@@ -123,13 +127,13 @@ func probeClaude(ctx context.Context, home string, find func() (string, error)) 
 }
 
 // claudeLevels asks a `claude` that gets no prompt what its models take, by alias. Its answer holds the account too,
-// which is not read.
+// which is not read. Nil when it did not answer.
 func claudeLevels(ctx context.Context, home, path string) map[string][]string {
 	out := askClaude(ctx, home, path)
 	if len(out) == 0 {
 		return nil
 	}
-	levels := map[string][]string{}
+	var levels map[string][]string
 	for line := range strings.SplitSeq(string(out), "\n") {
 		var answer struct {
 			Type     string `json:"type"`
@@ -145,6 +149,7 @@ func claudeLevels(ctx context.Context, home, path string) map[string][]string {
 		if json.Unmarshal([]byte(line), &answer) != nil || answer.Type != "control_response" {
 			continue
 		}
+		levels = map[string][]string{}
 		for _, model := range answer.Response.Response.Models {
 			levels[model.Value] = levelsNamed(model.Levels...)
 		}
@@ -166,7 +171,7 @@ func probeAntigravity(ctx context.Context, home string, find func() (string, err
 	if err != nil {
 		return agent
 	}
-	agent.Installed = true
+	agent.Installed, agent.unsaid = true, true
 	// A folder of its own: no project of the member's is opened.
 	dir := filepath.Join(credentials.Dir(home), "agents")
 	if os.MkdirAll(dir, 0o700) != nil {
@@ -224,7 +229,7 @@ func probeAntigravity(ctx context.Context, home string, find func() (string, err
 	if err != nil {
 		return agent
 	}
-	agent.Models = antigravityModels(session)
+	agent.Models, agent.unsaid = antigravityModels(session), false
 	_ = setupCall(ctx, client, "session/close", map[string]string{"sessionId": session.ID}, nil)
 	return agent
 }
@@ -260,7 +265,7 @@ func probePi(ctx context.Context, home string, find func() (string, error)) Mach
 	if err != nil {
 		return agent
 	}
-	agent.Installed = true
+	agent.Installed, agent.unsaid = true, true
 	dir := filepath.Join(credentials.Dir(home), "agents")
 	if os.MkdirAll(dir, 0o700) != nil {
 		return agent
@@ -282,7 +287,8 @@ func probePi(ctx context.Context, home string, find func() (string, error)) Mach
 	if err != nil && len(out) == 0 {
 		return agent
 	}
-	agent.Models = piModels(out)
+	models, said := piModels(out)
+	agent.Models, agent.unsaid = models, !said
 	return agent
 }
 
@@ -310,8 +316,8 @@ func (m piModel) local() bool {
 }
 
 // piModels reads Pi's answers: the model a new session starts on first, then local ones, then the others, each as
-// provider/id.
-func piModels(out []byte) []AgentModel {
+// provider/id. said is false when it did not get to its list.
+func piModels(out []byte) (models []AgentModel, said bool) {
 	var current piModel
 	var available []piModel
 	for line := range strings.SplitSeq(string(out), "\n") {
@@ -336,11 +342,11 @@ func piModels(out []byte) []AgentModel {
 				Models []piModel `json:"models"`
 			}
 			if json.Unmarshal(r.Data, &list) == nil {
-				available = list.Models
+				available, said = list.Models, true
 			}
 		}
 	}
-	models := []AgentModel{}
+	models = []AgentModel{}
 	seen := map[string]bool{}
 	add := func(m piModel) {
 		id := m.Provider + "/" + m.ID
@@ -365,5 +371,5 @@ func piModels(out []byte) []AgentModel {
 	for _, m := range available {
 		add(m)
 	}
-	return models
+	return models, said
 }

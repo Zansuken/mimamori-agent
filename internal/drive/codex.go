@@ -970,7 +970,7 @@ func probeCodex(ctx context.Context, home string, find func() (string, error)) M
 	if err != nil {
 		return agent
 	}
-	agent.Installed = true
+	agent.Installed, agent.unsaid = true, true
 	asked := exec.CommandContext(ctx, path, "--version")
 	asked.WaitDelay = time.Second
 	detach(asked)
@@ -1009,6 +1009,7 @@ func probeCodex(ctx context.Context, home string, find func() (string, error)) M
 	if setupCall(ctx, client, "model/list", map[string]any{"limit": MaxAgentModels * 2}, &list) != nil {
 		return agent
 	}
+	agent.unsaid = false
 	seen := map[string]bool{}
 	levels := map[string][]string{}
 	for _, model := range list.Data {

@@ -1088,7 +1088,7 @@ func probeOpenCode(ctx context.Context, home string, find func() (string, error)
 	if err != nil {
 		return agent
 	}
-	agent.Installed = true
+	agent.Installed, agent.unsaid = true, true
 	// A folder of its own: no project of the member's is opened.
 	dir := filepath.Join(credentials.Dir(home), "agents")
 	if os.MkdirAll(dir, 0o700) != nil {
@@ -1105,7 +1105,7 @@ func probeOpenCode(ctx context.Context, home string, find func() (string, error)
 	})
 	all.Go(func() {
 		if out, err := openCodeSays(ctx, path, dir, openCodeEnv(), "models", "--verbose"); err == nil {
-			listed = openCodeListed(out)
+			listed, agent.unsaid = openCodeListed(out), false
 		}
 	})
 	all.Go(func() {
