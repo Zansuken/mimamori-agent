@@ -12,6 +12,7 @@ import (
 	"github.com/Zansuken/mimamori-agent/internal/changes"
 	"github.com/Zansuken/mimamori-agent/internal/credentials"
 	"github.com/Zansuken/mimamori-agent/internal/mask"
+	"github.com/Zansuken/mimamori-agent/internal/pathless"
 )
 
 // A thread's changes and its worktree's clean-up (MIM-76, decision 0088). After each turn the thread's folder is
@@ -396,7 +397,7 @@ func (m *Manager) clean(t *thread) {
 		delete(m.threads, t.id)
 		for _, path := range []string{m.statePath(t.id), m.journalPath(t.id), m.pointsPath(t.id)} {
 			if err := os.Remove(path); err != nil && !errors.Is(err, os.ErrNotExist) {
-				m.opts.Log("thread %s: could not delete its files: %v", t.id, err)
+				m.opts.Log("thread %s: could not delete its files: %v", t.id, pathless.Bare(err))
 			}
 		}
 	}()
@@ -437,7 +438,7 @@ func (m *Manager) tidy(id string, st state) bool {
 	turn, leave := context.WithTimeout(m.ctx, removeWait)
 	defer leave()
 	if err := changes.RemoveWorktree(turn, st.Dir, credentials.Dir(m.opts.Home), gitTime); err != nil {
-		m.opts.Log("thread %s: its worktree could not be removed: %v", id, err)
+		m.opts.Log("thread %s: its worktree could not be removed: %v", id, pathless.Bare(err))
 		return false
 	}
 	m.mu.Lock()

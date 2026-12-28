@@ -4,6 +4,8 @@ import (
 	"slices"
 	"strings"
 	"sync"
+
+	"github.com/Zansuken/mimamori-agent/internal/pathless"
 )
 
 // A message sent into the running turn (decision 0114). The manager decides where it goes, and a driver only carries
@@ -146,7 +148,7 @@ func (m *Manager) dispatch(t *thread, s *steering, err error, send func() bool) 
 		return false
 	}
 	if err != nil {
-		m.opts.Log("thread %s: an image was not downloaded: %v", t.id, err)
+		m.opts.Log("thread %s: an image was not downloaded: %v", t.id, pathless.Bare(err))
 	}
 	if err != nil || t.port == nil || !m.mayGo(t, s.msg) || !send() {
 		m.refused(t, s)

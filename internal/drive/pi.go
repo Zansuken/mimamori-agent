@@ -14,6 +14,7 @@ import (
 
 	"github.com/Zansuken/mimamori-agent/internal/credentials"
 	"github.com/Zansuken/mimamori-agent/internal/mask"
+	"github.com/Zansuken/mimamori-agent/internal/pathless"
 )
 
 // Pi (decision 0080), driven through the RPC mode of the member's own `pi`: one `pi --mode rpc` process per turn, on
@@ -188,7 +189,7 @@ func (d pi) turn(t *thread, msg message, dir string) (string, string) {
 	}
 	images, err := m.download(t, msg)
 	if err != nil {
-		m.opts.Log("thread %s: an image was not downloaded: %v", t.id, err)
+		m.opts.Log("thread %s: an image was not downloaded: %v", t.id, pathless.Bare(err))
 		return StatusFailed, noImage
 	}
 	// The member's own extensions load too: only ours are added. --session-id opens the thread's session in its folder,

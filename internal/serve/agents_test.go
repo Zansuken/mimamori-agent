@@ -44,6 +44,21 @@ func TestAgentsMatchTheContract(t *testing.T) {
 			{ID: "opencode/big-pickle", Name: "Big Pickle"}}})
 }
 
+// A machine with no place for the helpers' socket says so on each agent (MIM-218); one that has says nothing.
+func TestAMachineWithNoPlaceForHelpersSaysSo(t *testing.T) {
+	version := "2.1.358"
+	agents := []drive.MachineAgent{{Agent: "claude-code", Installed: true, Version: &version, Models: []drive.AgentModel{{ID: "default", Name: "Default"}}},
+		{Agent: "antigravity", Models: []drive.AgentModel{}}}
+	if got := withHelpers(agents, true); got[0].Helpers != nil || got[1].Helpers != nil {
+		t.Error("a machine that can says something")
+	}
+	got := withHelpers(agents, false)
+	if agents[0].Helpers != nil {
+		t.Error("the report it was given was changed")
+	}
+	check(t, "agents-no-helpers", got[0], got[1])
+}
+
 func check(t *testing.T, file string, first, second drive.MachineAgent) {
 	t.Helper()
 	{

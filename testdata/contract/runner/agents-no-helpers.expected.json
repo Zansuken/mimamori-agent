@@ -1,0 +1,21 @@
+{
+  "type": "agents",
+  "agents": [
+    {
+      "agent": "claude-code",
+      "installed": true,
+      "version": "2.1.358",
+      "signedIn": null,
+      "models": [{ "id": "default", "name": "Default" }],
+      "helpers": false
+    },
+    {
+      "agent": "antigravity",
+      "installed": false,
+      "version": null,
+      "signedIn": null,
+      "models": [],
+      "helpers": false
+    }
+  ]
+}

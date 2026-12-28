@@ -10,6 +10,7 @@ import (
 
 	"github.com/Zansuken/mimamori-agent/internal/cmdline"
 	"github.com/Zansuken/mimamori-agent/internal/credentials"
+	"github.com/Zansuken/mimamori-agent/internal/pathless"
 )
 
 // What this machine's owner agreed to run (MIM-166, decision 0123). `mima` keeps it here and asks it before each start,
@@ -68,7 +69,7 @@ func (m *Manager) agreed(a agreement) bool {
 	}
 	all, err := m.agreements()
 	if err != nil {
-		m.opts.Log("the agreements could not be read: %v", err)
+		m.opts.Log("the agreements could not be read: %v", pathless.Bare(err))
 		return false
 	}
 	return slices.Contains(all, a)
@@ -78,7 +79,7 @@ func (m *Manager) agreed(a agreement) bool {
 func (m *Manager) agree(a agreement) error {
 	all, err := m.agreements()
 	if err != nil {
-		m.opts.Log("the agreements could not be read: %v", err)
+		m.opts.Log("the agreements could not be read: %v", pathless.Bare(err))
 	}
 	if slices.Contains(all, a) {
 		return nil

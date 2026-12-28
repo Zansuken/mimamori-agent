@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 
 	"github.com/Zansuken/mimamori-agent/internal/credentials"
+	"github.com/Zansuken/mimamori-agent/internal/pathless"
 )
 
 // "Don't ask again" (MIM-75, decision 0076): the rules a member kept for a project, one file per linked folder in
@@ -64,7 +65,7 @@ func (m *Manager) lastingArgs(folder string) []string {
 	path := m.lastingPath(folder)
 	kept, err := readLasting(path)
 	if err != nil {
-		m.opts.Log("the lasting approvals of a folder can't be read: %v", err)
+		m.opts.Log("the lasting approvals of a folder can't be read: %v", pathless.Bare(err))
 	}
 	if err != nil || len(kept.Permissions.Allow) == 0 {
 		return nil

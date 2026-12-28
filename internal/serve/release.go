@@ -7,6 +7,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/Zansuken/mimamori-agent/internal/pathless"
 	"github.com/Zansuken/mimamori-agent/internal/state"
 	"github.com/Zansuken/mimamori-agent/internal/update"
 )
@@ -117,11 +118,11 @@ func (f *follower) run(at time.Time) {
 	st := state.Load(f.home)
 	st.Update = &state.Update{CheckedAt: at.UTC(), From: res.From, To: res.To, Updated: res.Updated}
 	if err != nil {
-		st.Update.Error = err.Error()
+		st.Update.Error = pathless.Bare(err).Error()
 		if res.To != "" {
-			f.log("update to %s failed: %v", res.To, err)
+			f.log("update to %s failed: %v", res.To, pathless.Bare(err))
 		} else {
-			f.log("update failed: %v", err)
+			f.log("update failed: %v", pathless.Bare(err))
 		}
 	} else if res.Updated {
 		f.log("updated from %s to %s: starting again between turns", res.From, res.To)

@@ -125,7 +125,15 @@ func (m *Manager) openTools() (*toolSocket, error) {
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return nil, err
 	}
-	path := filepath.Join(credentials.Dir(m.opts.Home), "helpers.sock")
+	folder, path, ok := m.socketPlace()
+	if !ok {
+		return nil, errNoSocketPlace
+	}
+	if folder != "" {
+		if err := makeSocketFolder(folder); err != nil {
+			return nil, err
+		}
+	}
 	if err := os.Remove(path); err != nil && !errors.Is(err, os.ErrNotExist) {
 		return nil, err
 	}

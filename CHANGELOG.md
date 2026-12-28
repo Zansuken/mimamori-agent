@@ -19,6 +19,20 @@ What each `mima` release changes in what leaves the machine, and how it behaves.
   - A `mima` older than 0.1.35 is sent nothing new. Nothing new leaves your machine: the message comes to it, and it
     downloads from GitHub, or Mimamori's copy, as before.
 
+- **`mima serve`'s log names no path, and helpers start under a deep home folder (MIM-218, decisions 0113 and 0121).**
+  - An error the daemon logs used to be the system's own words, and could name two full paths (`rename <path> <path>:
+    Access is denied`). Every error `mima serve` logs now says what could not be done and why, with no path: the links, a
+    thread's files and state, the update (also in `mima status`' last update), the project logos, the agents' plugins and
+    gates. A test fails if a log line is given an error as it is.
+  - Helpers (0113) talk to `mima serve` over a socket, and a Unix socket's path is limited to about 100 characters: under a
+    deep home folder they did not start, and only the log said why. The socket is now opened in a short folder only you
+    can open when the path in `~/.mimamori` is too long: `$XDG_RUNTIME_DIR` on Linux, your own temporary folder on
+    macOS. A driven agent is refused that folder as it is refused `~/.mimamori` (0121). Where there is no such folder
+    (Windows, or a system that doesn't give one), the page says that helpers can't start on this computer, and their
+    switch no longer shows on.
+  - New on the wire: a flag `helpers: false` on each agent a machine reports, only when it has no place for the socket.
+    A `mima` older than 0.1.35 says nothing, and its page is as it was. Never a path.
+
 ## 0.1.34 (2026-12-28)
 
 - **On Windows, a `node.exe` in a project no longer runs in place of Node (MIM-216, decision 0066).** An agent installed by

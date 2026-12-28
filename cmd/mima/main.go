@@ -31,6 +31,7 @@ import (
 	"github.com/Zansuken/mimamori-agent/internal/hook"
 	"github.com/Zansuken/mimamori-agent/internal/install"
 	"github.com/Zansuken/mimamori-agent/internal/login"
+	"github.com/Zansuken/mimamori-agent/internal/pathless"
 	"github.com/Zansuken/mimamori-agent/internal/send"
 	"github.com/Zansuken/mimamori-agent/internal/serve"
 	"github.com/Zansuken/mimamori-agent/internal/setup"
@@ -575,7 +576,7 @@ func runDaemon(ctx context.Context, home string) int {
 	// Read before anything can replace the binary: an update leaves this process running from mima.bak.
 	exe, err := executable()
 	if err != nil {
-		logger.Printf("updates are not followed: %v", err)
+		logger.Printf("updates are not followed: %v", pathless.Bare(err))
 	}
 	if err := serve.Run(ctx, serve.Options{
 		Home:     home,
@@ -590,7 +591,7 @@ func runDaemon(ctx context.Context, home string) int {
 	}
 	if runtime.GOOS == "windows" {
 		if err := detach.Start(exe, "serve", "resume"); err != nil {
-			logger.Printf("could not start the service again: %v", err)
+			logger.Printf("could not start the service again: %v", pathless.Bare(err))
 		}
 	}
 	return 1

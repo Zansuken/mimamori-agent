@@ -14,6 +14,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/Zansuken/mimamori-agent/internal/credentials"
+	"github.com/Zansuken/mimamori-agent/internal/pathless"
 )
 
 // Files of a message (MIM-156, decision 0119): downloaded into `~/.mimamori/files/<thread>/`, outside every project,
@@ -219,7 +220,7 @@ func (m *Manager) removeFiles(thread string) {
 		return
 	}
 	if err := os.Remove(m.turnSettingsPath(thread)); err != nil && !errors.Is(err, fs.ErrNotExist) {
-		m.opts.Log("thread %s: its settings could not be removed: %v", thread, bare(err))
+		m.opts.Log("thread %s: its settings could not be removed: %v", thread, pathless.Bare(err))
 	}
 	if realDir(m.filesRoot()) != nil {
 		return
@@ -237,7 +238,7 @@ func (m *Manager) removeFiles(thread string) {
 		err = os.Remove(dir)
 	}
 	if err != nil {
-		m.opts.Log("thread %s: its files could not be removed: %v", thread, bare(err))
+		m.opts.Log("thread %s: its files could not be removed: %v", thread, pathless.Bare(err))
 	}
 }
 

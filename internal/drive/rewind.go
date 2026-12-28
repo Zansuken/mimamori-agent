@@ -13,6 +13,7 @@ import (
 
 	"github.com/Zansuken/mimamori-agent/internal/changes"
 	"github.com/Zansuken/mimamori-agent/internal/credentials"
+	"github.com/Zansuken/mimamori-agent/internal/pathless"
 )
 
 // Going back in a thread (MIM-138, decision 0116). Before each prompt that begins a turn, mima notes where its agent's
@@ -138,7 +139,7 @@ func (m *Manager) loadPoints(t *thread) {
 func (m *Manager) savePoints(t *thread) {
 	raw, _ := json.Marshal(t.points)
 	if err := writeAtomic(m.dir(), m.pointsPath(t.id), raw); err != nil {
-		m.opts.Log("thread %s: could not save its points: %v", t.id, err)
+		m.opts.Log("thread %s: could not save its points: %v", t.id, pathless.Bare(err))
 	}
 }
 

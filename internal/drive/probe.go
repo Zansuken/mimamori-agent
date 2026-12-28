@@ -48,6 +48,9 @@ type MachineAgent struct {
 	// SignedIn is nil when it can't be told.
 	SignedIn *bool        `json:"signedIn"`
 	Models   []AgentModel `json:"models"`
+	// Helpers is false when this machine has no place for the helpers' socket, so that no agent of it can start helpers
+	// (MIM-218); left out otherwise, never true.
+	Helpers *bool `json:"helpers,omitempty"`
 	// unsaid: it is there and did not say its models, too slow or failing. Not that it has none.
 	unsaid bool
 }

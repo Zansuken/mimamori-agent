@@ -25,6 +25,7 @@ import (
 	"github.com/Zansuken/mimamori-agent/internal/acp"
 	"github.com/Zansuken/mimamori-agent/internal/credentials"
 	"github.com/Zansuken/mimamori-agent/internal/mask"
+	"github.com/Zansuken/mimamori-agent/internal/pathless"
 )
 
 // OpenCode (MIM-114, decision 0107), driven through the ACP server of the member's own `opencode`: one `opencode acp`
@@ -176,14 +177,14 @@ func (d openCode) prepare(ctx context.Context, t *thread, path, dir string, msg 
 	// The plugin's mark never outlives the checks: whichever way they end, only `opencode acp` may leave one.
 	defer func() { _ = os.Remove(run.loaded) }()
 	if err := writeOwn(plugin, openCodeGate); err != nil {
-		m.opts.Log("thread %s: the OpenCode plugin was not written: %v", t.id, err)
+		m.opts.Log("thread %s: the OpenCode plugin was not written: %v", t.id, pathless.Bare(err))
 		return run, openCodeLoose
 	}
 	failed := func(why string, err error) (openCodeRun, string) {
 		if n := openCodeCredentials(ctx, path, dir); n != nil && *n == 0 {
 			return run, openCodeSignedOut
 		}
-		m.opts.Log("thread %s: %s: %v", t.id, why, err)
+		m.opts.Log("thread %s: %s: %v", t.id, why, pathless.Bare(err))
 		if ctx.Err() != nil {
 			return run, openCodeSlow
 		}
@@ -321,7 +322,7 @@ func (d openCode) turn(t *thread, msg message, dir string) (string, string) {
 	}
 	images, err := m.download(t, msg)
 	if err != nil {
-		m.opts.Log("thread %s: an image was not downloaded: %v", t.id, err)
+		m.opts.Log("thread %s: an image was not downloaded: %v", t.id, pathless.Bare(err))
 		return StatusFailed, noImage
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), openCodeSetupWait)

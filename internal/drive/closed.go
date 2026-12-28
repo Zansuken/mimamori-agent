@@ -33,6 +33,8 @@ type closure struct {
 	Home string `json:"home"`
 	// Dir is the folder the turn runs in, which a path without one starts from.
 	Dir string `json:"dir"`
+	// Sock is the folder of the helpers' socket when it is not in the closed folder (helpers_place.go): closed whole.
+	Sock string `json:"sock,omitempty"`
 	// Own are the thread's folders in there.
 	Own []string `json:"own"`
 	// Moves is the argument the agent's command tool takes the folder to run in from, if it has one.
@@ -42,7 +44,10 @@ type closure struct {
 }
 
 func (m *Manager) closure(t *thread, dir string) closure {
-	return closure{Home: m.opts.Home, Dir: dir, Own: []string{m.treeOf(t.id), m.filesDir(t.id)}}
+	c := closure{Home: m.opts.Home, Dir: dir, Own: []string{m.treeOf(t.id), m.filesDir(t.id)}}
+	// The helpers' socket may be in a folder of its own, as closed as the folder above (MIM-218).
+	c.Sock, _, _ = m.socketPlace()
+	return c
 }
 
 // movers are the agents whose command tool runs in a folder it is given. Codex tells its hook that folder as the call's
@@ -556,9 +561,11 @@ func (c closure) whole(name string) zone { return c.wholeIn(name, c.knows()) }
 
 // known is what is on the disk of the folder: itself, the thread's own in it, and the files at its top.
 type known struct {
-	root  spot
-	own   []spot
-	files []fs.FileInfo
+	root spot
+	// socket is the folder of the helpers' socket, closed as root is, when it is apart (MIM-218).
+	socket []spot
+	own    []spot
+	files  []fs.FileInfo
 	// names are those of all it holds at its top, and bases itself and the folders there.
 	names, bases []string
 	look         *look
@@ -576,6 +583,9 @@ func (c closure) knows() known {
 			continue
 		}
 		folder.own = append(folder.own, spotOf(dir))
+	}
+	if c.Sock != "" {
+		folder.socket = append(folder.socket, spotOf(c.Sock))
 	}
 	folder.bases = []string{credentials.Dir(c.Home)}
 	entries, _ := os.ReadDir(credentials.Dir(c.Home))
@@ -651,12 +661,12 @@ func (k known) under(name string, pattern []string) zone {
 		if slices.ContainsFunc(k.own, func(one spot) bool { return one.is(at, info) }) {
 			return elsewhere
 		}
-		if k.root.is(at, info) {
+		if k.root.is(at, info) || slices.ContainsFunc(k.socket, func(one spot) bool { return one.is(at, info) }) {
 			return inside
 		}
 	}
 	here := spot{names: []string{name}, info: info}
-	for _, way := range k.root.names {
+	for _, way := range k.closedNames() {
 		line := lineage(way)
 		for at, folder := range line {
 			info, _ := k.look.stat(folder)
@@ -675,6 +685,15 @@ func (k known) under(name string, pattern []string) zone {
 		}
 	}
 	return elsewhere
+}
+
+// closedNames are the names of every closed folder: the one that holds the tokens, and the one of the socket.
+func (k known) closedNames() []string {
+	names := slices.Clone(k.root.names)
+	for _, one := range k.socket {
+		names = append(names, one.names...)
+	}
+	return names
 }
 
 // linked says whether a file is another name of one of those at the top of the folder, the tokens' first.

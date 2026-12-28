@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	"github.com/Zansuken/mimamori-agent/internal/floor"
+	"github.com/Zansuken/mimamori-agent/internal/pathless"
 )
 
 // claude drives Claude Code (decision 0072): one `claude --print` process per turn, on the thread's id as its session.
@@ -43,7 +44,7 @@ func (d claude) turn(t *thread, msg message, dir string) (string, string) {
 	}
 	settings, err := m.claudeSettings(t.id, st.Path, m.closure(t, dir))
 	if err != nil {
-		m.opts.Log("thread %s: its settings were not written: %v", t.id, err)
+		m.opts.Log("thread %s: its settings were not written: %v", t.id, pathless.Bare(err))
 		return StatusFailed, notClosed
 	}
 	args = append(args, settings...)
@@ -57,7 +58,7 @@ func (d claude) turn(t *thread, msg message, dir string) (string, string) {
 	case copies:
 		// Noted before the copy holds a line: nothing from before may be shared or counted.
 		if err := floor.Set(m.opts.Home, session, m.opts.Now()); err != nil {
-			m.opts.Log("thread %s: could not note the copy: %v", t.id, err)
+			m.opts.Log("thread %s: could not note the copy: %v", t.id, pathless.Bare(err))
 			return StatusFailed, noCopy
 		}
 		args = append(args, "--resume", from.Session, "--fork-session", "--session-id", session)
@@ -71,7 +72,7 @@ func (d claude) turn(t *thread, msg message, dir string) (string, string) {
 	}
 	prompt, err := m.userLine(t, msg, "")
 	if err != nil {
-		m.opts.Log("thread %s: an image was not downloaded: %v", t.id, err)
+		m.opts.Log("thread %s: an image was not downloaded: %v", t.id, pathless.Bare(err))
 		return StatusFailed, noImage
 	}
 	cmd := exec.Command(path, args...)
@@ -315,7 +316,7 @@ func (d claude) answer(t *thread, a ask, approve, always bool) string {
 		keep = append(keep, map[string]string{"type": "setMode", "mode": claudeMode(t.mode), "destination": "session"})
 	case always && a.rule != "":
 		if err := m.allow(t.state.Path, a.tool, a.rule); err != nil {
-			m.opts.Log("thread %s: could not keep a lasting approval: %v", t.id, err)
+			m.opts.Log("thread %s: could not keep a lasting approval: %v", t.id, pathless.Bare(err))
 		}
 		keep = append(keep, map[string]any{"type": "addRules", "behavior": "allow", "destination": "session",
 			"rules": []map[string]string{{"toolName": a.tool, "ruleContent": a.rule}}})

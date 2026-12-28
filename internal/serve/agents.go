@@ -11,3 +11,18 @@ type Agents struct {
 
 // NewAgents wraps a report for the channel.
 func NewAgents(agents []drive.MachineAgent) Agents { return Agents{Type: "agents", Agents: agents} }
+
+// withHelpers says, on each agent, that this machine can't start helpers when it has no place for their socket (MIM-218).
+// A machine that can says nothing, as one of an older `mima` does.
+func withHelpers(agents []drive.MachineAgent, can bool) []drive.MachineAgent {
+	if can {
+		return agents
+	}
+	no := false
+	out := make([]drive.MachineAgent, len(agents))
+	for i, agent := range agents {
+		agent.Helpers = &no
+		out[i] = agent
+	}
+	return out
+}

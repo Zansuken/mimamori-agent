@@ -17,6 +17,7 @@ import (
 
 	"github.com/Zansuken/mimamori-agent/internal/acp"
 	"github.com/Zansuken/mimamori-agent/internal/mask"
+	"github.com/Zansuken/mimamori-agent/internal/pathless"
 )
 
 // Antigravity (MIM-77, decision 0078), driven through the ACP server of the member's own `agy`: one `agy acp` process
@@ -157,12 +158,12 @@ func (d antigravity) turn(t *thread, msg message, dir string) (string, string) {
 	}
 	images, err := m.download(t, msg)
 	if err != nil {
-		m.opts.Log("thread %s: an image was not downloaded: %v", t.id, err)
+		m.opts.Log("thread %s: an image was not downloaded: %v", t.id, pathless.Bare(err))
 		return StatusFailed, noImage
 	}
 	gate, err := agyGateFolder(m.opts.Home)
 	if err != nil {
-		m.opts.Log("thread %s: the Antigravity gate was not written: %v", t.id, err)
+		m.opts.Log("thread %s: the Antigravity gate was not written: %v", t.id, pathless.Bare(err))
 		return StatusFailed, antigravityUnchecked
 	}
 	word, answer := newAskID(), "mimamori:"+newAskID()

@@ -21,6 +21,7 @@ import (
 	"github.com/Zansuken/mimamori-agent/internal/acp"
 	"github.com/Zansuken/mimamori-agent/internal/credentials"
 	"github.com/Zansuken/mimamori-agent/internal/mask"
+	"github.com/Zansuken/mimamori-agent/internal/pathless"
 )
 
 // Grok Build (MIM-114, decision 0108), driven through the ACP server of the member's own `grok`: one `grok agent stdio`
@@ -172,12 +173,12 @@ func (d grok) turn(t *thread, msg message, dir string) (string, string) {
 	}
 	images, err := m.download(t, msg)
 	if err != nil {
-		m.opts.Log("thread %s: an image was not downloaded: %v", t.id, err)
+		m.opts.Log("thread %s: an image was not downloaded: %v", t.id, pathless.Bare(err))
 		return StatusFailed, noImage
 	}
 	plugin, err := grokPlugin(m.opts.Home)
 	if err != nil {
-		m.opts.Log("thread %s: the Grok plugin was not written: %v", t.id, err)
+		m.opts.Log("thread %s: the Grok plugin was not written: %v", t.id, pathless.Bare(err))
 		return StatusFailed, grokLoose
 	}
 	var raw [12]byte

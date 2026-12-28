@@ -16,6 +16,7 @@ import (
 	"github.com/Zansuken/mimamori-agent/internal/drive"
 	"github.com/Zansuken/mimamori-agent/internal/folders"
 	"github.com/Zansuken/mimamori-agent/internal/gitfolders"
+	"github.com/Zansuken/mimamori-agent/internal/pathless"
 	"github.com/Zansuken/mimamori-agent/internal/ship"
 	"github.com/Zansuken/mimamori-agent/internal/update"
 )
@@ -177,7 +178,7 @@ func Run(ctx context.Context, opts Options) error {
 				if loadErr == nil {
 					current.RunnerToken = ""
 					if err := credentials.Save(opts.Home, *current); err != nil {
-						opts.Log("could not delete the revoked runner token: %v", err)
+						opts.Log("could not delete the revoked runner token: %v", pathless.Bare(err))
 					}
 				}
 				opts.Log("the runner token was revoked: driving is off on this machine")
@@ -202,7 +203,7 @@ func Run(ctx context.Context, opts Options) error {
 		}
 		delay := backoff(attempt)
 		attempt++
-		opts.Log("channel lost (%v): retrying in %s", err, delay)
+		opts.Log("channel lost (%v): retrying in %s", pathless.Bare(err), delay)
 		if !pause(ctx, opts, threads, opts.Jitter(delay)) {
 			threads.Close()
 			return nil
@@ -370,7 +371,7 @@ func session(ctx context.Context, opts Options, api, token string, threads *driv
 			}
 			message, err := json.Marshal(NewThreadEntry(n))
 			if err != nil {
-				opts.Log("thread %s: entry %d not sent: %v", n.Thread, n.Seq, err)
+				opts.Log("thread %s: entry %d not sent: %v", n.Thread, n.Seq, pathless.Bare(err))
 				continue
 			}
 			if err := conn.Write(ctx, string(message)); err != nil {
@@ -556,7 +557,7 @@ func session(ctx context.Context, opts Options, api, token string, threads *driv
 	// refuses the field.
 	latest := false
 	// So are the agents: each is started to say what it is.
-	agents := newReport(ctx, func() []drive.MachineAgent { return opts.Agents(ctx) })
+	agents := newReport(ctx, func() []drive.MachineAgent { return withHelpers(opts.Agents(ctx), threads.HelpersCan()) })
 	agents.ask()
 
 	// The logos asked for are read off the loop too, one at a time (decision 0077). Asks past the buffer are dropped:
@@ -571,7 +572,7 @@ func session(ctx context.Context, opts Options, api, token string, threads *driv
 			case ask := <-logoAsks:
 				answer, err := logoOf(opts.Home, ask)
 				if err != nil {
-					opts.Log("a project's logo could not be read: %v", err)
+					opts.Log("a project's logo could not be read: %v", pathless.Bare(err))
 					continue
 				}
 				select {
@@ -615,7 +616,7 @@ func session(ctx context.Context, opts Options, api, token string, threads *driv
 			case errors.Is(err, ErrUnknownCommand):
 				// A newer server's message: not for this mima.
 			case err != nil:
-				opts.Log("a message from the server was refused: %v", err)
+				opts.Log("a message from the server was refused: %v", pathless.Bare(err))
 			case command.Type == "scan":
 				latest = latest || command.Latest
 				scan.ask()
@@ -625,7 +626,7 @@ func session(ctx context.Context, opts Options, api, token string, threads *driv
 				opts.follow.offer(command.Release)
 			case command.Type == "links":
 				if err := SaveLinks(opts.Home, command.Links); err != nil {
-					opts.Log("could not keep the links: %v", err)
+					opts.Log("could not keep the links: %v", pathless.Bare(err))
 				} else {
 					opts.Log("links: %d", len(command.Links))
 				}

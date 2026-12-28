@@ -26,6 +26,8 @@ import (
 	"path/filepath"
 	"strings"
 	"time"
+
+	"github.com/Zansuken/mimamori-agent/internal/pathless"
 )
 
 // DefaultReleases is where mima's releases are published (the public mirror, decision 0029).
@@ -200,7 +202,7 @@ func Swap(ctx context.Context, exe string, bin []byte, want string, run func(con
 	}
 	if got, err := run(ctx, fresh); err != nil || strings.TrimSpace(got) != want {
 		_ = os.Remove(fresh)
-		return fmt.Errorf("the new binary does not start (%q, %v)", strings.TrimSpace(got), err)
+		return fmt.Errorf("the new binary does not start (%q, %v)", strings.TrimSpace(got), pathless.Bare(err))
 	}
 	if err := os.Remove(backup); err != nil && !errors.Is(err, os.ErrNotExist) {
 		_ = os.Remove(fresh)
@@ -217,7 +219,7 @@ func Swap(ctx context.Context, exe string, bin []byte, want string, run func(con
 	if got, err := run(ctx, exe); err != nil || strings.TrimSpace(got) != want {
 		_ = os.Remove(exe)
 		_ = os.Rename(backup, exe)
-		return fmt.Errorf("the new binary failed after the swap, the previous one is back (%v)", err)
+		return fmt.Errorf("the new binary failed after the swap, the previous one is back (%v)", pathless.Bare(err))
 	}
 	return nil
 }

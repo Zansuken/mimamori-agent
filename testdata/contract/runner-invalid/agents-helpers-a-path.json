@@ -1,0 +1,6 @@
+{
+  "type": "agents",
+  "agents": [
+    { "agent": "claude-code", "installed": true, "version": "2.1.358", "signedIn": null, "models": [], "helpers": "/run/user/1000/mima" }
+  ]
+}

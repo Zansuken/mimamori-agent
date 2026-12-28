@@ -21,6 +21,7 @@ import (
 	"github.com/Zansuken/mimamori-agent/internal/cmdline"
 	"github.com/Zansuken/mimamori-agent/internal/credentials"
 	"github.com/Zansuken/mimamori-agent/internal/mask"
+	"github.com/Zansuken/mimamori-agent/internal/pathless"
 	"github.com/Zansuken/mimamori-agent/internal/ship"
 	"github.com/Zansuken/mimamori-agent/internal/spool"
 )
@@ -811,7 +812,7 @@ func (m *Manager) Ack(id string, seq int) {
 	}
 	t.journal = kept
 	if err := m.writeJournal(t); err != nil {
-		m.opts.Log("thread %s: could not trim the journal: %v", t.id, err)
+		m.opts.Log("thread %s: could not trim the journal: %v", t.id, pathless.Bare(err))
 	}
 }
 
@@ -1181,7 +1182,7 @@ func (m *Manager) emit(t *thread, entry Entry) {
 	n := Numbered{Thread: t.id, Seq: t.state.Next, Entry: entry}
 	t.state.Next++
 	if err := m.appendJournal(t, n); err != nil {
-		m.opts.Log("thread %s: could not journal entry %d: %v", t.id, n.Seq, err)
+		m.opts.Log("thread %s: could not journal entry %d: %v", t.id, n.Seq, pathless.Bare(err))
 	}
 	m.save(t)
 	t.journal = append(t.journal, n)
@@ -1221,7 +1222,7 @@ func (m *Manager) save(t *thread) {
 	}
 	raw, _ := json.Marshal(t.state)
 	if err := writeAtomic(m.dir(), m.statePath(t.id), raw); err != nil {
-		m.opts.Log("thread %s: could not save its state: %v", t.id, err)
+		m.opts.Log("thread %s: could not save its state: %v", t.id, pathless.Bare(err))
 	}
 }
 

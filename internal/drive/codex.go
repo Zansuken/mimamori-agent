@@ -18,6 +18,7 @@ import (
 	"github.com/Zansuken/mimamori-agent/internal/acp"
 	"github.com/Zansuken/mimamori-agent/internal/credentials"
 	"github.com/Zansuken/mimamori-agent/internal/mask"
+	"github.com/Zansuken/mimamori-agent/internal/pathless"
 )
 
 // Codex (MIM-97, decision 0083), driven through the app server of the member's own `codex`: one `codex app-server`
@@ -148,7 +149,7 @@ func (d codex) turn(t *thread, msg message, dir string) (string, string) {
 	}
 	images, err := m.download(t, msg)
 	if err != nil {
-		m.opts.Log("thread %s: an image was not downloaded: %v", t.id, err)
+		m.opts.Log("thread %s: an image was not downloaded: %v", t.id, pathless.Bare(err))
 		return StatusFailed, noImage
 	}
 	// Made with no image too: a message sent into the turn may bring one, and the thread is told once what it may read.

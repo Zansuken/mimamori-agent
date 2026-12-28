@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/Zansuken/mimamori-agent/internal/cmdline"
+	"github.com/Zansuken/mimamori-agent/internal/pathless"
 )
 
 // A project's commands in a thread (MIM-166, decision 0123): the last run of each, started by the thread's owner, and
@@ -196,7 +197,7 @@ func (m *Manager) saveRuns(t *thread) error {
 	}
 	path := m.runsPath(t.id)
 	if err := bare(writeAtomic(filepath.Dir(path), path, raw)); err != nil {
-		m.opts.Log("thread %s: could not save its commands: %v", t.id, err)
+		m.opts.Log("thread %s: could not save its commands: %v", t.id, pathless.Bare(err))
 		return err
 	}
 	return nil
@@ -248,7 +249,7 @@ func (m *Manager) forgetRuns(t *thread) {
 // removeRuns removes what is kept of a thread's commands.
 func (m *Manager) removeRuns(id string) {
 	if err := os.Remove(m.runsPath(id)); err != nil && !errors.Is(err, fs.ErrNotExist) {
-		m.opts.Log("thread %s: its commands could not be removed: %v", id, bare(err))
+		m.opts.Log("thread %s: its commands could not be removed: %v", id, pathless.Bare(err))
 	}
 }
 
@@ -428,7 +429,7 @@ func (m *Manager) agreeTo(t *thread, run *kept, text string) {
 		return
 	}
 	if err := m.agree(yes); err != nil {
-		m.opts.Log("thread %s: the agreement could not be kept: %v", t.id, err)
+		m.opts.Log("thread %s: the agreement could not be kept: %v", t.id, pathless.Bare(err))
 		return
 	}
 	// Other threads may wait for the same one.
@@ -516,7 +517,7 @@ func (m *Manager) play(t *thread, l *live, run CommandRun) {
 		return
 	}
 	if err != nil {
-		m.opts.Log("thread %s: a command could not start: %v", t.id, bare(err))
+		m.opts.Log("thread %s: a command could not start: %v", t.id, pathless.Bare(err))
 		m.finishRun(t, l, func(run *kept) { run.State, run.Why = RunFailed, ptr(whyNotStarted) })
 		return
 	}
