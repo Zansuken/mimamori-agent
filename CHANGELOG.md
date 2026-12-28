@@ -2,6 +2,19 @@
 
 What each `mima` release changes in what leaves the machine, and how it behaves.
 
+## 0.1.35
+
+- **A machine that only runs Mimamori threads follows a release within the hour (MIM-219, decision 0124).** Until now only
+  `mima flush`, started by the hooks of an agent, updated `mima`: with no agent started in a terminal, `mima serve` stayed
+  on an old version. Mimamori now tells `mima serve` the latest release after it connects, then every half hour, and it
+  updates itself as `mima flush` does: same signature check, same `mima.bak`, `MIMA_NO_AUTO_UPDATE` still turns it off, and
+  a development build never updates. The daemon starts again on the new version only between turns, as before (0074).
+  - Two updates never swap the file at the same time: `mima flush`, `mima serve` and `mima update` share a lock
+    (`update.lock`, in `~/.mimamori`), and one that finds it held tries again later. A lock left by a process that died
+    ends after 2 minutes.
+  - A `mima` older than 0.1.35 is sent nothing new. Nothing new leaves your machine: the message comes to it, and it
+    downloads from GitHub, or Mimamori's copy, as before.
+
 ## 0.1.34 (2026-12-28)
 
 - **On Windows, a `node.exe` in a project no longer runs in place of Node (MIM-216, decision 0066).** An agent installed by

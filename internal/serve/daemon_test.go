@@ -16,6 +16,7 @@ import (
 	"github.com/Zansuken/mimamori-agent/internal/credentials"
 	"github.com/Zansuken/mimamori-agent/internal/drive"
 	"github.com/Zansuken/mimamori-agent/internal/gitfolders"
+	"github.com/Zansuken/mimamori-agent/internal/update"
 	"github.com/coder/websocket"
 )
 
@@ -100,6 +101,9 @@ type harness struct {
 	claude   func() (string, error)
 	agents   func(ctx context.Context) []drive.MachineAgent
 	replaced func() bool
+	// update stands for the option of the same name; version is the daemon's own, "0.1.6" when empty.
+	update  func(ctx context.Context) (update.Result, error)
+	version string
 	// log takes what the daemon says.
 	log func(line string)
 	// gh too; nil finds none, never the machine's own.
@@ -193,9 +197,14 @@ func (h *harness) run() error {
 	if pong == 0 {
 		pong = waitLimit
 	}
+	version := h.version
+	if version == "" {
+		version = "0.1.6"
+	}
 	return Run(ctx, Options{
 		Home:    h.home,
-		Version: "0.1.6",
+		Version: version,
+		Update:  h.update,
 		OS:      "linux",
 		Pi:      h.pi,
 		Gh:      gh,

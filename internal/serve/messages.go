@@ -40,8 +40,10 @@ type Link struct {
 // `thread-rest`, `thread-ship` or `thread-ship-ack` (MIM-76), `thread-fetch` or `thread-push` (MIM-109), or
 // `session-find` (MIM-110), `issues-list` or `issue-read` (MIM-111), or `skills-list` (MIM-139).
 type Command struct {
-	Type  string
-	Links []Link
+	Type string
+	// Release is a release's: the latest mima, as x.y.z (decision 0124).
+	Release string
+	Links   []Link
 	// Latest is a scan's: mark the folder used last (decision 0095).
 	Latest bool
 	// Project is a logo's, an issue question's or a skills-list's: which linked project; or a thread-setup's. Hash is the SHA-256 of the copy the room holds,
@@ -198,6 +200,8 @@ func ParseCommand(text string) (Command, error) {
 		return parseRunsAck(text)
 	case "skills-list":
 		return parseSkillsCommand(text)
+	case "release":
+		return parseRelease(text)
 	}
 	return Command{}, ErrUnknownCommand
 }

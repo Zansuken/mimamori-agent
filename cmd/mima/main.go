@@ -406,8 +406,12 @@ func updateOptions() (update.Options, error) {
 	if err != nil {
 		return update.Options{}, err
 	}
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return update.Options{}, err
+	}
 	return update.Options{
-		Current: version, Exe: exe, OS: runtime.GOOS, Arch: runtime.GOARCH,
+		Home: home, Current: version, Exe: exe, OS: runtime.GOOS, Arch: runtime.GOARCH,
 		// MIMA_RELEASES points at another releases page, for a test: what it serves must still carry Mimamori's signature.
 		Releases: os.Getenv("MIMA_RELEASES"),
 		Mirror:   releasesMirror(),
@@ -437,7 +441,7 @@ func runUpdate() int {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
 	defer stop()
 	res, err := update.Run(ctx, opts)
-	if home, herr := os.UserHomeDir(); herr == nil && !errors.Is(err, update.ErrNotRelease) {
+	if home, herr := os.UserHomeDir(); herr == nil && !errors.Is(err, update.ErrNotRelease) && !errors.Is(err, update.ErrBusy) {
 		st := state.Load(home)
 		st.Update = &state.Update{CheckedAt: time.Now().UTC(), From: res.From, To: res.To, Updated: res.Updated}
 		if err != nil {
@@ -575,6 +579,7 @@ func runDaemon(ctx context.Context, home string) int {
 		Version:  version,
 		OS:       runtime.GOOS,
 		Replaced: serve.Replaced(exe),
+		Update:   serveUpdate(exe),
 		Log:      logger.Printf,
 		Flush:    func() { _ = detach.Start(exe, "flush") },
 	}); !errors.Is(err, serve.ErrReplaced) {
@@ -586,6 +591,25 @@ func runDaemon(ctx context.Context, home string) int {
 		}
 	}
 	return 1
+}
+
+// serveUpdate is what `mima serve` updates mima with when the room names a newer release (MIM-219, decision 0124): the
+// update flush runs, nil as for flush for a development build or MIMA_NO_AUTO_UPDATE.
+//
+// exe is the binary's path read when the daemon started: once an update swapped it, this process runs from mima.bak, and
+// the path it would find now is that one.
+func serveUpdate(exe string) func(ctx context.Context) (update.Result, error) {
+	if !autoUpdate() || exe == "" {
+		return nil
+	}
+	return func(ctx context.Context) (update.Result, error) {
+		uo, err := updateOptions()
+		if err != nil {
+			return update.Result{From: version}, err
+		}
+		uo.Exe = exe
+		return update.Run(ctx, uo)
+	}
 }
 
 // openServeLog opens ~/.mimamori/serve.log for appending, starting it over past 1 MB.

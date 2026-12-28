@@ -310,6 +310,11 @@ func selfUpdate(ctx context.Context, opts Options, lock *spool.Lock) {
 	ctx, cancel := context.WithTimeout(ctx, UpdateTimeout)
 	defer cancel()
 	res, err := opts.Update(ctx)
+	if errors.Is(err, update.ErrBusy) {
+		// `mima serve` or `mima update` is swapping the file (MIM-219, decision 0124): nothing was checked, so the next
+		// flush looks again.
+		return
+	}
 	st = state.Load(opts.Home)
 	st.Update = &state.Update{CheckedAt: now.UTC(), From: res.From, To: res.To, Updated: res.Updated}
 	switch {

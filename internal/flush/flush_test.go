@@ -511,6 +511,38 @@ func TestFlushUpdatesMimaDailyAndAtOnceBelowTheServersMinimum(t *testing.T) {
 	}
 }
 
+// MIM-219: another process holds the update lock: flush notes no check and no failure, and looks again at its next send.
+func TestFlushLeavesNoTraceWhenAnotherUpdateHoldsTheLock(t *testing.T) {
+	home := t.TempDir()
+	calls := 0
+	server := scopeAPI(t, `{"accepted":1}`)
+	_ = credentials.Save(home, credentials.Credentials{API: server.URL, Token: "mima_test", MachineID: "m1"})
+	opts := Options{
+		Home: home, Client: server.Client(), Clock: &fakeClock{now: t0}, Current: "0.1.6",
+		Update: func(context.Context) (update.Result, error) {
+			calls++
+			if calls == 1 {
+				return update.Result{From: "0.1.6"}, update.ErrBusy
+			}
+			return update.Result{From: "0.1.6", To: "0.1.6"}, nil
+		},
+	}
+	queue(t, home, t0, "evt_1")
+	if err := Run(context.Background(), opts); err != nil {
+		t.Fatal(err)
+	}
+	if st := state.Load(home); st.Update != nil {
+		t.Fatalf("a busy update left a note: %+v", st.Update)
+	}
+	queue(t, home, t0, "evt_2")
+	if err := Run(context.Background(), opts); err != nil {
+		t.Fatal(err)
+	}
+	if calls != 2 {
+		t.Fatalf("it did not look again at the next send: %d", calls)
+	}
+}
+
 // MIM-68: the server announces the latest release; flush updates at once below it, and then no more than every
 // update.RetryForced while still behind (GitHub may lag the announcement).
 func TestFlushUpdatesMimaAtOnceBelowTheLatestRelease(t *testing.T) {

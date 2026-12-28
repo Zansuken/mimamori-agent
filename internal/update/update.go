@@ -64,6 +64,9 @@ type Options struct {
 	// PublicKey verifies checksums.txt.sig, base64; PublicKey when empty.
 	PublicKey string
 	Client    *http.Client
+	// Home is the machine's home folder, where the update lock is kept (MIM-219, decision 0124): flush, `mima serve` and
+	// `mima update` never swap the file at the same time. Empty: no lock, as in a test of the download alone.
+	Home string
 	// RunVersion runs `<path> version` and returns what it printed; exec when nil.
 	RunVersion func(ctx context.Context, path string) (string, error)
 }
@@ -98,6 +101,17 @@ func Run(ctx context.Context, opts Options) (Result, error) {
 	if !ok {
 		return Result{From: opts.Current}, ErrNotRelease
 	}
+	if opts.Home != "" {
+		lock, err := TryLock(opts.Home, time.Now())
+		if err != nil {
+			return Result{From: current.String()}, err
+		}
+		defer lock.Release()
+	}
+	run := opts.RunVersion
+	if run == nil {
+		run = runVersion
+	}
 	base := strings.TrimRight(orDefault(opts.Releases, DefaultReleases), "/")
 	latest, err := latestVersion(ctx, opts.Client, base)
 	if err != nil && opts.Mirror != "" {
@@ -110,6 +124,14 @@ func Run(ctx context.Context, opts Options) (Result, error) {
 	res := Result{From: current.String(), To: latest.String()}
 	if !current.Less(latest) {
 		return res, nil
+	}
+	// Another process may have swapped the file since this one started: what is on disk is looked at, not what runs.
+	if opts.Home != "" {
+		if got, err := run(ctx, opts.Exe); err == nil {
+			if onDisk, ok := ParseVersion(strings.TrimPrefix(strings.TrimSpace(got), "mima ")); ok && !onDisk.Less(latest) {
+				return res, nil
+			}
+		}
 	}
 	tag := "v" + latest.String()
 	sums, err := get(ctx, opts.Client, base+"/download/"+tag+"/checksums.txt", 1<<20)
@@ -138,10 +160,6 @@ func Run(ctx context.Context, opts Options) (Result, error) {
 	bin, err := extract(archive, opts.OS)
 	if err != nil {
 		return res, err
-	}
-	run := opts.RunVersion
-	if run == nil {
-		run = runVersion
 	}
 	if err := Swap(ctx, opts.Exe, bin, "mima "+latest.String(), run); err != nil {
 		return res, err

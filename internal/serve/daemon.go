@@ -17,6 +17,7 @@ import (
 	"github.com/Zansuken/mimamori-agent/internal/folders"
 	"github.com/Zansuken/mimamori-agent/internal/gitfolders"
 	"github.com/Zansuken/mimamori-agent/internal/ship"
+	"github.com/Zansuken/mimamori-agent/internal/update"
 )
 
 // The reconnect delays: from a second, doubling, to five minutes; a connection that lasted StableAfter starts over.
@@ -84,10 +85,16 @@ type Options struct {
 	Gh func() (string, error)
 	// Agents asks the machine's agents what they are, until ctx ends (decision 0079).
 	Agents func(ctx context.Context) []drive.MachineAgent
+	// Update replaces mima with its latest release (update.Run), when the room names a newer one (MIM-219, decision
+	// 0124). Nil for a development build, or when the machine turned self-update off (MIMA_NO_AUTO_UPDATE).
+	Update func(ctx context.Context) (update.Result, error)
 	// Replaced tells whether mima's binary is not the one this daemon runs anymore (MIM-91). Nil: never.
 	Replaced func() bool
 	// Log says what happened, never with a token. Nil: nothing.
 	Log func(format string, args ...any)
+
+	// follow is Update's, made by Run.
+	follow *follower
 }
 
 var (
@@ -105,6 +112,7 @@ var (
 // them, and the next daemon marks those turns failed.
 func Run(ctx context.Context, opts Options) error {
 	opts = withDefaults(opts)
+	opts.follow = &follower{update: opts.Update, home: opts.Home, now: opts.Now, log: opts.Log, ctx: ctx, current: opts.Version}
 	home := opts.Home
 	threads, err := drive.Open(drive.Options{
 		Home:        home,
@@ -607,6 +615,8 @@ func session(ctx context.Context, opts Options, api, token string, threads *driv
 				scan.ask()
 			case command.Type == "agents-ask":
 				agents.ask()
+			case command.Type == "release":
+				opts.follow.offer(command.Release)
 			case command.Type == "links":
 				if err := SaveLinks(opts.Home, command.Links); err != nil {
 					opts.Log("could not keep the links: %v", err)
