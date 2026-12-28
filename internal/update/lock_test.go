@@ -1,6 +1,8 @@
 package update
 
 import (
+	"path/filepath"
+	"strings"
 	"context"
 	"errors"
 	"os"
@@ -106,5 +108,77 @@ func TestRunDoesNotSwapAgainWhenAnotherUpdateAlreadyInstalledTheRelease(t *testi
 	}
 	if _, err := os.Stat(f.exe + ".bak"); !errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("the same release was swapped in again: %v", err)
+	}
+}
+
+// A holder that works longer than LockStale keeps its lock: it touches it while it runs.
+func TestAHolderThatRunsLongerThanTheStaleDelayKeepsItsLock(t *testing.T) {
+	defer func(was time.Duration) { lockRefresh = was }(lockRefresh)
+	lockRefresh = 5 * time.Millisecond
+	home := t.TempDir()
+	held, err := TryLock(home, time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	// The clock jumped (a laptop that slept), or the work took long: its last touch looks older than LockStale.
+	age(t, home, LockStale+time.Minute)
+	deadline := time.Now().Add(10 * time.Second)
+	for {
+		info, err := os.Stat(LockPath(home))
+		if err == nil && time.Since(info.ModTime()) < LockStale {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("the holder never touched its lock")
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	if _, err := TryLock(home, time.Now()); !errors.Is(err, ErrBusy) {
+		t.Fatalf("a lock whose holder is alive was taken: %v", err)
+	}
+	held.Release()
+	if _, err := os.Stat(LockPath(home)); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("the lock stays after its release: %v", err)
+	}
+	// And once released, nothing touches the file again.
+	time.Sleep(30 * time.Millisecond)
+	if _, err := os.Stat(LockPath(home)); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("a released lock came back: %v", err)
+	}
+}
+
+// A backup that can't be removed (on Windows, a daemon still runs from it) is found before the download, and said.
+func TestRunSaysWhenTheBackupCannotBeRemovedBeforeDownloading(t *testing.T) {
+	f := setup(t, "linux", "mima 0.2.0", nil)
+	f.opts.Home = t.TempDir()
+	// A folder with a file in it can't be removed as a file: it stands for a backup that is in use.
+	if err := os.MkdirAll(filepath.Join(f.exe+".bak", "held"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	res, err := Run(context.Background(), f.opts)
+	if !errors.Is(err, ErrBackupInUse) || res.Updated {
+		t.Fatalf("Run = %+v, %v", res, err)
+	}
+	for _, fetched := range f.rel.fetched {
+		if strings.Contains(fetched, "/download/") {
+			t.Fatalf("it downloaded before finding the backup in use: %v", f.rel.fetched)
+		}
+	}
+	if got := content(t, f.exe); got != "mima 0.1.6" {
+		t.Fatalf("exe = %q", got)
+	}
+}
+
+func TestRunRemovesAnOldBackupBeforeDownloadingAndUpdates(t *testing.T) {
+	f := setup(t, "linux", "mima 0.2.0", nil)
+	f.opts.Home = t.TempDir()
+	if err := os.WriteFile(f.exe+".bak", []byte("mima 0.1.0"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if res, err := Run(context.Background(), f.opts); err != nil || !res.Updated {
+		t.Fatalf("Run = %+v, %v", res, err)
+	}
+	if got := content(t, f.exe+".bak"); got != "mima 0.1.6" {
+		t.Fatalf("backup = %q", got)
 	}
 }

@@ -12,6 +12,10 @@ What each `mima` release changes in what leaves the machine, and how it behaves.
   - Two updates never swap the file at the same time: `mima flush`, `mima serve` and `mima update` share a lock
     (`update.lock`, in `~/.mimamori`), and one that finds it held tries again later. A lock left by a process that died
     ends after 2 minutes.
+  - The holder of the lock keeps it fresh while it works, so a slow update is never taken over; `mima update` gives up
+    after 3 minutes. If the release isn't published yet or the update fails, `mima serve` tries again by itself every
+    10 minutes. Where the previous version's backup can't be removed (on Windows, while the daemon runs from it), the
+    update says so before downloading anything.
   - A `mima` older than 0.1.35 is sent nothing new. Nothing new leaves your machine: the message comes to it, and it
     downloads from GitHub, or Mimamori's copy, as before.
 

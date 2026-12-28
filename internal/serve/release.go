@@ -40,6 +40,8 @@ type follower struct {
 	home   string
 	now    func() time.Time
 	log    func(format string, args ...any)
+	// after runs fn once d has passed (time.AfterFunc); a test replaces it.
+	after func(d time.Duration, fn func())
 	// ctx is the daemon's, not a connection's: an update must not end with a channel that was lost.
 	ctx     context.Context
 	current string
@@ -47,6 +49,9 @@ type follower struct {
 	mu      sync.Mutex
 	running bool
 	last    time.Time
+	// told is the release the room named last, which a retry goes after; retrying says one is already waiting.
+	told     string
+	retrying bool
 }
 
 // offer is called when the room names a release. It starts an update, off the channel's loop, unless this mima is at that
@@ -55,6 +60,13 @@ func (f *follower) offer(version string) {
 	if f.update == nil {
 		return
 	}
+	f.mu.Lock()
+	f.told = version
+	f.mu.Unlock()
+	f.try(version)
+}
+
+func (f *follower) try(version string) {
 	f.mu.Lock()
 	if !update.Older(f.current, version) {
 		f.mu.Unlock()
@@ -79,13 +91,26 @@ func (f *follower) run(at time.Time) {
 	if res.Updated {
 		// This process still runs the old file until it starts again: it asks for no more.
 		f.current = res.To
+	} else if err == nil && res.To != "" && !update.Older(res.To, f.told) {
+		// Another process had installed it already: nothing to wait for.
+		f.current = f.told
 	}
-	if errors.Is(err, update.ErrBusy) {
+	busy := errors.Is(err, update.ErrBusy)
+	if busy {
 		// Another process is swapping the file: nothing was tried, the next message looks again.
 		f.last = time.Time{}
 	}
+	again := update.Older(f.current, f.told) && !f.retrying && f.ctx.Err() == nil
+	if again {
+		f.retrying = true
+	}
 	f.mu.Unlock()
-	if errors.Is(err, update.ErrBusy) {
+	// The release may be named before its files are published, or the file busy: the daemon goes on by itself, not at the
+	// room's next message, which is half an hour away.
+	if again {
+		f.after(update.RetryForced, f.retry)
+	}
+	if busy {
 		f.log("update: another update is running")
 		return
 	}
@@ -93,9 +118,24 @@ func (f *follower) run(at time.Time) {
 	st.Update = &state.Update{CheckedAt: at.UTC(), From: res.From, To: res.To, Updated: res.Updated}
 	if err != nil {
 		st.Update.Error = err.Error()
-		f.log("update to %s failed: %v", res.To, err)
+		if res.To != "" {
+			f.log("update to %s failed: %v", res.To, err)
+		} else {
+			f.log("update failed: %v", err)
+		}
 	} else if res.Updated {
 		f.log("updated from %s to %s: starting again between turns", res.From, res.To)
 	}
 	_ = state.Save(f.home, st)
 }
+
+// retry is the daemon's own second look at the release it was last told.
+func (f *follower) retry() {
+	f.mu.Lock()
+	f.retrying = false
+	version := f.told
+	f.mu.Unlock()
+	f.try(version)
+}
+
+func afterFunc(d time.Duration, fn func()) { time.AfterFunc(d, fn) }

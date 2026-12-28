@@ -19,9 +19,37 @@ const LockStale = 2 * time.Minute
 // ErrBusy: another update, from flush, `mima serve` or `mima update`, holds the lock (MIM-219, decision 0124).
 var ErrBusy = errors.New("another update is running")
 
+// lockRefresh is how often a holder touches its lock while it works: staleness is judged on the last touch, so a holder
+// that runs longer than LockStale (a manual `mima update` has no other bound) keeps it, and one that died loses it.
+var lockRefresh = 30 * time.Second
+
 // Lock is a process's hold on the swap of mima's file.
 type Lock struct {
 	path, token string
+	stop        chan struct{}
+	done        chan struct{}
+}
+
+// keepAlive touches the lock's file until Release.
+func (l *Lock) keepAlive() {
+	defer close(l.done)
+	ticker := time.NewTicker(lockRefresh)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-l.stop:
+			return
+		case now := <-ticker.C:
+			if l.mine() {
+				_ = os.Chtimes(l.path, now, now)
+			}
+		}
+	}
+}
+
+func (l *Lock) mine() bool {
+	raw, err := os.ReadFile(l.path)
+	return err == nil && strings.TrimSpace(string(raw)) == l.token
 }
 
 // LockPath is where the lock lives: in mima's own folder.
@@ -45,7 +73,9 @@ func TryLock(home string, now time.Time) (*Lock, error) {
 				_ = os.Remove(path)
 				return nil, werr
 			}
-			return &Lock{path: path, token: token}, nil
+			l := &Lock{path: path, token: token, stop: make(chan struct{}), done: make(chan struct{})}
+			go l.keepAlive()
+			return l, nil
 		}
 		if !errors.Is(err, os.ErrExist) {
 			return nil, err
@@ -70,7 +100,13 @@ func (l *Lock) Release() {
 	if l == nil {
 		return
 	}
-	if raw, err := os.ReadFile(l.path); err == nil && strings.TrimSpace(string(raw)) == l.token {
+	select {
+	case <-l.stop:
+	default:
+		close(l.stop)
+	}
+	<-l.done
+	if l.mine() {
 		_ = os.Remove(l.path)
 	}
 }

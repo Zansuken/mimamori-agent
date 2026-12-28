@@ -88,6 +88,8 @@ type Options struct {
 	// Update replaces mima with its latest release (update.Run), when the room names a newer one (MIM-219, decision
 	// 0124). Nil for a development build, or when the machine turned self-update off (MIMA_NO_AUTO_UPDATE).
 	Update func(ctx context.Context) (update.Result, error)
+	// After runs a function once a delay has passed, for the update's own retry (time.AfterFunc); a seam for the tests.
+	After func(d time.Duration, fn func())
 	// Replaced tells whether mima's binary is not the one this daemon runs anymore (MIM-91). Nil: never.
 	Replaced func() bool
 	// Log says what happened, never with a token. Nil: nothing.
@@ -112,7 +114,11 @@ var (
 // them, and the next daemon marks those turns failed.
 func Run(ctx context.Context, opts Options) error {
 	opts = withDefaults(opts)
-	opts.follow = &follower{update: opts.Update, home: opts.Home, now: opts.Now, log: opts.Log, ctx: ctx, current: opts.Version}
+	after := opts.After
+	if after == nil {
+		after = afterFunc
+	}
+	opts.follow = &follower{update: opts.Update, home: opts.Home, now: opts.Now, log: opts.Log, after: after, ctx: ctx, current: opts.Version}
 	home := opts.Home
 	threads, err := drive.Open(drive.Options{
 		Home:        home,

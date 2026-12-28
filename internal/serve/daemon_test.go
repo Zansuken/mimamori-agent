@@ -103,6 +103,7 @@ type harness struct {
 	replaced func() bool
 	// update stands for the option of the same name; version is the daemon's own, "0.1.6" when empty.
 	update  func(ctx context.Context) (update.Result, error)
+	after   func(d time.Duration, fn func())
 	version string
 	// log takes what the daemon says.
 	log func(line string)
@@ -205,6 +206,7 @@ func (h *harness) run() error {
 		Home:    h.home,
 		Version: version,
 		Update:  h.update,
+		After:   h.after,
 		OS:      "linux",
 		Pi:      h.pi,
 		Gh:      gh,

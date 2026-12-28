@@ -440,6 +440,9 @@ func runUpdate() int {
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
 	defer stop()
+	// Bounded like the daemon's and flush's, so the update lock is never held for long by a stuck download (decision 0124).
+	ctx, cancel := context.WithTimeout(ctx, 3*time.Minute)
+	defer cancel()
 	res, err := update.Run(ctx, opts)
 	if home, herr := os.UserHomeDir(); herr == nil && !errors.Is(err, update.ErrNotRelease) && !errors.Is(err, update.ErrBusy) {
 		st := state.Load(home)

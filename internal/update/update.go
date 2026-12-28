@@ -78,6 +78,10 @@ type Result struct {
 	Updated bool
 }
 
+// ErrBackupInUse: the previous version's backup can't be removed, as when a daemon still runs from it (Windows). It is
+// found before anything is downloaded; the daemon starts again between turns (decision 0074) and frees it.
+var ErrBackupInUse = errors.New("the previous mima, kept as a backup, is still in use: update after it stops")
+
 // ErrNotRelease: a development build (`mima dev`) never updates itself.
 var ErrNotRelease = errors.New("not a release build")
 
@@ -132,6 +136,11 @@ func Run(ctx context.Context, opts Options) (Result, error) {
 				return res, nil
 			}
 		}
+	}
+	// The swap removes the last backup first. On Windows that fails while a daemon still runs from it (decision 0074): found
+	// now, not after a download of the whole archive.
+	if err := os.Remove(opts.Exe + ".bak"); err != nil && !errors.Is(err, os.ErrNotExist) {
+		return res, ErrBackupInUse
 	}
 	tag := "v" + latest.String()
 	sums, err := get(ctx, opts.Client, base+"/download/"+tag+"/checksums.txt", 1<<20)

@@ -3,6 +3,9 @@ package serve
 import (
 	"context"
 	"errors"
+	"slices"
+	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -166,5 +169,99 @@ func TestAnUpdateHeldByAnotherProcessLeavesNoNoteAndIsTriedAgain(t *testing.T) {
 	}()
 	if err := h.run(); err != nil {
 		t.Fatal(err)
+	}
+}
+
+// The room's next message is half an hour away: a try that failed, or found the release not published yet, is made again
+// by the daemon after update.RetryForced, with the release it was last told, until it works.
+func TestTheDaemonTriesAgainByItselfUntilTheReleaseIsInstalled(t *testing.T) {
+	var calls atomic.Int32
+	h, conn := releaseHarness(t, "0.1.30", func(context.Context) (update.Result, error) {
+		switch calls.Add(1) {
+		case 1:
+			// GitHub's latest still points at the old tag: nothing newer found.
+			return update.Result{From: "0.1.30", To: "0.1.30"}, nil
+		case 2:
+			return update.Result{From: "0.1.30"}, errors.New("checksums.txt: 404")
+		}
+		return update.Result{From: "0.1.30", To: "0.1.35", Updated: true}, nil
+	})
+	now := time.Now()
+	h.now = func() time.Time { return now }
+	var mu sync.Mutex
+	var waits []time.Duration
+	var next []func()
+	h.after = func(d time.Duration, fn func()) {
+		mu.Lock()
+		defer mu.Unlock()
+		waits = append(waits, d)
+		next = append(next, fn)
+	}
+	scheduled := func(n int) func() bool {
+		return func() bool { mu.Lock(); defer mu.Unlock(); return len(next) == n }
+	}
+	fire := func() {
+		mu.Lock()
+		fn := next[len(next)-1]
+		mu.Unlock()
+		now = now.Add(update.RetryForced)
+		fn()
+	}
+	go func() {
+		h.waitFor(func() bool { return countPrefix(conn.wrote(), `{"type":"hello"`) == 1 })
+		conn.reads <- readResult{text: `{"type":"release","version":"0.1.35"}`}
+		h.waitFor(scheduled(1))
+		fire()
+		h.waitFor(func() bool { return calls.Load() == 2 })
+		h.waitFor(scheduled(2))
+		fire()
+		h.waitFor(func() bool { u := state.Load(h.home).Update; return calls.Load() == 3 && u != nil && u.Updated })
+		// Installed: nothing waits for it anymore.
+		time.Sleep(50 * time.Millisecond)
+		mu.Lock()
+		if len(next) != 2 {
+			t.Errorf("%d retries scheduled, want 2", len(next))
+		}
+		for _, d := range waits {
+			if d != update.RetryForced {
+				t.Errorf("retry after %v", d)
+			}
+		}
+		mu.Unlock()
+		conn.reads <- readResult{err: errors.New("network gone")}
+	}()
+	if err := h.run(); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestAFailedUpdateWithNoReleaseNumberLogsNoEmptyVersion(t *testing.T) {
+	var lines []string
+	var mu sync.Mutex
+	var calls atomic.Int32
+	h, conn := releaseHarness(t, "0.1.30", func(context.Context) (update.Result, error) {
+		calls.Add(1)
+		return update.Result{From: "0.1.30"}, errors.New("no latest release (404)")
+	})
+	h.after = func(time.Duration, func()) {}
+	h.log = func(line string) { mu.Lock(); lines = append(lines, line); mu.Unlock() }
+	go func() {
+		h.waitFor(func() bool { return countPrefix(conn.wrote(), `{"type":"hello"`) == 1 })
+		conn.reads <- readResult{text: `{"type":"release","version":"0.1.35"}`}
+		h.waitFor(func() bool { u := state.Load(h.home).Update; return calls.Load() == 1 && u != nil && u.Error != "" })
+		conn.reads <- readResult{err: errors.New("network gone")}
+	}()
+	if err := h.run(); err != nil {
+		t.Fatal(err)
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	for _, line := range lines {
+		if strings.Contains(line, "update to  failed") || strings.Contains(line, "  ") {
+			t.Errorf("log line %q", line)
+		}
+	}
+	if !slices.Contains(lines, "update failed: no latest release (404)") {
+		t.Errorf("lines = %q", lines)
 	}
 }
