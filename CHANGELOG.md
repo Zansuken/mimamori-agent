@@ -2,7 +2,7 @@
 
 What each `mima` release changes in what leaves the machine, and how it behaves.
 
-## 0.1.35
+## 0.1.35 (2026-12-28)
 
 - **A lead may give a helper a short name when it starts it (MIM-220, decision 0126).** The `start_helper` tool takes an
   optional `name`, on one line and 60 characters at most, which becomes the helper's title in Mimamori in place of the
