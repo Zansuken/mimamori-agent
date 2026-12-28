@@ -154,8 +154,18 @@ func (o Own) Only() []string {
 	return only
 }
 
-// Added reads how `git add -A` with Rest ended. Git answers 1, having added everything else, when a rule of the
-// repository ignores the folder: it takes the exclusion for a request to add it.
+// Add is `git add -A` for everything in the repository but the folder: the command it always was when the folder is not
+// held. When it is, Added reads how it ended, and the member's add.ignoreErrors is turned off under both its spellings:
+// with it, Git also answers 1 after going on past a file it could not add.
+func (o Own) Add() []string {
+	if !o.Held() {
+		return []string{"add", "-A"}
+	}
+	return append([]string{"-c", "add.ignoreErrors=false", "-c", "add.ignore-errors=false", "add", "-A"}, o.Rest()...)
+}
+
+// Added reads how the command of Add ended. Git answers 1, having added everything else, when a rule of the repository
+// ignores the folder: it takes the exclusion for a request to add it. Any file it can't add ends it with 128.
 func (o Own) Added(err error) error {
 	var exit *exec.ExitError
 	if o.Held() && errors.As(err, &exit) && exit.ExitCode() == 1 {
@@ -166,7 +176,7 @@ func (o Own) Added(err error) error {
 
 // add is `git add -A` in an index of mima's own, without the folder.
 func (o Own) add(ctx context.Context, root string, env, options []string) error {
-	cmd := git(ctx, root, env, append(append(slices.Clone(options), "add", "-A"), o.Rest()...)...)
+	cmd := git(ctx, root, env, append(slices.Clone(options), o.Add()...)...)
 	var stderr bytes.Buffer
 	cmd.Stderr = &stderr
 	err := o.Added(cmd.Run())

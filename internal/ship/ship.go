@@ -160,7 +160,7 @@ func commit(ctx context.Context, dir, folder, message string, options ...string)
 		// `git add` would take the conflict markers for the answer.
 		return "", &Failure{CommitRefused, "These files still have conflicts:\n" + files}
 	}
-	if _, said, err := git(ctx, dir, "", append([]string{"add", "-A"}, own.Rest()...)...); own.Added(err) != nil {
+	if _, said, err := git(ctx, dir, "", own.Add()...); own.Added(err) != nil {
 		return "", failed(ctx, said, err)
 	}
 	_, said, err = git(ctx, dir, "", "diff", "--cached", "--quiet")

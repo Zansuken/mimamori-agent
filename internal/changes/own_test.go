@@ -411,3 +411,35 @@ func TestRestoreRefusesATreeThatNeedsOwnFoldersPlace(t *testing.T) {
 	r.has(map[string]string{"home/.mimamori/credentials.json": falseToken + "\n", "home/notes.txt": "notes\n", "work.txt": "newer\n"})
 	r.noToken()
 }
+
+// The member's Git goes on past a file it can't add (add.ignoreErrors, under either spelling) and answers 1, as it does
+// for an ignored folder: mima's add must not take a part of the work for all of it. An empty repository in the way can't
+// be added on any system.
+func TestOwnFolderWithAFileThatCannotBeAdded(t *testing.T) {
+	for _, key := range []string{"add.ignoreErrors", "add.ignore-errors"} {
+		t.Run(key, func(t *testing.T) {
+			r, own := homeInGit(t)
+			r.git("config", key, "true")
+			r.write("new.txt", "new\n")
+			r.git("init", "-q", filepath.Join(r.dir, "broken"))
+			if tree, err := Snapshot(context.Background(), r.dir, own, ""); err == nil {
+				t.Errorf("a snapshot of a part of the work: %q", r.names(tree))
+			}
+			if _, err := Compare(context.Background(), r.dir, own, "HEAD", &mask.Masker{}); err == nil {
+				t.Error("a diff of a part of the work")
+			}
+			if _, err := Restore(context.Background(), r.dir, own, backRef, "HEAD^{tree}"); err == nil {
+				t.Error("going back with a part of the work kept")
+			}
+			r.has(map[string]string{"new.txt": "new\n"})
+			// An ignored folder still passes with that setting.
+			if err := os.RemoveAll(filepath.Join(r.dir, "broken")); err != nil {
+				t.Fatal(err)
+			}
+			r.write(".gitignore", ".mimamori/\n")
+			if tree, err := Snapshot(context.Background(), r.dir, own, ""); err != nil || !strings.Contains(r.names(tree), "new.txt") {
+				t.Errorf("an ignored folder: %v", err)
+			}
+		})
+	}
+}

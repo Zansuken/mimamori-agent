@@ -167,3 +167,35 @@ func TestCommitInAWorktreeInsideOwnFolder(t *testing.T) {
 		t.Errorf("the commit has %q", got)
 	}
 }
+
+// The member's Git goes on past a file it can't add (add.ignoreErrors, under either spelling) and answers 1, as it does
+// for an ignored folder: mima must not commit a part of the work as if it were all. An empty repository in the way can't
+// be added on any system.
+func TestCommitFailsOnAFileThatCannotBeAdded(t *testing.T) {
+	ctx := context.Background()
+	for _, key := range []string{"add.ignoreErrors", "add.ignore-errors"} {
+		t.Run(key, func(t *testing.T) {
+			p, own := homePlace(t)
+			p.git(p.dir, "config", key, "true")
+			p.write("a.txt", "two\n")
+			p.git(p.dir, "init", "-q", filepath.Join(p.dir, "broken"))
+			head := p.git(p.dir, "rev-parse", "HEAD")
+			if _, failure := Commit(ctx, p.dir, own, "Fix it"); failure == nil || failure.Code != Failed {
+				t.Errorf("failure %+v", failure)
+			}
+			if got := p.git(p.dir, "rev-parse", "HEAD"); got != head {
+				t.Error("a part of the work was committed")
+			}
+			// An ignored folder still passes with that setting.
+			if err := os.RemoveAll(filepath.Join(p.dir, "broken")); err != nil {
+				t.Fatal(err)
+			}
+			p.put(".gitignore", ".mimamori/\n")
+			hash, failure := Commit(ctx, p.dir, own, "Fix it")
+			ok(t, failure)
+			if got := p.git(p.dir, "show", "--format=", "--name-only", hash); !strings.Contains(got, "a.txt") {
+				t.Errorf("the commit has %q", got)
+			}
+		})
+	}
+}
