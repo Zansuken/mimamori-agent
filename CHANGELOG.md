@@ -37,7 +37,8 @@ What each `mima` release changes in what leaves the machine, and how it behaves.
   - **Going back to a message no longer deletes or writes over files through a junction, wherever it leads.** When putting
     the files back would need to, they stay as they are and the thread says that they were not put back.
   - **Cleaning up a worktree no longer empties the folders its junctions lead to.** Git did, for a junction your repository
-    ignores, such as a `node_modules` shared with your main folder. The junction goes, what it leads to stays.
+    ignores, such as a `node_modules` shared with your main folder. The junction goes, what it leads to stays. A worktree
+    that changed while it waited to be removed, or that Git would refuse to remove, keeps its junctions.
   - On every system, `~/.mimamori` alone no longer counts as work that is not committed, in a home folder kept in Git too.
   - macOS and Linux don't change otherwise: Git keeps a link as a link there. Nothing new leaves your machine.
 

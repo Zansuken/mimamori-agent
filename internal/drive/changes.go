@@ -436,7 +436,7 @@ func (m *Manager) tidy(id string, st state) bool {
 	// The daemon's stop ends this wait, never a removal.
 	turn, leave := context.WithTimeout(m.ctx, removeWait)
 	defer leave()
-	if err := changes.RemoveWorktree(turn, st.Dir, gitTime); err != nil {
+	if err := changes.RemoveWorktree(turn, st.Dir, credentials.Dir(m.opts.Home), gitTime); err != nil {
 		m.opts.Log("thread %s: its worktree could not be removed: %v", id, err)
 		return false
 	}

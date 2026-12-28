@@ -42,11 +42,12 @@ func commonDir(ctx context.Context, dir string) (string, error) {
 	return strings.TrimSpace(common), err
 }
 
-// RemoveWorktree removes the worktree at dir, never by force; its branch stays, and so does what its links lead to. The
-// caller found it Settled, or Clean. Those of one repository go one after the other: Git fails a removal that meets
-// another's half-removed one. ctx bounds the wait for its turn, within the removal itself, which ctx never cuts short:
-// half removed, it would look like unsaved work.
-func RemoveWorktree(ctx context.Context, dir string, within time.Duration) error {
+// RemoveWorktree removes the worktree at dir, never by force; its branch stays, and so does what its links lead to: Git's
+// own removal empties it, so they go first, each alone. That own, mima's own folder, is behind one is no change. Those of
+// one repository go one after the other: Git fails a removal that meets another's half-removed one. ctx bounds the wait for
+// its turn; within bounds the last look and then Git's removal, each, which ctx never cuts short: half removed, it would
+// look like unsaved work.
+func RemoveWorktree(ctx context.Context, dir, own string, within time.Duration) error {
 	common, err := commonDir(ctx, dir)
 	if err != nil {
 		return err
@@ -56,11 +57,24 @@ func RemoveWorktree(ctx context.Context, dir string, within time.Duration) error
 		return err
 	}
 	defer done()
-	removing, cancel := context.WithTimeout(context.WithoutCancel(ctx), within)
-	defer cancel()
-	if err := unlink(dir); err != nil {
+	links, err := linksIn(dir)
+	if err != nil {
 		return err
 	}
+	if len(links) > 0 {
+		// It may have changed while it waited.
+		looking, cancel := context.WithTimeout(context.WithoutCancel(ctx), within)
+		defer cancel()
+		if err := removable(looking, dir, own, links); err != nil {
+			return err
+		}
+		if err := unlink(dir, links); err != nil {
+			return err
+		}
+	}
+	// Its time starts here: the links of a large node_modules take some.
+	removing, cancel := context.WithTimeout(context.WithoutCancel(ctx), within)
+	defer cancel()
 	// From the repository: a folder that is some process's own can't be removed on Windows.
 	_, err = output(removing, common, nil, "worktree", "remove", dir)
 	return err

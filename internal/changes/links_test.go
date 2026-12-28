@@ -391,6 +391,9 @@ func TestRemovingAWorktreeLeavesWhatItsLinksLeadTo(t *testing.T) {
 	elsewhere := repository{t, t.TempDir()}
 	elsewhere.write("deep/more.txt", "elsewhere\n")
 	r.write(".git/info/exclude", "/ignored*\n")
+	// A submodule whose files were never fetched doesn't keep Git from it.
+	r.git("update-index", "--add", "--cacheinfo", "160000,"+r.git("rev-parse", "HEAD")+",sub")
+	r.git("commit", "-q", "-m", "sub")
 	tree := filepath.Join(own, "worktrees", "0b9d6c1e")
 	r.git("worktree", "add", "-q", "-b", "mimamori/0b9d6c1e", tree)
 	w := repository{t, tree}
@@ -402,7 +405,7 @@ func TestRemovingAWorktreeLeavesWhatItsLinksLeadTo(t *testing.T) {
 	if !Settled(ctx, tree, own, "main") {
 		t.Fatal("the worktree holds work")
 	}
-	if err := RemoveWorktree(ctx, tree, time.Minute); err != nil {
+	if err := RemoveWorktree(ctx, tree, own, time.Minute); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := os.Lstat(tree); !errors.Is(err, os.ErrNotExist) {
@@ -410,4 +413,72 @@ func TestRemovingAWorktreeLeavesWhatItsLinksLeadTo(t *testing.T) {
 	}
 	elsewhere.has(map[string]string{"deep/more.txt": "elsewhere\n"})
 	intact(t, own)
+}
+
+// A worktree that Git would not remove keeps its links: one that changed while it waited for its turn, or that was never
+// Git's to remove.
+func TestAWorktreeThatStaysKeepsItsLinks(t *testing.T) {
+	cases := map[string]func(r, w repository){
+		"a new file":     func(_, w repository) { w.write("late.txt", "late\n") },
+		"a changed file": func(_, w repository) { w.write("notes.txt", "late\n") },
+		"a staged file": func(_, w repository) {
+			w.write("late.txt", "late\n")
+			w.git("add", "late.txt")
+		},
+		"a lock": func(r, w repository) { r.git("worktree", "lock", w.dir) },
+		"a submodule": func(_, w repository) {
+			w.git("init", "-q", "sub")
+			sub := repository{w.t, filepath.Join(w.dir, "sub")}
+			sub.write("theirs.txt", "theirs\n")
+			sub.commit("init")
+			w.commit("sub")
+		},
+	}
+	if walksLinks {
+		cases["a file Git follows behind a link"] = func(_, w repository) {
+			w.git("add", "-f", "ignored/elsewhere/more.txt")
+			w.git("commit", "-q", "-m", "behind")
+		}
+	}
+	for name, late := range cases {
+		t.Run(name, func(t *testing.T) {
+			r, own := projectAndHome(t)
+			elsewhere := repository{t, t.TempDir()}
+			elsewhere.write("more.txt", "elsewhere\n")
+			r.write(".git/info/exclude", "/ignored\n")
+			tree := filepath.Join(own, "worktrees", "0b9d6c1e")
+			r.git("worktree", "add", "-q", "-b", "mimamori/0b9d6c1e", tree)
+			w := repository{t, tree}
+			w.link(elsewhere.dir, "ignored/elsewhere")
+			common, err := commonDir(t.Context(), tree)
+			if err != nil {
+				t.Fatal(err)
+			}
+			done, err := removals.take(t.Context(), common)
+			if err != nil {
+				t.Fatal(err)
+			}
+			ended := make(chan error, 1)
+			go func() { ended <- RemoveWorktree(context.Background(), tree, own, time.Minute) }()
+			late(r, w)
+			done()
+			err = <-ended
+			if err == nil || walksLinks && (strings.Contains(err.Error(), "late") || strings.Contains(err.Error(), "elsewhere")) {
+				t.Errorf("got %v", err)
+			}
+			if behind := name == "a file Git follows behind a link"; behind != errors.Is(err, errFollowed) {
+				t.Errorf("the reason is %v", err)
+			} else if behind && !Clean(t.Context(), tree, own) {
+				t.Error("the worktree looks changed")
+			}
+			if link, err := walkedInto(filepath.Join(tree, "ignored", "elsewhere")); link != walksLinks || err != nil {
+				t.Errorf("its link: %v %v", link, err)
+			}
+			w.has(map[string]string{"ignored/elsewhere/more.txt": "elsewhere\n"})
+			elsewhere.has(map[string]string{"more.txt": "elsewhere\n"})
+			if name == "a new file" {
+				w.has(map[string]string{"late.txt": "late\n"})
+			}
+		})
+	}
 }

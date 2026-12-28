@@ -23,6 +23,8 @@ var (
 	// errLinked is a tree that can't be gone back to without writing or removing something through a link.
 	errLinked   = errors.New("a link to another folder is in the way")
 	errUnlinked = errors.New("a link in the worktree could not be removed")
+	errKept     = errors.New("it changed, or git would not remove it as it is")
+	errFollowed = errors.New("git follows a file behind one of its links")
 )
 
 // Linked adds the places of the folder that a link in the repository makes. run runs Git at the repository's top: its
@@ -173,13 +175,13 @@ func clean(ctx context.Context, dir, folder string, run func(dir string, args ..
 	return err == nil && status == ""
 }
 
-// unlink removes the links Git would walk into from the worktree at dir, and nothing of what they lead to: Git's own
-// removal of a worktree empties it.
-func unlink(dir string) error {
+// linksIn are the links Git would walk into in the worktree at dir, by their paths in it, with forward slashes.
+func linksIn(dir string) ([]string, error) {
 	if !walksLinks {
-		return nil
+		return nil, nil
 	}
-	return filepath.WalkDir(dir, func(at string, entry fs.DirEntry, err error) error {
+	var links []string
+	err := filepath.WalkDir(dir, func(at string, entry fs.DirEntry, err error) error {
 		if err != nil {
 			return errUnlinked
 		}
@@ -190,9 +192,62 @@ func unlink(dir string) error {
 		if err == nil && !link {
 			return nil
 		}
-		if err != nil || at == dir || os.Remove(at) != nil {
+		name, failed := filepath.Rel(dir, at)
+		if err != nil || failed != nil || at == dir {
 			return errUnlinked
 		}
+		links = append(links, filepath.ToSlash(name))
 		return nil
 	})
+	return links, err
+}
+
+// removable refuses a worktree that Git would not remove once its links are gone: it would stay without them. Git wants no
+// change and nothing new, no lock, and no submodule with its files. A file it follows behind a link would go with the link.
+func removable(ctx context.Context, dir, own string, links []string) error {
+	if !Clean(ctx, dir, own) {
+		return errKept
+	}
+	its, err := output(ctx, dir, nil, "rev-parse", "--path-format=absolute", "--git-dir")
+	if err != nil {
+		return errKept
+	}
+	for _, name := range []string{"locked", "modules"} {
+		if _, err := os.Lstat(filepath.Join(strings.TrimSpace(its), name)); !errors.Is(err, fs.ErrNotExist) {
+			return errKept
+		}
+	}
+	followed, err := output(ctx, dir, nil, "ls-files", "-z", "--stage")
+	if err != nil {
+		return errKept
+	}
+	behind := map[string]bool{}
+	for _, link := range links {
+		behind[strings.ToLower(link)] = true
+	}
+	for _, entry := range split(followed) {
+		about, name, _ := strings.Cut(entry, "\t")
+		if strings.HasPrefix(about, "160000 ") {
+			// One whose files were never fetched is no matter.
+			if _, err := os.Lstat(filepath.Join(dir, filepath.FromSlash(name), ".git")); !errors.Is(err, fs.ErrNotExist) {
+				return errKept
+			}
+		}
+		for at := strings.ToLower(name); at != "."; at = path.Dir(at) {
+			if behind[at] {
+				return errFollowed
+			}
+		}
+	}
+	return nil
+}
+
+// unlink removes these links of the worktree at dir, and nothing of what they lead to.
+func unlink(dir string, links []string) error {
+	for _, link := range links {
+		if os.Remove(filepath.Join(dir, filepath.FromSlash(link))) != nil {
+			return errUnlinked
+		}
+	}
+	return nil
 }

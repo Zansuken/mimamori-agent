@@ -25,7 +25,7 @@ func TestManyWorktreesOfOneRepositoryAreRemovedAtOnce(t *testing.T) {
 	errs := make([]error, len(trees))
 	var all sync.WaitGroup
 	for i, tree := range trees {
-		all.Go(func() { errs[i] = RemoveWorktree(t.Context(), tree, time.Minute) })
+		all.Go(func() { errs[i] = RemoveWorktree(t.Context(), tree, "", time.Minute) })
 	}
 	all.Wait()
 	for i, err := range errs {
@@ -58,14 +58,14 @@ func TestARemovalWaitsForItsTurnOnlySoLong(t *testing.T) {
 	}
 	brief, cancel := context.WithTimeout(t.Context(), 2*time.Second)
 	defer cancel()
-	if err := RemoveWorktree(brief, trees[0], time.Minute); !errors.Is(err, context.DeadlineExceeded) {
+	if err := RemoveWorktree(brief, trees[0], "", time.Minute); !errors.Is(err, context.DeadlineExceeded) {
 		t.Errorf("the one behind: %v", err)
 	}
-	if err := RemoveWorktree(t.Context(), trees[1], time.Minute); err != nil {
+	if err := RemoveWorktree(t.Context(), trees[1], "", time.Minute); err != nil {
 		t.Errorf("another repository's: %v", err)
 	}
 	done()
-	if err := RemoveWorktree(t.Context(), trees[0], time.Minute); err != nil {
+	if err := RemoveWorktree(t.Context(), trees[0], "", time.Minute); err != nil {
 		t.Errorf("once its turn came: %v", err)
 	}
 }
