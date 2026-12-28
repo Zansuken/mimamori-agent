@@ -2,7 +2,7 @@
 
 What each `mima` release changes in what leaves the machine, and how it behaves.
 
-## 0.1.34
+## 0.1.34 (2026-12-28)
 
 - **On Windows, a `node.exe` in a project no longer runs in place of Node (MIM-216, decision 0066).** An agent installed by
   npm is a script (`pi.cmd`, `codex.cmd`) that starts `node` by its name alone, and Windows looked in the current folder
