@@ -124,7 +124,7 @@ func openCodeSays(ctx context.Context, path, dir string, env []string, args ...s
 	cmd := exec.CommandContext(ctx, path, args...)
 	cmd.Dir, cmd.Env = dir, env
 	cmd.WaitDelay = time.Second
-	detach(cmd)
+	asAgent(cmd)
 	return cmd.Output()
 }
 

@@ -261,6 +261,40 @@ func TestTheEnvironmentHoldsNothingOfMimas(t *testing.T) {
 	}
 }
 
+// Whatever a member's own environment says of it, under any spelling, a child gets it on, once (MIM-216).
+func TestPathOnlyIsOnAndOnce(t *testing.T) {
+	const name = "NoDefaultCurrentDirectoryInExePath"
+	for _, environ := range [][]string{
+		{"PATH=/bin"},
+		{"nodefaultcurrentdirectoryinexepath=", "PATH=/bin"},
+		{strings.ToUpper(name) + "=0", "PATH=/bin", name + "=1"},
+	} {
+		cmd := &exec.Cmd{Env: slices.Clone(environ)}
+		PathOnly(cmd)
+		if !windows {
+			if !slices.Equal(cmd.Env, environ) {
+				t.Errorf("%q became %q", environ, cmd.Env)
+			}
+			continue
+		}
+		var got []string
+		for _, v := range cmd.Environ() {
+			if of, _, _ := strings.Cut(v, "="); strings.EqualFold(of, name) {
+				got = append(got, v)
+			}
+		}
+		if !slices.Equal(got, []string{name + "=1"}) || !slices.Contains(cmd.Env, "PATH=/bin") {
+			t.Errorf("%q became %q", environ, cmd.Env)
+		}
+	}
+	// With none of its own, a process gets this one's: still so.
+	cmd := &exec.Cmd{}
+	PathOnly(cmd)
+	if (cmd.Env != nil) != windows || windows && len(cmd.Env) < len(os.Environ()) {
+		t.Errorf("a command with no environment got %q", cmd.Env)
+	}
+}
+
 // Every character of Unicode, against the list packages/protocol checks too: both refuse the same ones.
 func TestTheSameCharactersAreRefusedOnBothSides(t *testing.T) {
 	raw, err := os.ReadFile("../../testdata/contract/hidden-characters.json")

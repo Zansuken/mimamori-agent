@@ -177,6 +177,11 @@ hook output, masks the secrets it recognizes, numbers each entry and keeps it in
 has stored it, so nothing is lost while the connection is down. Stop kills the turn's whole process tree; a message sent
 during a turn waits for it.
 
+On Windows, every agent `mima` starts gets `NoDefaultCurrentDirectoryInExePath=1` (decision 0066): programs are looked for
+in your `PATH` alone, so a `node.exe` of a repository can't run in place of Node when an agent installed by npm starts.
+What the agent runs gets it too: a program of the current folder is started as `.\tool`, not `tool`. That goes for a hook
+or an MCP server your project names by a bare name that is only in its folder. An agent you start yourself is not concerned.
+
 After each turn `mima serve` compares the thread's folder with `git`, masks what it recognizes and sends the latest diff
 (decision 0088): at most 300 files, 64 KB each, 512 KB in all, and never the content of a `.env` file. A worktree is
 compared with the branch it started from, a project folder with its state when the thread started, kept as a Git tree

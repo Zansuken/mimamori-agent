@@ -239,20 +239,6 @@ export function piCommand(program = process.execPath, script = process.argv[1]):
 	return process.platform === "win32" ? null : ["pi"]
 }
 
-/** Starts a program. A bare name in PI_BIN is looked for in PATH: Windows would try the project's folder first. */
-function start(program: string, args: string[], cwd: string) {
-	const only = "NoDefaultCurrentDirectoryInExePath"
-	const before = process.env[only]
-	const env = { ...process.env }
-	process.env[only] = "1"
-	try {
-		return spawn(program, args, { cwd, env, stdio: ["ignore", "pipe", "pipe"] })
-	} finally {
-		if (before === undefined) delete process.env[only]
-		else process.env[only] = before
-	}
-}
-
 /** Ends a subagent and what it started. On Windows a signal ends the one process, which can't end its own first. */
 function stop(child: ChildProcess) {
 	if (process.platform === "win32" && child.pid) {
@@ -277,7 +263,8 @@ async function runAgent(agent: Agent, task: string, cwd: string, model: string |
 	if (GATE) args.push("--extension", GATE.extension)
 	args.push("--append-system-prompt", promptPath, `Task: ${task}`)
 	return new Promise<{ text: string; failed: boolean }>((resolve) => {
-		const child = start(command[0], [...command.slice(1), ...args], cwd)
+		// A bare name in PI_BIN is looked for in PATH alone: `mima` starts Pi so (cmdline.PathOnly).
+		const child = spawn(command[0], [...command.slice(1), ...args], { cwd, stdio: ["ignore", "pipe", "pipe"] })
 		let buffer = ""
 		let last = ""
 		let error = ""

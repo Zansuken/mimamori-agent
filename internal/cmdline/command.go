@@ -65,15 +65,35 @@ func Env(environ []string) []string {
 	for _, v := range environ {
 		// Windows keeps each drive's folder in variables whose name starts with "=".
 		name, _, _ := strings.Cut(strings.TrimPrefix(v, "="), "=")
-		if strings.HasPrefix(strings.ToUpper(name), "MIMAMORI_") || ours.MatchString(v) || (windows && strings.EqualFold(name, pathOnly)) {
+		if strings.HasPrefix(strings.ToUpper(name), "MIMAMORI_") || ours.MatchString(v) {
 			continue
 		}
 		kept = append(kept, v)
 	}
 	if windows {
-		kept = append(kept, pathOnly+"=1")
+		return withPathOnly(kept)
 	}
 	return kept
+}
+
+// PathOnly gives cmd pathOnly, whatever its environment said of it: an agent npm installed is a script that starts `node`
+// by its bare name, and a `node.exe` of the project would run in its place, before any gate (MIM-216). To be called once
+// cmd has its folder and its environment. It changes nothing on macOS and Linux, which never look there first.
+func PathOnly(cmd *exec.Cmd) {
+	if windows {
+		cmd.Env = withPathOnly(cmd.Environ())
+	}
+}
+
+// withPathOnly is environ with pathOnly once, in place of any value it had under any spelling.
+func withPathOnly(environ []string) []string {
+	kept := make([]string, 0, len(environ)+1)
+	for _, v := range environ {
+		if name, _, _ := strings.Cut(v, "="); !strings.EqualFold(name, pathOnly) {
+			kept = append(kept, v)
+		}
+	}
+	return append(kept, pathOnly+"=1")
 }
 
 // Member is a process a command started, by its number and what tells it from a later one with the same number.

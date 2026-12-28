@@ -307,7 +307,7 @@ func listening(ctx context.Context, cmd *exec.Cmd) (string, func(), error) {
 	reader, writer := io.Pipe()
 	cmd.Stdout, cmd.Stderr = writer, writer
 	cmd.WaitDelay = time.Second
-	detach(cmd)
+	asAgent(cmd)
 	if err := cmd.Start(); err != nil {
 		return "", nil, err
 	}

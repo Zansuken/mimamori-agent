@@ -11,6 +11,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/Zansuken/mimamori-agent/internal/cmdline"
 )
 
 // subagentPi stands for `pi`, a script Node runs as npm's is. In a turn it loads claude-compat.ts and calls its
@@ -205,7 +207,10 @@ func TestPiBinNamesTheSubagentsProgram(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if got := s.run(t, "x", "PI_BIN=pi-mine"); !strings.Contains(got, "ENOENT") {
+	// As `mima` starts Pi.
+	mima := &exec.Cmd{Env: []string{"PI_BIN=pi-mine"}}
+	cmdline.PathOnly(mima)
+	if got := s.run(t, "x", mima.Env...); !strings.Contains(got, "ENOENT") {
 		t.Errorf("the project's own program ran: %s", got)
 	}
 }

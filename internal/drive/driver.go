@@ -11,6 +11,8 @@ import (
 	"runtime"
 	"strings"
 	"time"
+
+	"github.com/Zansuken/mimamori-agent/internal/cmdline"
 )
 
 // The agents a thread may drive (packages/protocol ThreadAgent).
@@ -65,6 +67,13 @@ func (m *Manager) driver(t *thread) driver {
 	return claude{m}
 }
 
+// asAgent makes ready a process that is an agent, whatever it is started for: without a window, and with programs looked
+// for in the PATH alone (cmdline.PathOnly). To be called once cmd has its folder and its environment.
+func asAgent(cmd *exec.Cmd) {
+	detach(cmd)
+	cmdline.PathOnly(cmd)
+}
+
 // launch starts a turn's process, unless the turn was stopped meanwhile, or the team's rules no longer allow the mode
 // it was made ready in. ready runs with the lock held, as soon as the
 // process can be written to. The output ends once the process has, and exited then says how.
@@ -76,7 +85,7 @@ func (m *Manager) launch(t *thread, mode string, cmd *exec.Cmd, name string, rea
 	reader, writer := io.Pipe()
 	cmd.Stdout = writer
 	cmd.WaitDelay = 5 * time.Second
-	detach(cmd)
+	asAgent(cmd)
 
 	m.mu.Lock()
 	defer m.mu.Unlock()

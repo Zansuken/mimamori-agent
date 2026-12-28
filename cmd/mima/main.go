@@ -22,6 +22,7 @@ import (
 	"time"
 
 	"github.com/Zansuken/mimamori-agent/internal/browser"
+	"github.com/Zansuken/mimamori-agent/internal/cmdline"
 	"github.com/Zansuken/mimamori-agent/internal/credentials"
 	"github.com/Zansuken/mimamori-agent/internal/detach"
 	"github.com/Zansuken/mimamori-agent/internal/drive"
@@ -262,6 +263,8 @@ func installOptions() (install.Options, error) {
 			defer cancel()
 			cmd := exec.CommandContext(ctx, name, args...)
 			cmd.Dir = dir
+			// `claude` and the editor's command may be npm's scripts.
+			cmdline.PathOnly(cmd)
 			return cmd.CombinedOutput()
 		},
 		Out:        os.Stdout,

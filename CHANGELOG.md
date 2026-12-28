@@ -2,6 +2,19 @@
 
 What each `mima` release changes in what leaves the machine, and how it behaves.
 
+## 0.1.34
+
+- **On Windows, a `node.exe` in a project no longer runs in place of Node (MIM-216, decision 0066).** An agent installed by
+  npm is a script (`pi.cmd`, `codex.cmd`) that starts `node` by its name alone, and Windows looked in the current folder
+  before the `PATH`: a `node.exe`, `node.cmd` or `node.bat` of a repository would have run with your rights, before any
+  check of `mima`. Every agent `mima` starts now has `NoDefaultCurrentDirectoryInExePath=1` in its environment: turns,
+  helpers, going back to a message, what `mima serve` asks an agent for its version, sign-in, models and skills, and
+  `mima install`. A value of your own can't turn it off.
+  - **What an agent runs gets it too: a program of the current folder is started as `.\tool`, no longer `tool`.** This
+    goes for a command in `cmd.exe`, and for a hook or an MCP server your project names by a bare name that is only
+    in its folder: write `.\tool`, or its whole path.
+  - An agent you start yourself in a terminal doesn't change, nor do macOS and Linux. Nothing new leaves your machine.
+
 ## 0.1.33 (2026-12-28)
 
 - **Pi's subagents start on Windows (MIM-210).** With Pi installed by npm, its `subagent` tool failed with

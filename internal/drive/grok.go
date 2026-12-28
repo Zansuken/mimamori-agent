@@ -949,7 +949,7 @@ func probeGrok(ctx context.Context, home string, find func() (string, error)) Ma
 		cmd := exec.CommandContext(ctx, path, args...)
 		cmd.Dir, cmd.Env = dir, grokEnv()
 		cmd.WaitDelay = time.Second
-		detach(cmd)
+		asAgent(cmd)
 		return cmd.Output()
 	}
 	if out, err := says("--version"); err == nil {

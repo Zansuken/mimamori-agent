@@ -973,7 +973,7 @@ func probeCodex(ctx context.Context, home string, find func() (string, error)) M
 	agent.Installed, agent.unsaid = true, true
 	asked := exec.CommandContext(ctx, path, "--version")
 	asked.WaitDelay = time.Second
-	detach(asked)
+	asAgent(asked)
 	if out, err := asked.Output(); err == nil {
 		// "codex-cli 0.179.0".
 		if words := strings.Fields(string(out)); len(words) > 0 {
@@ -1056,7 +1056,7 @@ func codexServer(path, dir string) (client *acp.Client, stop func(), err error) 
 // talkTo starts a JSON-RPC server that is given no prompt; stop ends it.
 func talkTo(cmd *exec.Cmd) (client *acp.Client, stop func(), err error) {
 	cmd.WaitDelay = time.Second
-	detach(cmd)
+	asAgent(cmd)
 	stdin, err := cmd.StdinPipe()
 	if err != nil {
 		return nil, nil, err

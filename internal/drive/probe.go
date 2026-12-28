@@ -110,7 +110,7 @@ func probeClaude(ctx context.Context, home string, find func() (string, error)) 
 	agent.Installed, agent.Models = true, claudeModels
 	cmd := exec.CommandContext(ctx, path, "--version")
 	cmd.WaitDelay = time.Second
-	detach(cmd)
+	asAgent(cmd)
 	if out, err := cmd.Output(); err == nil {
 		// "2.1.50 (Claude Code)".
 		if words := strings.Fields(string(out)); len(words) > 0 {
@@ -180,7 +180,7 @@ func probeAntigravity(ctx context.Context, home string, find func() (string, err
 	cmd := exec.Command(path, "acp")
 	cmd.Dir = dir
 	cmd.WaitDelay = time.Second
-	detach(cmd)
+	asAgent(cmd)
 	stdin, err := cmd.StdinPipe()
 	if err != nil {
 		return agent
@@ -273,7 +273,7 @@ func probePi(ctx context.Context, home string, find func() (string, error)) Mach
 	cmd := exec.CommandContext(ctx, path, "--version")
 	cmd.Dir = dir
 	cmd.WaitDelay = time.Second
-	detach(cmd)
+	asAgent(cmd)
 	if out, err := cmd.Output(); err == nil {
 		agent.Version = version(strings.TrimSpace(string(out)))
 	}
@@ -282,7 +282,7 @@ func probePi(ctx context.Context, home string, find func() (string, error)) Mach
 	cmd.WaitDelay = time.Second
 	// Both asks at once, then the end of its input: Pi answers them and exits.
 	cmd.Stdin = strings.NewReader(`{"id":"state","type":"get_state"}` + "\n" + `{"id":"models","type":"get_available_models"}` + "\n")
-	detach(cmd)
+	asAgent(cmd)
 	out, err := cmd.Output()
 	if err != nil && len(out) == 0 {
 		return agent

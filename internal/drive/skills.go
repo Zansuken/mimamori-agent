@@ -523,7 +523,7 @@ func askClaude(ctx context.Context, home, path string, more ...string) []byte {
 	cmd.Dir = dir
 	cmd.WaitDelay = time.Second
 	cmd.Stdin = strings.NewReader(`{"type":"control_request","request_id":"levels","request":{"subtype":"initialize"}}` + "\n")
-	detach(cmd)
+	asAgent(cmd)
 	out, _ := cmd.Output()
 	return out
 }
