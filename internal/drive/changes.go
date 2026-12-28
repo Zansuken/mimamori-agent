@@ -23,6 +23,8 @@ const (
 	// removeWait is how long a worktree waits for the others of its repository to go: one that waited in vain goes at the
 	// next sweep.
 	removeWait = 2 * time.Minute
+	// treeTime bounds the making of a helper's worktree: a filter of the member's may download its files.
+	treeTime = 5 * time.Minute
 	// lookEvery is how often a thread-look may compare again.
 	lookEvery = 15 * time.Second
 	// A thread without a turn for idleTree loses its worktree; a week later, when the room has deleted it too (90 days

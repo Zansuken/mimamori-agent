@@ -2,8 +2,10 @@ package drive
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
+	"os/exec"
 	"slices"
 	"strings"
 	"time"
@@ -109,8 +111,10 @@ type helperResult struct {
 	Error  string `json:"error,omitempty"`
 	Branch string `json:"branch,omitempty"`
 	// Loose says its last changes are not committed: the lead won't find them on the branch.
-	Loose bool   `json:"loose,omitempty"`
-	Reply string `json:"reply,omitempty"`
+	Loose bool `json:"loose,omitempty"`
+	// Filtered says why some are not: a Git filter of the repository's own config covers them, and mima runs none.
+	Filtered bool   `json:"filtered,omitempty"`
+	Reply    string `json:"reply,omitempty"`
 }
 
 // asking is an ask its agent waits on.
@@ -594,25 +598,68 @@ func (m *Manager) noHooks() (empty string, done func(), err error) {
 	return empty, func() { _ = os.Remove(empty) }, nil
 }
 
-// commitWork commits a helper's work with every hook off (decision 0113).
-func (m *Manager) commitWork(ctx context.Context, dir, message string) bool {
+// runWhole runs a command made with a context, and ends all that it started when that context ends: a filter that waits
+// would outlive its Git.
+func runWhole(cmd *exec.Cmd) error {
+	detach(cmd)
+	cmd.Cancel = func() error {
+		killTree(cmd, nil)
+		return nil
+	}
+	if err := cmd.Start(); err != nil {
+		return err
+	}
+	afterStart(cmd)
+	defer release(cmd)
+	return cmd.Wait()
+}
+
+// helperTree makes a helper's worktree at tree on branch, a new one unless from is empty. Nobody clicked for it: Git runs
+// no hook, and no program that the repository's settings name (decision 0113).
+func (m *Manager) helperTree(id, folder, tree, branch, from string) error {
 	empty, done, err := m.noHooks()
 	if err != nil {
-		return false
+		return errors.New("could not make the worktree")
 	}
 	defer done()
-	_, failure := ship.CommitWithoutHooks(ctx, dir, credentials.Dir(m.opts.Home), message, empty)
-	return failure == nil
+	ctx, cancel := context.WithTimeout(m.ctx, treeTime)
+	defer cancel()
+	guard, err := changes.UnaskedWorktree(ctx, folder, tree, branch, from, empty, runWhole)
+	if err == nil && guard.Off() {
+		m.opts.Log("thread %s: a Git filter set in the repository's own config is off in this helper's worktree", id)
+	}
+	return err
+}
+
+// commitWork commits a helper's work, and runs as little as helperTree does. loose says that changes may be left, left
+// that some are files a filter of the repository covers.
+func (m *Manager) commitWork(ctx context.Context, id, dir, message string, well bool) (loose, left bool) {
+	var guard *changes.Guard
+	empty, done, err := m.noHooks()
+	if err == nil {
+		defer done()
+		guard, err = changes.Unasked(ctx, dir, empty, runWhole)
+	}
+	if err != nil {
+		m.opts.Log("thread %s: a helper's folder could not be read, so its work was not committed", id)
+		return true, false
+	}
+	if well {
+		if _, failure := ship.CommitUnasked(ctx, dir, credentials.Dir(m.opts.Home), message, guard); failure != nil {
+			m.opts.Log("thread %s: a helper's work was not committed", id)
+		}
+	}
+	return !guard.Clean(ctx, dir), guard.Left()
 }
 
 // ending is what a helper's turn came to, seen before its end is said: its work committed on its own branch when it
 // ended well. It never pushes, merges or opens a pull request.
-func (m *Manager) ending(t *thread, status string) (loose bool) {
+func (m *Manager) ending(t *thread, status string) (loose, left bool) {
 	m.mu.Lock()
 	dir, branch := t.state.Dir, treeBranch(t.id)
 	if t.state.Lead == "" || dir == "" || !isDir(dir) || m.closing {
 		m.mu.Unlock()
-		return false
+		return false, false
 	}
 	well := status == StatusDone && !t.stopping && !t.barred && !t.refused
 	message := fmt.Sprintf("Helper %d: %s", t.state.Number, cut(orElse(t.state.Task, "its work"), 72))
@@ -623,15 +670,12 @@ func (m *Manager) ending(t *thread, status string) (loose bool) {
 	t.cancel = cancel
 	m.mu.Unlock()
 	now := changes.Branch(ctx, dir)
-	if well && now == branch && !m.commitWork(ctx, dir, message) {
-		m.opts.Log("thread %s: a helper's work was not committed", t.id)
-	}
-	loose = !changes.Clean(ctx, dir)
+	loose, left = m.commitWork(ctx, t.id, dir, message, well && now == branch)
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	t.cancel = nil
 	t.state.Branch = now
-	return loose
+	return loose, left
 }
 
 func orElse(s, other string) string {
@@ -644,7 +688,7 @@ func orElse(s, other string) string {
 // ended keeps how a helper's turn ended, and tells its lead unless the lead, or its owner through it, asked for that end.
 // back says the turn came with an order to go back: its owner's business, which does not wake the lead (decision 0116).
 // Called with the lock held, once the thread is idle.
-func (m *Manager) ended(t *thread, status, failure string, loose, back bool) {
+func (m *Manager) ended(t *thread, status, failure string, loose, left, back bool) {
 	lead := m.lead(t)
 	if lead == nil {
 		return
@@ -655,7 +699,7 @@ func (m *Manager) ended(t *thread, status, failure string, loose, back bool) {
 		return
 	}
 	last := helperResult{Number: t.state.Number, Agent: t.state.Agent, Task: t.state.Task, Status: status,
-		Error: cut(t.masker.Text(firstLine(failure)), MaxTurnError), Branch: orElse(t.state.Branch, treeBranch(t.id)), Loose: loose, Reply: t.state.Reply}
+		Error: cut(t.masker.Text(firstLine(failure)), MaxTurnError), Branch: orElse(t.state.Branch, treeBranch(t.id)), Loose: loose, Filtered: left, Reply: t.state.Reply}
 	t.state.Last = &last
 	quiet := t.quiet
 	t.quiet = false
@@ -840,6 +884,9 @@ func (r helperResult) report(fence string) string {
 	fmt.Fprintf(&b, "Task: %s\nBranch: %s, on this machine only", r.Task, r.Branch)
 	if r.Loose {
 		b.WriteString(". Changes may be left in its folder that are not committed: they are not on the branch")
+	}
+	if r.Filtered {
+		b.WriteString(". Some go through a Git filter set in this repository's own config, such as a local Git LFS, which is off here: they have to be committed by hand")
 	}
 	b.WriteString(".\n")
 	if r.Reply == "" {

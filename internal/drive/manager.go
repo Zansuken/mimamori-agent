@@ -466,7 +466,7 @@ func Open(opts Options) (*Manager, error) {
 	cmdline.End(started)
 	// Once every thread is known: a helper cut with the daemon is told to its lead.
 	for _, t := range broken {
-		m.ended(t, StatusFailed, serveStopped, true, cut[t] || t.points.Left != nil)
+		m.ended(t, StatusFailed, serveStopped, true, false, cut[t] || t.points.Left != nil)
 	}
 	return m, nil
 }
@@ -840,7 +840,7 @@ func (m *Manager) run(t *thread, msg message) {
 	defer m.turns.Done()
 	for {
 		status, failure := m.turn(t, msg)
-		loose := m.ending(t, status)
+		loose, left := m.ending(t, status)
 		m.mu.Lock()
 		t.rewinding = false
 		t.cmd, t.done, t.stdin, t.asks, t.acp, t.prompting, t.denied = nil, nil, nil, nil, nil, false, false
@@ -902,7 +902,7 @@ func (m *Manager) run(t *thread, msg message) {
 			t.state.Running = false
 			m.save(t)
 			t.unparked = false
-			m.ended(t, status, failure, loose, msg.back != nil)
+			m.ended(t, status, failure, loose, left, msg.back != nil)
 			m.wake(t)
 			m.clean(t)
 			m.mu.Unlock()
@@ -1083,18 +1083,16 @@ func (m *Manager) restore(id string, st state) string {
 	if branch == "" {
 		branch = treeBranch(id)
 	}
-	var options []string
-	if st.Lead != "" {
-		empty, done, err := m.noHooks()
-		if err != nil {
-			return "could not make the worktree again"
-		}
-		defer done()
-		options = changes.HooksIn(empty)
-	}
 	ctx, cancel := context.WithTimeout(m.ctx, gitTime)
 	defer cancel()
-	if err := changes.AddWorktree(ctx, folder, st.Dir, branch, options...); err != nil {
+	var err error
+	if st.Lead != "" {
+		changes.PruneWorktrees(ctx, folder)
+		err = m.helperTree(id, folder, st.Dir, branch, "")
+	} else {
+		err = changes.AddWorktree(ctx, folder, st.Dir, branch)
+	}
+	if err != nil {
 		return "could not make the worktree again: " + err.Error()
 	}
 	return ""
@@ -1117,19 +1115,14 @@ func (m *Manager) prepare(id string, st state) (string, string) {
 	if err := os.MkdirAll(filepath.Dir(tree), 0o700); err != nil {
 		return "", "could not make the worktree: " + err.Error()
 	}
-	args := []string{"-C", folder}
 	if st.Lead != "" {
-		// Nobody clicked for a helper's: no hook of the repository runs (decision 0113).
-		empty, done, err := m.noHooks()
-		if err != nil {
-			return "", "could not make the worktree"
+		// From the commit its lead was on.
+		if err := m.helperTree(id, folder, tree, treeBranch(id), orElse(st.Commit, "HEAD")); err != nil {
+			return "", err.Error()
 		}
-		defer done()
-		args = append(args, changes.HooksIn(empty)...)
-		// Nor does another commit stand for the one its lead was on.
-		args = append(args, "--no-replace-objects")
+		return tree, ""
 	}
-	args = append(args, "worktree", "add", "-b", treeBranch(id), tree)
+	args := []string{"-C", folder, "worktree", "add", "-b", treeBranch(id), tree}
 	if st.Continued {
 		args = append(args, fetchedRef(id))
 	}

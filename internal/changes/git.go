@@ -258,14 +258,11 @@ func Unshipped(ctx context.Context, dir, remote, branch, base string) bool {
 	return !Settled(ctx, dir, base)
 }
 
-// HooksIn are the options that make Git look for the repository's hooks in dir.
-func HooksIn(dir string) []string {
-	return []string{"-c", "core.hooksPath=" + filepath.ToSlash(dir)}
-}
-
 // noHooks are the options of a command whose hooks nobody asked for, given a temporary folder of ours: the repository's
 // may be a file an agent wrote (decision 0113).
-func noHooks(tmp string) []string { return HooksIn(filepath.Join(tmp, "no-hooks")) }
+func noHooks(tmp string) []string {
+	return []string{"-c", "core.hooksPath=" + filepath.ToSlash(filepath.Join(tmp, "no-hooks"))}
+}
 
 // updateRef is `git update-ref`, without the hook it runs.
 func updateRef(ctx context.Context, dir string, args ...string) error {
@@ -278,11 +275,16 @@ func updateRef(ctx context.Context, dir string, args ...string) error {
 	return err
 }
 
-// AddWorktree makes a worktree at tree on a branch the repository at folder has. options go before Git's command.
-func AddWorktree(ctx context.Context, folder, tree, branch string, options ...string) error {
-	_, _ = output(ctx, folder, nil, "worktree", "prune")
-	_, err := output(ctx, folder, nil, append(slices.Clone(options), "worktree", "add", tree, branch)...)
+// AddWorktree makes a worktree at tree on a branch the repository at folder has.
+func AddWorktree(ctx context.Context, folder, tree, branch string) error {
+	PruneWorktrees(ctx, folder)
+	_, err := output(ctx, folder, nil, "worktree", "add", tree, branch)
 	return err
+}
+
+// PruneWorktrees makes the repository at folder forget the worktrees whose folder is gone.
+func PruneWorktrees(ctx context.Context, folder string) {
+	_, _ = output(ctx, folder, nil, "worktree", "prune")
 }
 
 // Forget removes the snapshot ref keeps.

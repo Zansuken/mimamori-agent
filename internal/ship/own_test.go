@@ -8,6 +8,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/Zansuken/mimamori-agent/internal/changes"
 )
 
 // A false token, in a throwaway home: never the machine's own folder.
@@ -161,7 +163,11 @@ func TestCommitInAWorktreeInsideOwnFolder(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(tree, "made.txt"), []byte("made\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	hash, failure := CommitWithoutHooks(context.Background(), tree, own, "Made", t.TempDir())
+	guard, err := changes.Unasked(context.Background(), tree, t.TempDir(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	hash, failure := CommitUnasked(context.Background(), tree, own, "Made", guard)
 	ok(t, failure)
 	if got := p.git(tree, "show", "--format=", "--name-only", hash); got != "made.txt" {
 		t.Errorf("the commit has %q", got)
