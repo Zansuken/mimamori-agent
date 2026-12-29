@@ -194,8 +194,10 @@ func ParseCommand(text string) (Command, error) {
 	case "thread-start", "thread-send", "thread-stop", "thread-answer", "thread-reply", "thread-mode", "thread-ack",
 		"thread-changes-ack", "thread-look", "thread-rest", "thread-rules", "thread-ship", "thread-ship-ack", "thread-merge", "thread-fetch", "thread-push",
 		"thread-watch", "thread-watch-go", "thread-watch-ack", "thread-now", "thread-rewind", "thread-rewind-undo",
-		"thread-resume", "thread-resume-go", "thread-limit-ack":
+		"thread-resume", "thread-resume-go", "thread-limit-ack", "thread-unsent-send", "thread-unsent-remove":
 		return parseThreadCommand(head.Type, text)
+	case "thread-queue":
+		return parseQueueCommand(text)
 	case "thread-helper-answer":
 		return parseHelperAnswer(text)
 	case "thread-helper-go":
@@ -541,6 +543,9 @@ func parseThreadCommand(kind, text string) (Command, error) {
 		"thread-send":   {"text", "model", "mode"},
 		"thread-stop":   {},
 		"thread-now":    {"message"},
+		// What a restart left unsent (decision 0130): the id of the message, as thread-now's.
+		"thread-unsent-send":   {"message"},
+		"thread-unsent-remove": {"message"},
 		"thread-answer": {"approval", "approve"},
 		"thread-reply":  {"question", "answers"},
 		"thread-mode":   {"mode"},
@@ -601,7 +606,7 @@ func parseThreadCommand(kind, text string) (Command, error) {
 	}
 	var rules *drive.Rules
 	if v.Rules != nil {
-		if !brings && kind != "thread-rules" && kind != "thread-now" && !turn {
+		if !brings && kind != "thread-rules" && kind != "thread-now" && kind != "thread-unsent-send" && !turn {
 			return Command{}, errors.New("a field of another command")
 		}
 		var err error
@@ -754,7 +759,7 @@ func parseThreadCommand(kind, text string) (Command, error) {
 		return cmd, nil
 	case "thread-stop", "thread-look", "thread-rules":
 		return cmd, nil
-	case "thread-now":
+	case "thread-now", "thread-unsent-send", "thread-unsent-remove":
 		if cmd.ID == "" || !drive.ValidID(*v.Message) {
 			return Command{}, errors.New("a waiting message goes in once: it needs its command id and the message's")
 		}

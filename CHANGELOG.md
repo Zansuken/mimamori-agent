@@ -16,6 +16,20 @@ What each `mima` release changes in what leaves the machine, and how it behaves.
     plugin hands `mima` one number, the time of OpenCode's next attempt, never a name, a link or OpenCode's words.
   - Seen against OpenCode 1.19.6 and 2.7.0 with a local fake provider, not against OpenCode's own service. 2.7.0
     changed its plugin API, which the rest of the OpenCode driver (0107) is not proven against.
+- **A message waiting for the end of a turn is shown again, and none runs twice (MIM-245, decision 0130).** The queue of
+  a driven thread was in the daemon's memory only, so its owner's page lost sight of a message that still waited after a
+  reload, and sent it again: it ran three times in a Codex thread. Now `mima` answers a `thread-queue` question from the
+  owner's page with what waits, in order: each message's id, its words, how many attachments it has (no name, no file)
+  and whether it was sent now. Mimamori passes it on and keeps and logs none of it.
+  - The queue is also written in the thread's own file, as the messages kept at a usage limit are. A message leaves it
+    when its turn starts, or when it is sent into the turn, removed or stopped.
+  - After a restart of `mima serve`, what waited is **not sent**: it runs by itself never, and a message that comes again
+    with the same id runs nothing. Its owner may send it, as a new message, or remove it (`thread-unsent-send`,
+    `thread-unsent-remove`); the first carries the team's rules, which `mima` judges again.
+  - A message runs once: its id is taken once by the machine, whether a page sends it again, the room sends the command
+    twice or the connection is lost between.
+  - Only the owner's own words are told, not a lead's or the watch's. An older `mima` doesn't read the question: the page
+    says it can't tell what waits.
 
 ## 0.1.36 (2026-12-29)
 

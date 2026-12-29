@@ -50,8 +50,9 @@ func TestAMessageDeliveredTwiceRunsOnce(t *testing.T) {
 	}
 }
 
-// A message the daemon held in its queue when it died never ran: it may come again.
-func TestAQueuedMessageLostWithTheDaemonMayComeAgain(t *testing.T) {
+// A message the daemon held in its queue when it died never ran, and does not run by itself when it comes again: it is
+// unsent until its owner has it sent (decision 0130, waiting_test.go).
+func TestAQueuedMessageLostWithTheDaemonIsUnsentWhenItComesAgain(t *testing.T) {
 	s := newSetup(t)
 	s.m.Start(id, "~/code/api", false, "sleep", "default", "plan")
 	waitFor(t, func() bool { return len(s.calls()) == 1 })
@@ -59,6 +60,11 @@ func TestAQueuedMessageLostWithTheDaemonMayComeAgain(t *testing.T) {
 	s.m.Close()
 	s.open()
 	s.m.SendOnce(commandOne, id, "slow two", "default", "plan")
+	s.quiet(id)
+	if got := s.m.Queue(id); len(got.Unsent) != 1 || got.Unsent[0].ID != commandOne || len(s.calls()) != 1 {
+		t.Fatalf("unsent %+v, calls %+v", got, s.calls())
+	}
+	s.m.At("").UnsentOnce(commandTwo, id, commandOne, true)
 	s.waitTurns(id, 2)
 	if calls := s.calls(); len(calls) != 2 || calls[1].Text != "slow two" {
 		t.Errorf("calls %+v", calls)

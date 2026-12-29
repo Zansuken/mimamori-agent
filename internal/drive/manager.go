@@ -107,7 +107,8 @@ type state struct {
 	// Lost is a thread this machine did not know when a message came for it.
 	Lost bool `json:"lost,omitempty"`
 	// Handled are the ids of the last messages and stops taken (decision 0086): one that comes again runs nothing. A
-	// message still in the queue is not among them: the queue goes with the daemon, so it may come again.
+	// message still in the queue is not among them, but it is on disk (Waiting): a daemon that starts holds it Unsent,
+	// which counts as taken for a message that comes again.
 	Handled []string `json:"handled,omitempty"`
 
 	// Where its changes are counted from (changes.go): the branch its worktree was made from, and the commit, or the
@@ -166,6 +167,10 @@ type state struct {
 	Parked   []parked     `json:"parked,omitempty"`
 	LimitOut *limitReport `json:"limitOut,omitempty"`
 	LimitRev int          `json:"limitRev,omitempty"`
+	// Waiting is the queue as the file last held it (waiting.go, decision 0130): a daemon that starts moves it to Unsent,
+	// the owner's messages that were not run and are run by no one until their owner says so.
+	Waiting []parked `json:"waiting,omitempty"`
+	Unsent  []parked `json:"unsent,omitempty"`
 }
 
 // maxHandled bounds Handled: the room sends a command again within seconds only, the member a little later.
@@ -429,6 +434,7 @@ func Open(opts Options) (*Manager, error) {
 				t.state.At = info.ModTime().UnixMilli()
 			}
 		}
+		t.unsentOf()
 		t.journal = m.readJournal(t)
 		m.loadPoints(t)
 		started = append(started, m.loadRuns(t)...)
@@ -489,6 +495,7 @@ func (t *thread) handled(command string) bool {
 		return false
 	}
 	return slices.Contains(t.state.Handled, command) ||
+		slices.ContainsFunc(t.state.Unsent, func(p parked) bool { return p.Command == command }) ||
 		slices.ContainsFunc(t.queue, func(msg message) bool { return msg.command == command }) ||
 		slices.ContainsFunc(t.sending, func(s *steering) bool { return s.msg.command == command })
 }
@@ -496,6 +503,9 @@ func (t *thread) handled(command string) bool {
 // take remembers the id, on disk with the next save.
 func (t *thread) take(command string) {
 	if command == "" {
+		return
+	}
+	if slices.Contains(t.state.Handled, command) {
 		return
 	}
 	t.state.Handled = append(t.state.Handled, command)
@@ -606,9 +616,14 @@ func (at Turns) SendOnce(command, id, text, model, mode string, images ...Image)
 
 // send takes a message: into the queue or the running turn, or as the start of one.
 func (at Turns) send(command, id string, msg message) {
+	at.m.mu.Lock()
+	defer at.m.mu.Unlock()
+	at.sendLocked(command, id, msg)
+}
+
+// sendLocked is send with the lock held.
+func (at Turns) sendLocked(command, id string, msg message) {
 	m := at.m
-	m.mu.Lock()
-	defer m.mu.Unlock()
 	if m.closing {
 		return
 	}
@@ -659,6 +674,8 @@ func (at Turns) send(command, id string, msg message) {
 	}
 	if t.busy {
 		t.queue = append(t.queue, msg)
+		// On disk with it: a daemon that restarts shows it unsent, and runs nothing (decision 0130).
+		m.save(t)
 		return
 	}
 	// What waited when the plan's limit was reached goes first (resume.go), unless the thread goes back: it is taken back
@@ -729,6 +746,7 @@ func (m *Manager) stop(t *thread) {
 		t.take(msg.command)
 	}
 	t.queue = nil
+	m.save(t)
 	// What the agent was not sent goes as the queue does; what it was is for the turn's end to say.
 	for _, s := range slices.Clone(t.sending) {
 		if !s.sent {
@@ -1232,6 +1250,10 @@ func (m *Manager) journalPath(id string) string { return filepath.Join(m.dir(), 
 func (m *Manager) save(t *thread) {
 	if t.unparked && !m.closing {
 		t.keep()
+	}
+	// What waits for a turn, for the next daemon to show unsent; a daemon that closes leaves the file as it was.
+	if !m.closing {
+		t.state.Waiting = t.waitingParked()
 	}
 	raw, _ := json.Marshal(t.state)
 	if err := writeAtomic(m.dir(), m.statePath(t.id), raw); err != nil {

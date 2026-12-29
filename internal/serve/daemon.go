@@ -678,6 +678,13 @@ func session(ctx context.Context, opts Options, api, token string, threads *driv
 					case <-ctx.Done():
 					}
 				}()
+			case command.Type == "thread-queue":
+				// Answered by what waits, not confirmed: nothing of it is logged (decision 0130).
+				answer := answerQueue(threads, command)
+				select {
+				case issueAnswers <- answer:
+				case <-ctx.Done():
+				}
 			case command.Type == "logo":
 				select {
 				case logoAsks <- command:
@@ -917,6 +924,12 @@ func runThreadCommand(opts Options, threads *drive.Manager, command Command) boo
 	case "thread-now":
 		opts.Log("thread %s: send a waiting message now", command.Thread)
 		threads.At("").Under(command.Rules).NowOnce(command.ID, command.Thread, command.Waiting)
+	case "thread-unsent-send":
+		opts.Log("thread %s: send a message a restart left unsent", command.Thread)
+		threads.At("").Under(command.Rules).UnsentOnce(command.ID, command.Thread, command.Waiting, true)
+	case "thread-unsent-remove":
+		opts.Log("thread %s: remove a message a restart left unsent", command.Thread)
+		threads.At("").UnsentOnce(command.ID, command.Thread, command.Waiting, false)
 	case "thread-rewind":
 		opts.Log("thread %s: go back", command.Thread)
 		threads.At(command.Level).Under(command.Rules).Helping(command.Helpers).With(command.Attached).RewindOnce(command.ID, command.Thread, command.To, command.Restore, command.Text, command.Model, command.Mode, command.Images...)
