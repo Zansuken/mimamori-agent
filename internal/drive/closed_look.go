@@ -34,7 +34,12 @@ type look struct {
 	renamed bool
 	// asked counts what the disk was asked.
 	asked int
+	// trust: a `cd` to a folder that is there happens, whatever ran before it. Only to find a hint (closed_data.go),
+	// never to let a call through.
+	trust bool
 }
+
+func (l *look) trusts() bool { return l != nil && l.trust }
 
 type found struct {
 	info fs.FileInfo

@@ -112,7 +112,8 @@ type run struct {
 
 // command says whether a command's text names the closed part, or searches from above it.
 func (c closure) command(text, cwd string) bool {
-	_, closed := c.looking().script(text, []string{cwd}, nil, 0, false)
+	// What is only data, a here-document or a message nothing runs, is left out first (MIM-222).
+	_, closed := c.looking().script(data(text), []string{cwd}, nil, 0, false)
 	return closed
 }
 
@@ -218,7 +219,7 @@ func (r *run) judge(cut script, from []string, how shell) bool {
 		}
 		inPipe := piped || one.op == "|"
 		if moved {
-			if inPipe || r.loose || !alone || !certain {
+			if inPipe || r.loose || !alone && !r.look.trusts() || !certain {
 				failed = union(failed, before)
 			}
 			if now = after; inPipe || r.loose {

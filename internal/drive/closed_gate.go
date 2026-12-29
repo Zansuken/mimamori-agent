@@ -70,6 +70,9 @@ func (c closure) why(tool string, input json.RawMessage, cwd string) string {
 		case c.look.late.Load():
 			return closedTooLong
 		}
+		if hint := c.hint(tool, input, cwd); hint != "" {
+			return closedFirst + " " + hint
+		}
 		return closedWhy
 	})
 }

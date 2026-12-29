@@ -17,10 +17,13 @@ import (
 // A driven agent is kept out of `mima`'s own folder, but for what is its thread's (MIM-202, decision 0121). This is the
 // judge every agent's gate asks: closed.go says where a path goes, closed_command.go reads commands and calls.
 
-// closedWhy is what the agent is told in place of its call.
-const closedWhy = "Mimamori keeps its own folder (.mimamori in the home folder) closed to agents, so this doesn't run. " +
-	"Your worktree and the files attached to this thread stay open. To search or list whole folders, start from one that " +
-	"doesn't hold it, not from your home folder or above."
+// closedWhy is what the agent is told in place of its call, and closedFirst its first sentence, which a hint follows
+// (closed_data.go).
+const (
+	closedFirst = "Mimamori keeps its own folder (.mimamori in the home folder) closed to agents, so this doesn't run."
+	closedWhy   = closedFirst + " Your worktree and the files attached to this thread stay open. To search or list whole " +
+		"folders, start from one that doesn't hold it, not from your home folder or above."
+)
 
 // closedTooLong is what it is told of a call that takes too long to judge.
 const closedTooLong = "Mimamori couldn't check this call in time, so it doesn't run. Make the command shorter: put long text in a file first."

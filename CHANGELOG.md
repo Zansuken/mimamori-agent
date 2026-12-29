@@ -2,6 +2,22 @@
 
 What each `mima` release changes in what leaves the machine, and how it behaves.
 
+## 0.1.36
+
+- **The closed-folder guard no longer refuses text that nothing runs (MIM-222, decision 0121).** On Linux and macOS, a
+  driven agent may write a file with a here-document (`cat > a.ts <<'EOF'`) whose text names `~/.mimamori`, the home
+  folder or `../..`, when every command of the call runs nothing it is given (`cat`, `tee`, `echo`, `ls`, `mkdir`, `cp`
+  and the like). A message given whole between quotes to `git commit`, `git tag`, `gh pr` or `gh issue`, or on their
+  input from a here-document, is not read as paths either, when nothing in the call writes a file and Git is given no
+  option that runs a program. Everything else in the call is judged as before, the file written too.
+  - Still refused, and listed in 0121: a here-document written and run, tested, committed or sent in the same call (two
+    calls pass), a script given inline, a `cd` that may not happen before a `..` that would lead into the folder, and
+    anything on Windows, where cmd runs a here-document's lines.
+  - A refusal now says, where it can, what couldn't be judged and what form passes: write the file in a call of its
+    own, save an inline script as a file, give each `cd` its full path. It never names a closed path. Any other refusal
+    reads as before.
+  - Nothing new leaves the machine.
+
 ## 0.1.35 (2026-12-28)
 
 - **A lead may give a helper a short name when it starts it (MIM-220, decision 0126).** The `start_helper` tool takes an

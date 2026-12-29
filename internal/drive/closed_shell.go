@@ -49,6 +49,16 @@ type word struct {
 	target bool
 	// split: no quote held it, so that a value with spaces makes several words.
 	split bool
+	// from and to are where it stands in the text, in characters, quotes and all (closed_data.go).
+	from, to int
+}
+
+// span is a part of a text, in characters. For a here-document's text: raw, its end word was quoted, which no shell
+// fills in; mark is where that word is written.
+type span struct {
+	from, to int
+	raw      bool
+	mark     [2]int
 }
 
 // text is a word's own text, a gap where it isn't known.
@@ -68,8 +78,9 @@ func (w word) text() string {
 type step struct {
 	words []word
 	op    string
-	// input are the texts given to it by `<<`.
-	input []string
+	// input are the texts given to it by `<<`, and bodies where each stands in the text.
+	input  []string
+	bodies []span
 }
 
 // script is a text as one shell cuts it.
@@ -95,6 +106,8 @@ type cutter struct {
 	quoted bool
 	target bool
 	wait   []heredoc
+	// start is where the word being read began.
+	start int
 }
 
 type heredoc struct {
@@ -103,6 +116,7 @@ type heredoc struct {
 	// tabs: `<<-` takes them off.
 	tabs bool
 	raw  bool
+	mark [2]int
 }
 
 func cutScript(text string, how shell) script {
@@ -151,6 +165,7 @@ func (c *cutter) cut() {
 	if c.begun {
 		c.flush()
 		c.word.target, c.word.split = c.target, !c.quoted
+		c.word.from, c.word.to = c.start, min(c.at, len(c.text))
 		c.words = append(c.words, c.word)
 		c.target = false
 	}
@@ -448,6 +463,8 @@ func (c *cutter) heredocs() {
 	for _, doc := range c.wait {
 		var body []string
 		found := false
+		begin := min(c.at+1, len(c.text))
+		last := begin
 		for c.at+1 < len(c.text) {
 			start := c.at + 1
 			end := start
@@ -464,6 +481,7 @@ func (c *cutter) heredocs() {
 				break
 			}
 			body = append(body, line)
+			last = end
 		}
 		text := strings.Join(body, "\n")
 		if !doc.raw {
@@ -471,6 +489,7 @@ func (c *cutter) heredocs() {
 		}
 		if doc.step < len(c.out.steps) {
 			c.out.steps[doc.step].input = append(c.out.steps[doc.step].input, text)
+			c.out.steps[doc.step].bodies = append(c.out.steps[doc.step].bodies, span{begin, last, doc.raw, doc.mark})
 		} else {
 			c.out.notes = append(c.out.notes, text)
 		}
@@ -494,6 +513,7 @@ func (c *cutter) announce() {
 	}
 	quote := rune(0)
 	var until strings.Builder
+	doc.mark[0] = c.at
 	for ; c.at < len(c.text); c.at++ {
 		r := c.text[c.at]
 		if quote != 0 {
@@ -517,6 +537,7 @@ func (c *cutter) announce() {
 		}
 		until.WriteRune(r)
 	}
+	doc.mark[1] = c.at
 	c.at--
 	doc.until = until.String()
 	c.wait = append(c.wait, doc)
@@ -526,6 +547,9 @@ func (c *cutter) announce() {
 func (c *cutter) run() {
 	for ; c.at < len(c.text); c.at++ {
 		r := c.text[c.at]
+		if !c.begun {
+			c.start = c.at
+		}
 		switch {
 		case r == '\'' && c.how != cmdShell:
 			c.single()
