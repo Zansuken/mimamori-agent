@@ -2,7 +2,7 @@
 
 What each `mima` release changes in what leaves the machine, and how it behaves.
 
-## 0.1.37
+## 0.1.37 (2026-12-29)
 
 - **A thread made from a clone on a detached commit no longer shows other people's files (MIM-244, decision 0088).** When
   the project's clone was on no branch, the thread's changes were counted from the commit its worktree was made from, so a
