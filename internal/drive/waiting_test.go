@@ -1,6 +1,7 @@
 package drive
 
 import (
+	"fmt"
 	"slices"
 	"testing"
 	"time"
@@ -122,4 +123,65 @@ func TestOnlyTheOwnersWordsAreTold(t *testing.T) {
 		t.Errorf("told %+v", got)
 	}
 	s.m.Stop(id)
+}
+
+// One more than the contract's 100 would have the room close the machine's channel: only 100 are told.
+func TestAtMostAHundredAreTold(t *testing.T) {
+	s := newSetup(t)
+	s.m.Start(id, "~/code/api", false, "sleep", "default", "ask")
+	s.until("the turn runs", func() bool { return len(s.calls()) == 1 })
+	s.m.mu.Lock()
+	t0 := s.m.threads[id]
+	for i := range 101 {
+		t0.queue = append(t0.queue, message{command: fmt.Sprintf("00000000-0000-4000-8000-%012d", i), text: "w"})
+		t0.state.Unsent = append(t0.state.Unsent, parked{Command: fmt.Sprintf("10000000-0000-4000-8000-%012d", i), Text: "u"})
+	}
+	s.m.mu.Unlock()
+	if got := s.m.Queue(id); len(got.Waiting) != 100 || len(got.Unsent) != 100 {
+		t.Errorf("%d waiting, %d unsent", len(got.Waiting), len(got.Unsent))
+	}
+	s.m.Stop(id)
+}
+
+// A message taken out of the queue to go into the turn, and not given to the agent yet, is on disk: a crash then leaves
+// it unsent rather than lost.
+func TestAMessageGoingIntoTheTurnSurvivesACrash(t *testing.T) {
+	s := newSetup(t)
+	s.m.Start(id, "~/code/api", false, "sleep", "default", "ask")
+	s.until("the turn runs", func() bool { return len(s.calls()) == 1 })
+	s.m.mu.Lock()
+	t0 := s.m.threads[id]
+	t0.sending = append(t0.sending, &steering{msg: message{command: msgA, text: "going in", now: 1}})
+	s.m.save(t0)
+	s.m.mu.Unlock()
+	if got := s.m.Queue(id); len(got.Waiting) != 1 || got.Waiting[0].ID != msgA || !got.Waiting[0].Now {
+		t.Errorf("told %+v", got)
+	}
+	s.m.Close()
+	s.open()
+	s.quiet(id)
+	got := s.m.Queue(id)
+	if len(got.Unsent) != 1 || got.Unsent[0].ID != msgA || !got.Unsent[0].Now || len(s.calls()) != 1 {
+		t.Errorf("after the crash: %+v, %d runs", got, len(s.calls()))
+	}
+}
+
+// What a restart cannot show any more is still taken: it comes again and runs nothing.
+func TestWhatIsTrimmedIsStillTaken(t *testing.T) {
+	th := &thread{}
+	for i := range maxUnsent + 3 {
+		th.state.Waiting = append(th.state.Waiting, parked{Command: fmt.Sprintf("00000000-0000-4000-8000-%012d", i), Text: "w"})
+	}
+	th.unsentOf()
+	if len(th.state.Unsent) != maxUnsent {
+		t.Fatalf("%d unsent", len(th.state.Unsent))
+	}
+	for i := range 3 {
+		if !th.handled(fmt.Sprintf("00000000-0000-4000-8000-%012d", i)) {
+			t.Errorf("message %d would run if it came again", i)
+		}
+	}
+	if th.handled(fmt.Sprintf("00000000-0000-4000-8000-%012d", 3)) != true {
+		t.Error("an unsent message counts as taken")
+	}
 }

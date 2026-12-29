@@ -46,6 +46,12 @@ func (p parked) entry(held bool) QueueEntry {
 // a limit, which Parked holds. Called with the lock held.
 func (t *thread) waitingParked() []parked {
 	var out []parked
+	// Taken out of the queue to go into the running turn, and not given to its agent yet: a crash now loses it too.
+	for _, s := range t.sending {
+		if !s.given && s.msg.owners() && !s.msg.kept {
+			out = append(out, s.msg.parked())
+		}
+	}
 	for _, msg := range t.queue {
 		if msg.owners() && !msg.kept {
 			out = append(out, msg.parked())
@@ -69,6 +75,11 @@ func (m *Manager) Queue(id string) QueueReport {
 			report.Waiting = append(report.Waiting, p.entry(true))
 		}
 	}
+	for _, s := range t.sending {
+		if !s.given && s.msg.owners() && !s.msg.kept {
+			report.Waiting = append(report.Waiting, s.msg.parked().entry(false))
+		}
+	}
 	for _, msg := range t.queue {
 		if !msg.owners() || slices.ContainsFunc(report.Waiting, func(e QueueEntry) bool { return e.ID == msg.command }) {
 			continue
@@ -78,6 +89,9 @@ func (m *Manager) Queue(id string) QueueReport {
 	for _, p := range t.state.Unsent {
 		report.Unsent = append(report.Unsent, p.entry(false))
 	}
+	// The page's contract takes 100 of each at most: one more would have the room close the machine's channel.
+	report.Waiting = report.Waiting[:min(len(report.Waiting), maxUnsent)]
+	report.Unsent = report.Unsent[:min(len(report.Unsent), maxUnsent)]
 	return report
 }
 
@@ -93,6 +107,10 @@ func (t *thread) unsentOf() {
 	}
 	t.state.Waiting = nil
 	if extra := len(t.state.Unsent) - maxUnsent; extra > 0 {
+		// Dropped, but taken: one that comes again must not run.
+		for _, p := range t.state.Unsent[:extra] {
+			t.take(p.Command)
+		}
 		t.state.Unsent = slices.Delete(t.state.Unsent, 0, extra)
 	}
 }
