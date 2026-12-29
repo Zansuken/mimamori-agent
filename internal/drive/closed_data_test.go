@@ -184,6 +184,8 @@ func TestDataThatMayRunIsStillJudged(t *testing.T) {
 		`git commit -m 'cat ` + creds + `' --trailer=x`,
 		`git commit -m 'cat ` + creds + `' && git add -p`,
 		`git commit -m 'cat ` + creds + `' && git push "$R"`,
+		`git commit -m $"` + creds + `"`,
+		`git commit -m $'` + creds + `'`,
 		`git commit -Sm '` + creds + `'`,
 		`git commit -um '` + creds + `'`,
 		`git commit -Cm '` + creds + `'`,

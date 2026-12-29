@@ -227,7 +227,8 @@ var (
 // message keeps the text between from and to, when it is one text between quotes that no shell fills in: single quotes
 // with no backslash (fish reads one there), or double quotes with no `$`, backquote, backslash or `!`.
 func (p *parted) message(from, to int) {
-	if from < 0 || to > len(p.runes) || to-from < 2 {
+	if from < 0 || to > len(p.runes) || to-from < 2 || from > 0 && p.runes[from-1] == '$' {
+		// `$"…"` is a text Bash translates: not taken.
 		return
 	}
 	raw := p.runes[from:to]
