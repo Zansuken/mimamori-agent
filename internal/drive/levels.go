@@ -37,10 +37,18 @@ type Turns struct {
 	helpers bool
 	files   []File
 	agent   string
+	// switching says the change of agent is the switch at a usage limit (switch.go).
+	switching bool
 }
 
 // At is the manager's starts and messages at a level.
 func (m *Manager) At(level string) Turns { return Turns{m: m, level: level} }
+
+// Switching is the same, for the switch at a usage limit that the room decided (MIM-246, decision 0115).
+func (t Turns) Switching(on bool) Turns {
+	t.switching = on
+	return t
+}
 
 // To is the same, for a message its owner sends to another agent (decision 0131): "" keeps the thread's.
 func (t Turns) To(agent string) Turns {

@@ -942,7 +942,7 @@ func runThreadCommand(opts Options, threads *drive.Manager, command Command) boo
 		if command.Ask != "" {
 			return turns.SendAsked(command.ID, command.Thread, command.Ask, command.Text, command.Model, command.Mode)
 		}
-		turns = turns.Helping(command.Helpers).With(command.Attached).To(command.Agent)
+		turns = turns.Helping(command.Helpers).With(command.Attached).To(command.Agent).Switching(command.Switch)
 		if command.Now {
 			turns.SteerOnce(command.ID, command.Thread, command.Text, command.Model, command.Mode, command.Images...)
 			break
@@ -1006,7 +1006,7 @@ func runThreadCommand(opts Options, threads *drive.Manager, command Command) boo
 	case "thread-resume-go":
 		threads.AllowResume(command.Thread, command.ResumeGo)
 	case "thread-limit-ack":
-		threads.AckLimit(command.Thread, command.Rev)
+		threads.AckLimit(command.Thread, command.Rev, command.Next)
 	case "thread-setup":
 		threads.Setup(command.Thread, command.Claim, command.Project, command.Setup)
 	case "thread-run":

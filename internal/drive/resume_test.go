@@ -649,11 +649,11 @@ func TestAnOrderForAThreadThatIsNotHere(t *testing.T) {
 	if len(got) != 1 || got[0].Order != orderID || got[0].Why != resumeLost || got[0].Rev < 2 {
 		t.Fatalf("limits %+v", got)
 	}
-	s.m.AckLimit(id, got[0].Rev-1)
+	s.m.AckLimit(id, got[0].Rev-1, "")
 	if len(s.m.Limits()) != 1 {
 		t.Error("an older ack ended the report")
 	}
-	s.m.AckLimit(id, got[0].Rev)
+	s.m.AckLimit(id, got[0].Rev, "")
 	if len(s.m.Limits()) != 0 {
 		t.Error("the report outlives its ack")
 	}

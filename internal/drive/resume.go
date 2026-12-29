@@ -319,8 +319,8 @@ func (m *Manager) Limits() []LimitReport {
 	return all
 }
 
-// AckLimit says the room stored the report rev.
-func (m *Manager) AckLimit(id string, rev int) {
+// AckLimit says the room stored the report rev, and what it does next: "switch", "wait" or "" (MIM-246).
+func (m *Manager) AckLimit(id string, rev int, next string) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	if t, ok := m.threads[id]; ok && rev >= t.state.LimitRev && t.state.LimitOut != nil {

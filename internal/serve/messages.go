@@ -100,6 +100,10 @@ type Command struct {
 	// Seq is a thread-ack's, Rev a thread-changes-ack's or a thread-ship-ack's.
 	Seq int
 	Rev int
+	// Switch is a thread-send's: the change of agent is a switch at a usage limit (MIM-246, decision 0115). Next is a
+	// thread-limit-ack's: what the room does after the limit, "switch" or "wait", "" for nothing.
+	Switch bool
+	Next   string
 	// Gone is a thread-rest's: the thread was deleted, not archived.
 	Gone bool
 	// Order is a thread-ship's.
@@ -473,6 +477,8 @@ func parseThreadCommand(kind, text string) (Command, error) {
 		Mode     *string `json:"mode"`
 		Level    *string `json:"level"`
 		Now      *bool   `json:"now"`
+		Switch   *bool   `json:"switch"`
+		Next     *string `json:"next"`
 		To       *int    `json:"to"`
 		Files    *string `json:"files"`
 		Seq      *int    `json:"seq"`
@@ -634,6 +640,16 @@ func parseThreadCommand(kind, text string) (Command, error) {
 	}
 	if (v.Agent != nil && kind != "thread-send" || v.Resume != nil || v.Helper != nil) && kind != "thread-start" {
 		return Command{}, errors.New("a field of another command")
+	}
+	if v.Switch != nil && (kind != "thread-send" || !*v.Switch || v.Agent == nil) {
+		return Command{}, errors.New("a switch is a thread-send's, with its agent")
+	}
+	cmd.Switch = v.Switch != nil
+	if v.Next != nil {
+		if kind != "thread-limit-ack" || *v.Next != "switch" && *v.Next != "wait" {
+			return Command{}, errors.New("a field of another command")
+		}
+		cmd.Next = *v.Next
 	}
 	if v.Always != nil && kind != "thread-answer" {
 		return Command{}, errors.New("a field of another command")
