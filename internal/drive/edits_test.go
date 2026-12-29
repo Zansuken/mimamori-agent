@@ -69,7 +69,7 @@ func gateRefusesFor(t *testing.T, c closure, helpers []string, mode, dir, tool s
 	if err := os.WriteFile(plugin, openCodeGate, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	gate, err := openCodeGateSettings(mode, ":", filepath.Join(own, "loaded"), []string{}, helpers, c)
+	gate, err := openCodeGateSettings(mode, ":", filepath.Join(own, "loaded"), filepath.Join(own, "limit"), []string{}, helpers, c)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -158,5 +158,69 @@ func TestPiAcceptEditsAsksForWhatDecidesHowAnAgentRuns(t *testing.T) {
 		if !piGoesAhead("accept-edits", "write", file, dir, home) {
 			t.Errorf("%s is asked for", file)
 		}
+	}
+}
+
+// OpenCode 1.x says a plan's limit in a `session.status` of type `retry`, with a code in `action.reason` (seen, 1.19.6).
+// The plugin leaves `mima` a number for those two codes, and nothing for the rest: no sentence, link or name.
+func TestOpenCodeGateSaysTheLimitByItsCodeOnly(t *testing.T) {
+	node, err := exec.LookPath("node")
+	if err != nil {
+		t.Skip("node is not installed")
+	}
+	retry := func(status map[string]any) map[string]any {
+		return map[string]any{"type": "session.status", "properties": map[string]any{"sessionID": "s", "status": status}}
+	}
+	action := func(reason string) map[string]any {
+		return map[string]any{"reason": reason, "provider": "SECRET", "title": "SECRET", "message": "SECRET words", "link": "https://SECRET"}
+	}
+	for name, c := range map[string]struct {
+		event map[string]any
+		want  string
+	}{
+		"go plan":      {retry(map[string]any{"type": "retry", "attempt": 1, "message": "SECRET", "action": action("account_rate_limit"), "next": 1798544976131}), "1798544976131"},
+		"free tier":    {retry(map[string]any{"type": "retry", "attempt": 1, "message": "SECRET", "action": action("free_tier_limit"), "next": 1798545124873}), "1798545124873"},
+		"no time":      {retry(map[string]any{"type": "retry", "action": action("account_rate_limit")}), "0"},
+		"odd time":     {retry(map[string]any{"type": "retry", "action": action("account_rate_limit"), "next": "SECRET"}), "0"},
+		"another code": {retry(map[string]any{"type": "retry", "attempt": 1, "message": "Rate limit reached", "action": action("other_reason"), "next": 1798544976131}), ""},
+		"no action":    {retry(map[string]any{"type": "retry", "attempt": 1, "message": "Usage limit reached SECRET", "next": 1798544976131}), ""},
+		"busy":         {retry(map[string]any{"type": "busy"}), ""},
+		"not a status": {map[string]any{"type": "session.error", "properties": map[string]any{"error": map[string]any{"name": "APIError"}}}, ""},
+	} {
+		t.Run(name, func(t *testing.T) {
+			own := t.TempDir()
+			plugin := filepath.Join(own, "gate.mjs")
+			if err := os.WriteFile(plugin, openCodeGate, 0o600); err != nil {
+				t.Fatal(err)
+			}
+			limit := filepath.Join(own, "limit")
+			gate, err := openCodeGateSettings("ask", ":", filepath.Join(own, "loaded"), limit, []string{}, []string{}, closure{Home: t.TempDir(), Dir: own})
+			if err != nil {
+				t.Fatal(err)
+			}
+			event, _ := json.Marshal(map[string]any{"plugin": fileURL(plugin), "event": c.event, "dir": own})
+			script := `const call = JSON.parse(process.argv[1]);
+const { MimamoriGate } = await import(call.plugin);
+const hooks = await MimamoriGate({ directory: call.dir, worktree: call.dir });
+await hooks.event({ event: call.event });`
+			cmd := exec.Command(node, "--input-type=module", "-e", script, string(event))
+			cmd.Env = append(os.Environ(), "MIMA_OPENCODE_GATE="+string(gate))
+			if out, err := cmd.CombinedOutput(); err != nil {
+				t.Fatalf("%v: %s", err, out)
+			}
+			got, err := os.ReadFile(limit)
+			if c.want == "" {
+				if err == nil {
+					t.Errorf("the plugin said a limit: %q", got)
+				}
+				return
+			}
+			if err != nil || string(got) != c.want {
+				t.Errorf("the plugin left %q (%v), want %q", got, err, c.want)
+			}
+			if _, err := os.Stat(limit + ".tmp"); err == nil {
+				t.Error("a half-written file is left")
+			}
+		})
 	}
 }

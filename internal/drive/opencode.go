@@ -159,8 +159,8 @@ var openCodeSetupWait = 5 * time.Minute
 
 // openCodeRun is what one turn gives its process.
 type openCodeRun struct {
-	agent, mark, loaded string
-	env                 []string
+	agent, mark, loaded, limit string
+	env                        []string
 }
 
 // prepare writes the plugin, reads the member's settings, and checks that OpenCode would ask with what `mima` gives it.
@@ -174,6 +174,7 @@ func (d openCode) prepare(ctx context.Context, t *thread, path, dir string, msg 
 	_, _ = rand.Read(raw[:])
 	run.agent = "mima-" + hex.EncodeToString(raw[:])
 	run.loaded = filepath.Join(own, "loaded-"+run.agent)
+	run.limit = filepath.Join(own, "limit-"+run.agent)
 	// The plugin's mark never outlives the checks: whichever way they end, only `opencode acp` may leave one.
 	defer func() { _ = os.Remove(run.loaded) }()
 	if err := writeOwn(plugin, openCodeGate); err != nil {
@@ -221,7 +222,7 @@ func (d openCode) prepare(ctx context.Context, t *thread, path, dir string, msg 
 	if err != nil {
 		return failed("OPENCODE_CONFIG_CONTENT", errors.New("not JSON"))
 	}
-	gate, err := openCodeGateSettings(mode, mark, run.loaded, settings.mcpPrefixes(), msg.tools.openCodeTools(), m.closure(t, dir).moving(AgentOpenCode))
+	gate, err := openCodeGateSettings(mode, mark, run.loaded, run.limit, settings.mcpPrefixes(), msg.tools.openCodeTools(), m.closure(t, dir).moving(AgentOpenCode))
 	if err != nil {
 		return failed("the gate", err)
 	}
@@ -245,13 +246,13 @@ func (d openCode) prepare(ctx context.Context, t *thread, path, dir string, msg 
 }
 
 // openCodeGateSettings is MIMA_OPENCODE_GATE, what the plugin goes by.
-func openCodeGateSettings(mode, mark, loaded string, mcp, helpers []string, c closure) ([]byte, error) {
+func openCodeGateSettings(mode, mark, loaded, limit string, mcp, helpers []string, c closure) ([]byte, error) {
 	program, err := os.Executable()
 	if err != nil {
 		return nil, err
 	}
 	return json.Marshal(map[string]any{
-		"mode": mode, "mark": mark, "loaded": loaded, "mcp": mcp, "helpers": helpers, "own": agentOwn,
+		"mode": mode, "mark": mark, "loaded": loaded, "limit": limit, "mcp": mcp, "helpers": helpers, "own": agentOwn,
 		"closed": []string{program, "closed-gate", c.word()},
 	})
 }
@@ -345,7 +346,7 @@ func (d openCode) turn(t *thread, msg message, dir string) (string, string) {
 	case failure != "":
 		return StatusFailed, failure
 	}
-	defer func() { _ = os.Remove(run.loaded) }()
+	defer func() { _ = os.Remove(run.loaded); _ = os.Remove(run.limit) }()
 
 	cmd := exec.Command(path, "acp")
 	cmd.Dir, cmd.Env = dir, run.env
@@ -372,7 +373,14 @@ func (d openCode) turn(t *thread, msg message, dir string) (string, string) {
 		}
 	}()
 
+	watching, watched := make(chan struct{}), make(chan struct{})
+	go func() {
+		defer close(watched)
+		play.watchLimit(d, watching)
+	}()
 	reason, failed := play.converse(msg, images)
+	close(watching)
+	<-watched
 
 	m.mu.Lock()
 	play.flush()
@@ -400,9 +408,18 @@ func (d openCode) turn(t *thread, msg message, dir string) (string, string) {
 	if errors.Is(failed, errOutruled) {
 		return statusOutruled, ""
 	}
+	// The plan's limit ended the turn: said by the plugin, and the turn was cancelled for it (decision 0115).
+	if play.limit != nil && !stopping {
+		m.hitLimit(t, *play.limit)
+		return StatusFailed, openCodeNoResult
+	}
 	if failed != nil {
 		var refusal *acp.Error
 		var shown shownError
+		if resets, limited := openCodeLimited(failed, m.opts.Now()); limited {
+			m.hitLimit(t, resets)
+			return StatusFailed, openCodeNoResult
+		}
 		// Signed out, OpenCode refuses the model rather than saying so.
 		asking, done := context.WithTimeout(context.Background(), probeWait)
 		defer done()
@@ -451,6 +468,66 @@ type openCodeTurn struct {
 	loose bool
 	// prompts are the turn's, once its first is sent (steeracp.go).
 	prompts *acpPrompts
+	// limit is when the plan's limit resets (the zero time when nobody knows), once the plugin said it is reached.
+	limit *time.Time
+}
+
+// A reset nearer than this is no time the provider gave: OpenCode backs off for seconds between its own attempts.
+const openCodeLeast = time.Minute
+
+// openCodeCodes are the only codes of OpenCode's own that say a plan's limit is reached, whatever the words (decision
+// 0115): `account_rate_limit` and `free_tier_limit` in a `retry` of 1.x, which its plugin hears, `provider.go-limit` and
+// `provider.free-limit` in the error of a prompt of 2.x. A short rate limit, an overloaded server, another provider's
+// quota or a workspace's budget have none of them.
+var openCodeCodes = []string{"provider.go-limit", "provider.free-limit"}
+
+// openCodeLimited says OpenCode 2.x refused the prompt for its plan's limit, and when it resets (zero when it didn't
+// say, or said a time no provider's header gives). Nothing else of the error is read.
+func openCodeLimited(failed error, now time.Time) (time.Time, bool) {
+	var refusal *acp.Error
+	var data struct {
+		Name  string `json:"errorName"`
+		Retry int64  `json:"retryAfterMs"`
+	}
+	if !errors.As(failed, &refusal) || json.Unmarshal(refusal.Data, &data) != nil || !slices.Contains(openCodeCodes, data.Name) {
+		return time.Time{}, false
+	}
+	if after := time.Duration(data.Retry) * time.Millisecond; data.Retry > 0 && after >= openCodeLeast {
+		return now.Add(after), true
+	}
+	return time.Time{}, true
+}
+
+// watchLimit waits for the plugin's file, which it writes when OpenCode 1.x says its plan's limit is reached: a number,
+// the time of OpenCode's next attempt in milliseconds. OpenCode would retry for ever, so the turn is cancelled, and it
+// ends with the limit. The file is never read for more than a number: whatever else it holds is no time.
+func (p *openCodeTurn) watchLimit(d openCode, over <-chan struct{}) {
+	for tick := time.NewTicker(200 * time.Millisecond); ; {
+		select {
+		case <-over:
+			tick.Stop()
+			return
+		case <-tick.C:
+		}
+		raw, err := os.ReadFile(p.run.limit)
+		if err != nil {
+			continue
+		}
+		tick.Stop()
+		var resets time.Time
+		if next, err := strconv.ParseInt(strings.TrimSpace(string(raw)), 10, 64); err == nil && next > 0 {
+			if at := time.UnixMilli(next); !at.Before(p.m.opts.Now().Add(openCodeLeast)) {
+				resets = at
+			}
+		}
+		p.m.mu.Lock()
+		defer p.m.mu.Unlock()
+		if p.limit == nil && !p.t.stopping {
+			p.limit = &resets
+			d.interrupt(p.t)
+		}
+		return
+	}
 }
 
 type openCodeCall struct {

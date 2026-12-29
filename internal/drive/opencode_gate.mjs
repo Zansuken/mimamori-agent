@@ -1,9 +1,10 @@
 // mimamori: loaded by the `opencode acp` that `mima serve` starts for a thread, and by no other (decision 0107).
 // OpenCode asks for a shell call only for what its parser takes for a command, and a tool of one's own asks nothing:
 // this adds a command that does nothing to every shell call, and refuses the tools nobody could be asked about. It also
-// asks `mima` whether a call reaches Mimamori's own files, in every mode (decision 0121).
+// asks `mima` whether a call reaches Mimamori's own files, in every mode (decision 0121). It also tells `mima` when
+// OpenCode says, by a code of its own, that the plan's usage limit is reached (decision 0115).
 import { spawnSync } from "node:child_process";
-import { lstatSync, realpathSync, writeFileSync } from "node:fs";
+import { lstatSync, realpathSync, renameSync, writeFileSync } from "node:fs";
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 
 // The way of a file from base, by name, or null when it is not in it.
@@ -91,7 +92,20 @@ export const MimamoriGate = async ({ directory, worktree } = {}) => {
 		return said.stdout ? JSON.parse(said.stdout).hookSpecificOutput.permissionDecisionReason : null;
 	};
 
+	// The only codes that say so (OpenCode 1.x, `session.status` of type `retry`): never its words, a short rate limit or
+	// an overloaded server, which have none. All that goes to `mima` is `next`, when OpenCode will try again, as a
+	// number: it takes it for the reset only if a provider can have said so.
+	const limits = ["account_rate_limit", "free_tier_limit"];
+
 	return {
+		event: async ({ event }) => {
+			const status = event?.type === "session.status" ? event.properties?.status : undefined;
+			if (!gate.limit || status?.type !== "retry" || !limits.includes(status.action?.reason)) return;
+			try {
+				writeFileSync(`${gate.limit}.tmp`, String(Number.isSafeInteger(status.next) && status.next > 0 ? status.next : 0));
+				renameSync(`${gate.limit}.tmp`, gate.limit);
+			} catch {}
+		},
 		"tool.execute.before": async (input, output) => {
 			if (refused(input.tool)) throw new Error("Mimamori refuses this tool: it cannot ask anyone about it.");
 			const why = closed(input.tool, output.args);

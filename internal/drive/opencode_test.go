@@ -234,6 +234,7 @@ func playOpenCode(record string) int {
 	_ = os.WriteFile(record+".env", raw, 0o600)
 	var gate struct {
 		Loaded string `json:"loaded"`
+		Limit  string `json:"limit"`
 	}
 	_ = json.Unmarshal([]byte(os.Getenv("MIMA_OPENCODE_GATE")), &gate)
 	agent := content.DefaultAgent
@@ -317,6 +318,12 @@ func playOpenCode(record string) int {
 				}
 				continue
 			}
+			if word := strings.Fields(text + " reply")[0]; strings.HasPrefix(word, "limit") || strings.HasPrefix(word, "notlimit") {
+				if !f.limits(word, gate.Limit, line.ID) {
+					return 7
+				}
+				continue
+			}
 			reason := f.play(strings.Fields(text + " reply")[0])
 			if reason == "" {
 				return 7
@@ -324,6 +331,55 @@ func playOpenCode(record string) int {
 			answer(`{"stopReason":"` + reason + `"}`)
 		}
 	}
+}
+
+// limits plays what OpenCode says at a limit. 1.x: its plugin hears a `retry` whose action names the plan's limit and
+// leaves the number `next` in the turn's file, then OpenCode retries until it is cancelled, and answers `end_turn`
+// (seen, 1.19.6). 2.x: the prompt is refused with an error that names the code and says when (seen, 2.7.0). Every
+// message holds SECRET words, as OpenCode's own do.
+func (f *fakeOpenCode) limits(word, file string, id json.RawMessage) bool {
+	refuse := func(code int, name, retry string) {
+		f.say(fmt.Sprintf(`{"jsonrpc":"2.0","id":%s,"error":{"code":%d,"message":"SECRET words of the plan","data":{"service":"session","errorName":%s%s}}}`, id, code, quote(name), retry))
+	}
+	soon := time.Date(2026, 12, 16, 14, 2, 3, 0, time.UTC)
+	switch word {
+	case "limit-go2":
+		refuse(-32603, "provider.go-limit", fmt.Sprintf(`,"status":429,"retryAfterMs":%d`, resetsAt.Sub(time.Date(2026, 12, 16, 14, 2, 0, 0, time.UTC)).Milliseconds()))
+	case "limit-free2":
+		refuse(-32603, "provider.free-limit", `,"status":429`)
+	case "limit-sec2":
+		refuse(-32603, "provider.go-limit", `,"status":429,"retryAfterMs":1`)
+	case "notlimit-quota2":
+		refuse(-32003, "provider.quota", `,"status":429,"retryAfterMs":60000`)
+	case "notlimit-budget2":
+		refuse(-32603, "provider.budget-limit", `,"status":429,"retryAfterMs":60000`)
+	case "notlimit-short2":
+		refuse(-32603, "APIError", ``)
+	case "notlimit-plain":
+		f.say(fmt.Sprintf(`{"jsonrpc":"2.0","id":%s,"error":{"code":-32603,"message":"SECRET words of the plan"}}`, id))
+	case "limit-go", "limit-free", "limit-backoff", "limit-unsaid", "limit-words":
+		next := map[string]string{
+			"limit-go": fmt.Sprint(resetsAt.UnixMilli()), "limit-free": fmt.Sprint(resetsAt.UnixMilli()),
+			"limit-backoff": fmt.Sprint(soon.UnixMilli()), "limit-unsaid": "0",
+			// Nothing but a number is ever written; a file that says more is read as no time.
+			"limit-words": "SECRET words of the plan, https://example.com/SECRET",
+		}[word]
+		// As the plugin does: a file of its own, whole once it is there.
+		if os.WriteFile(file+".tmp", []byte(next), 0o600) != nil || os.Rename(file+".tmp", file) != nil {
+			return false
+		}
+		for {
+			line, ok := f.next()
+			if !ok {
+				return false
+			}
+			if line.Method == "session/cancel" {
+				f.say(`{"jsonrpc":"2.0","id":` + string(id) + `,"result":{"stopReason":"end_turn"}}`)
+				return true
+			}
+		}
+	}
+	return true
 }
 
 // kept is the fake session on disk: its model, then its effort.
@@ -767,6 +823,59 @@ func TestOpenCodeSignedOutSaysSo(t *testing.T) {
 	s.startOpenCode("reply", "ask")
 	if last := lastOf(s.waitTurns(id, 1)); last.Status != StatusFailed || *last.Error != openCodeSignedOut {
 		t.Errorf("turn %+v: %v", last, last.Error)
+	}
+}
+
+// limitedOpenCode is how the thread's turn ends when OpenCode said the plan's limit: nothing of what it said, and the
+// time (when it is a time) the limit resets.
+func TestOpenCodeSaysItsLimit(t *testing.T) {
+	for prompt, resets := range map[string]time.Time{
+		// 1.x, through the plugin: Go plan, free tier; a backoff of seconds, no number and a file of words are no time.
+		"limit-go": resetsAt, "limit-free": resetsAt, "limit-backoff": {}, "limit-unsaid": {}, "limit-words": {},
+		// 2.x, through the prompt's error: `retryAfterMs` when the provider sent it.
+		"limit-go2": resetsAt, "limit-free2": {}, "limit-sec2": {},
+	} {
+		t.Run(prompt, func(t *testing.T) {
+			s := newOpenCodeSetup(t)
+			s.startOpenCode(prompt, "ask")
+			s.stoppedByLimit(s.waitTurns(id, 1), resets)
+		})
+	}
+}
+
+// A short rate limit, an overloaded server, another provider's quota, a workspace's budget and a failure OpenCode
+// does not code: today's message, and no limit.
+func TestWhatIsNoLimitOfOpenCodesPlan(t *testing.T) {
+	for _, prompt := range []string{"notlimit-quota2", "notlimit-budget2", "notlimit-short2", "notlimit-plain"} {
+		t.Run(prompt, func(t *testing.T) {
+			s := newOpenCodeSetup(t)
+			s.startOpenCode(prompt, "ask")
+			entries := s.waitTurns(id, 1)
+			failedWith(t, entries, "SECRET words of the plan")
+			s.quiet(id)
+			if got := s.m.Limits(); len(got) != 0 {
+				t.Errorf("limits %+v", got)
+			}
+		})
+	}
+}
+
+// The turn that hit the limit can be resumed at the reset, as Claude Code's and Codex's.
+func TestAnOpenCodeThreadResumesAtItsReset(t *testing.T) {
+	for _, prompt := range []string{"limit-go", "limit-go2"} {
+		t.Run(prompt, func(t *testing.T) {
+			s := newOpenCodeSetup(t)
+			s.startOpenCode(prompt, "ask")
+			s.waitTurns(id, 1)
+			s.quiet(id)
+			s.plan(id, orderID)
+			s.at(resetsAt.Add(time.Minute))
+			s.askedFor(orderID)
+			s.allow(id, orderID, continues)
+			s.waitTurns(id, 2)
+			s.quiet(id)
+			s.prompted(id, prompt, "resumed: "+continues)
+		})
 	}
 }
 

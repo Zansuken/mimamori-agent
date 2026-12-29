@@ -2,6 +2,21 @@
 
 What each `mima` release changes in what leaves the machine, and how it behaves.
 
+## 0.1.37
+
+- **OpenCode's usage limit is recognized, and the thread can resume at its reset (MIM-249, decision 0115).** When an
+  OpenCode thread meets the limit of its own Go plan or its free tier, the turn now ends, and its owner sees that the
+  limit is reached and, when OpenCode's provider said it, when it resets, as for Claude Code and Codex. "Resume at reset"
+  works for it. Only a code OpenCode gives for these two limits counts (`account_rate_limit` and `free_tier_limit` in
+  OpenCode 1.x, heard by `mima`'s plugin, whose turn is cancelled so that OpenCode stops retrying; `provider.go-limit` and
+  `provider.free-limit` in the prompt's error of OpenCode 2.x). A sentence is never read. A short rate limit, an
+  overloaded server, a network failure, another provider's quota, a workspace's budget and any model of another
+  provider stay the turn's error, as before. An OpenCode that sends none of these codes behaves as before.
+  - New on the wire: nothing but what 0115 already lets through, that the limit was reached and when it resets. The
+    plugin hands `mima` one number, the time of OpenCode's next attempt, never a name, a link or OpenCode's words.
+  - Seen against OpenCode 1.19.6 and 2.7.0 with a local fake provider, not against OpenCode's own service. 2.7.0
+    changed its plugin API, which the rest of the OpenCode driver (0107) is not proven against.
+
 ## 0.1.36 (2026-12-29)
 
 - **The closed-folder guard no longer refuses text that nothing runs (MIM-222, decision 0121).** On Linux and macOS, a
