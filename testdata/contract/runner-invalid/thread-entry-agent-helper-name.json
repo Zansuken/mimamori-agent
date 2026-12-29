@@ -1,0 +1,21 @@
+{
+	"type": "thread-entry",
+	"thread": "0b9d6c1e-2f4a-4f0e-9a51-7f3c2d1e8a90",
+	"seq": 4,
+	"entry": {
+		"kind": "agent",
+		"at": "2026-12-29T14:05:00.000Z",
+		"was": "claude-code",
+		"agent": "codex",
+		"mode": "ask",
+		"text": "You are taking over this work from Claude Code.",
+		"handover": {
+			"helpers": [
+				{
+					"number": 1,
+					"name": "SECRET"
+				}
+			]
+		}
+	}
+}

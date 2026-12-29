@@ -238,7 +238,7 @@ func TestNoGoingBackBeforeAChange(t *testing.T) {
 func TestTheHandoverIsShortAndPassesNoAttachment(t *testing.T) {
 	m := &Manager{threads: map[string]*thread{}}
 	th := &thread{id: id}
-	add := func(e Entry) { th.journal = append(th.journal, Numbered{Thread: id, Seq: len(th.journal), Entry: e}) }
+	add := keeps(th)
 	add(Entry{Kind: KindPrompt, Text: strings.Repeat("r", MaxHandRequest+50), Images: []Image{{ID: msgA, Type: "image/png"}}})
 	add(Entry{Kind: KindTool, Name: "Bash", Input: "cat .env"})
 	add(Entry{Kind: KindToolResult, Output: "SECRET-OUTPUT"})
@@ -251,8 +251,8 @@ func TestTheHandoverIsShortAndPassesNoAttachment(t *testing.T) {
 	if len([]rune(h.Request)) > MaxHandRequest || h.Plan != "1. do it" || h.Reply != "first reply" || h.Images != 1 || h.Files != 0 {
 		t.Errorf("handover %+v", h)
 	}
-	text := h.Text(AgentClaude, AgentCodex)
-	if strings.Contains(text, "SECRET") || strings.Contains(text, "cat .env") || !strings.Contains(text, "1 image. They aren't included") {
+	text := h.Text(AgentClaude)
+	if strings.Contains(text, "SECRET") || strings.Contains(text, "cat .env") || !strings.Contains(text, "1 image that can't be passed on") {
 		t.Errorf("text %q", text)
 	}
 }

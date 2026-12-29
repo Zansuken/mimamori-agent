@@ -534,7 +534,7 @@ func (t Turns) StartHelper(id, path string, of HelperOf, ask, agent, prompt, mod
 		return false
 	}
 	from := state{Agent: agent, Path: path, Project: lead.state.Project, Worktree: true, Rules: rules, Lead: lead.id, Number: of.Number,
-		Commit: a.commit, Base: a.branch, Task: cut(firstLine(prompt), maxTask)}
+		Commit: a.commit, Base: a.branch, Task: cut(firstLine(prompt), maxTask), Name: a.Name}
 	if from.Agent == AgentClaude {
 		from.Agent = ""
 	}

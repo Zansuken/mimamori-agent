@@ -64,9 +64,15 @@ What each `mima` release changes in what leaves the machine, and how it behaves.
   `mima` hands the thread over in one place (`changeAgent`, which MIM-246's switch at a usage limit will call), then runs
   the message there. The new agent starts a conversation of its own, in the same folder and on the same branch (a new
   Claude Code or Pi session gets a new id; going back to an earlier agent never resumes its old conversation), and reads
-  first a short handover put together with no AI from the thread's masked entries: the request, the last plan, the
-  previous agent's last reply and the state of the branch. Never a tool's input or output, nor what going back took
-  away; images and files are counted, never passed on. The thread gets an `agent` entry with what was received.
+  first a short handover put together with no AI from the thread's masked entries: the request (for a helper, its lead's
+  task; a first message with only a file stays the request), the last plan, the previous agent's last reply, the latest
+  message when it isn't the first, and the state of the branch. Never a tool's input or output, nor what going back took
+  away. It is told where the files of earlier messages are in `~/.mimamori/files/<thread>/`, as a first agent is, and a
+  lead's open helpers with their names and states; images are counted. The thread gets an `agent` entry with what was
+  received, which says how many files and helpers and never where nor which.
+  - New on the machine: `~/.mimamori/threads/<thread>.known`, for the member only. It keeps what a handover is made of (the
+    prompts, each turn's last reply and plan, masked and cut), since the journal drops an entry once the server has it. It
+    goes with the thread.
   - Refused, with the reason under the message, and nothing changed: during a turn, an agent this `mima` can't drive,
     one the team doesn't allow, a mode that lets the new agent do more without asking than the thread's did (Codex's
     Accept edits runs commands, Antigravity's Plan edits), an agent with no mode as strict, and an agent that can't lead

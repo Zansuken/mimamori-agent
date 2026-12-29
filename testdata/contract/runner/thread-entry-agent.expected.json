@@ -15,7 +15,11 @@
 			"plan": "1. The form\n2. Declined cards",
 			"reply": "The form is in place. Next are the declined cards.",
 			"branch": "8 files changed on the branch mimamori/0b9d6c1e, against dev (+120 -14).",
-			"images": 2
+			"latest": "Then the receipt page.",
+			"images": 2,
+			"files": 1,
+			"passed": 3,
+			"helpers": 2
 		}
 	}
 }

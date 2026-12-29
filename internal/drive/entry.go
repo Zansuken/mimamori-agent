@@ -197,6 +197,9 @@ type Entry struct {
 	Agent    string
 	Stricter bool
 	Hand     *HandParts
+	// auto says Mimamori wrote the prompt, not its owner: a switch's or a resume's own words. For this machine only: it is
+	// in no JSON.
+	auto bool
 }
 
 // HandParts are the parts of a handover, each masked, as the thread shows them.
@@ -205,8 +208,16 @@ type HandParts struct {
 	Plan    string `json:"plan,omitempty"`
 	Reply   string `json:"reply,omitempty"`
 	Branch  string `json:"branch,omitempty"`
-	Images  int    `json:"images,omitempty"`
-	Files   int    `json:"files,omitempty"`
+	Latest  string `json:"latest,omitempty"`
+	// ByLead and LatestByLead: a helper's lead wrote the request, or the latest message.
+	ByLead       bool `json:"byLead,omitempty"`
+	LatestByLead bool `json:"latestByLead,omitempty"`
+	// Images and Files were not passed on; Passed files were: how many, never which nor where. Helpers counts a lead's
+	// open ones.
+	Images  int `json:"images,omitempty"`
+	Files   int `json:"files,omitempty"`
+	Passed  int `json:"passed,omitempty"`
+	Helpers int `json:"helpers,omitempty"`
 }
 
 // MarshalJSON writes the entry's own fields only.

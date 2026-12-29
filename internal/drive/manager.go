@@ -149,7 +149,9 @@ type state struct {
 	Number int    `json:"number,omitempty"`
 	Commit string `json:"commit,omitempty"`
 	Task   string `json:"task,omitempty"`
-	Reply  string `json:"reply,omitempty"`
+	// Name is the one its lead gave it (decision 0126).
+	Name  string `json:"name,omitempty"`
+	Reply string `json:"reply,omitempty"`
 	// Parts are the texts that stood at each result of the agent so far this turn, in order, and Banked says Reply is
 	// the last of them (decision 0127). Both are empty for an agent whose turn ends at its first result.
 	Parts  []string      `json:"parts,omitempty"`
@@ -225,13 +227,17 @@ type message struct {
 	// (decision 0131). "" keeps the thread's. switching says that change is the switch at a usage limit (switch.go).
 	agent     string
 	switching bool
+	// auto says the server wrote it, as no message waited at the plan's reset (resume.go).
+	auto bool
 }
 
 type thread struct {
 	id      string
 	state   state
 	journal []Numbered
-	queue   []message
+	// known is what a handover is made of (known.go).
+	known handKept
+	queue []message
 	// unparked says messages kept at a usage limit are in the queue: the file follows them (resume.go).
 	unparked bool
 	// busy is a turn running, or being set up.
@@ -461,6 +467,7 @@ func Open(opts Options) (*Manager, error) {
 		}
 		t.unsentOf()
 		t.journal = m.readJournal(t)
+		m.loadKnown(t)
 		m.loadPoints(t)
 		started = append(started, m.loadRuns(t)...)
 		m.threads[id] = t
@@ -1127,7 +1134,8 @@ func (m *Manager) turn(t *thread, msg message) (string, string) {
 
 // promptEntry is a message's prompt. Called with the lock held.
 func (m *Manager) promptEntry(t *thread, msg message) Entry {
-	prompt := Entry{Kind: KindPrompt, At: stamp(m.opts.Now()), Text: cut(t.masker.Text(msg.text), MaxText), Model: msg.model, Mode: msg.mode, Images: msg.images, Attached: msg.files, Watch: msg.watch, From: msg.from, Resume: msg.resume}
+	prompt := Entry{Kind: KindPrompt, At: stamp(m.opts.Now()), Text: cut(t.masker.Text(msg.text), MaxText), Model: msg.model, Mode: msg.mode, Images: msg.images, Attached: msg.files, Watch: msg.watch, From: msg.from, Resume: msg.resume,
+		auto: msg.auto || msg.switching}
 	if msg.now > 0 {
 		// Sent now and run on its own: the page knows it by its id.
 		prompt.Message = msg.command
@@ -1292,6 +1300,7 @@ func (m *Manager) emit(t *thread, entry Entry) {
 	}
 	m.save(t)
 	t.journal = append(t.journal, n)
+	m.remember(t, n)
 	m.signal()
 }
 

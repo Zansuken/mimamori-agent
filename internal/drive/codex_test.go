@@ -183,6 +183,7 @@ func playCodex(record string) int {
 			for _, block := range v.Input {
 				text += block.Text
 			}
+			opensFiles(text)
 			text = afterHandover(text)
 			if strings.HasPrefix(text, "do ") {
 				f.remembers(line, text, answer)
