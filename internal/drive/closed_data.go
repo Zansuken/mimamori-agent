@@ -209,7 +209,14 @@ func (p *parted) starts(from int) bool {
 		return true
 	}
 	switch p.runes[at] {
-	case '\n', ';', '|':
+	case '\n':
+		// Unless a backquote ends the line before, which PowerShell joins to this one.
+		before := at - 1
+		if before >= 0 && p.runes[before] == '\r' {
+			before--
+		}
+		return before < 0 || p.runes[before] != '`'
+	case ';', '|':
 		return true
 	case '&':
 		return at >= 1 && p.runes[at-1] == '&' && (at < 2 || p.runes[at-2] != '&')

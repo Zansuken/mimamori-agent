@@ -122,6 +122,9 @@ func TestWhereTextGoesIsStillJudged(t *testing.T) {
 		"Write-Output x; & @'\n../../credentials.json\n'@",
 		"Write-Output x & @'\n../../credentials.json\n'@",
 		"(& @'\n../../credentials.json\n'@)",
+		"& `\n@'\n../../credentials.json\n'@",
+		"& `\r\n@'\n../../credentials.json\n'@ | Set-Content x",
+		"&\u00a0@'\n../../credentials.json\n'@ | Set-Content x",
 		"@'\n" + patch("*** Update File: web/a.ts", "*** Move to: ../../x.json", "@@", "+x") + "\n'@ | apply_patch",
 		"@'\nconst f = require(\"fs\").readFileSync(\"../../credentials.json\")\n'@ | node -",
 	} {
