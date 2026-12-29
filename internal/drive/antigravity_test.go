@@ -144,7 +144,90 @@ const (
 	gitPush   = `{"CommandLine":"git push","WaitMsBeforeAsync":5000,"toolSummary":"Push it"}`
 )
 
+// playAgyUsage is `agy usage --json`: the recorded answer (agent/testdata/agy/usage.json, every value made up), changed as
+// MIMA_FAKE_AGY_USAGE says. Every word of the plan in it is SECRET: none may leave.
+func playAgyUsage(record string) int {
+	if file, err := os.OpenFile(record+".usage", os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o600); err == nil {
+		_, _ = file.WriteString(strings.Join(os.Args[1:], " ") + "\n")
+		_ = file.Close()
+	}
+	mode := os.Getenv("MIMA_FAKE_AGY_USAGE")
+	switch mode {
+	case "fails":
+		fmt.Fprintln(os.Stderr, "SECRET words of the plan")
+		return 1
+	case "hangs":
+		time.Sleep(time.Minute)
+		return 0
+	case "not-json":
+		fmt.Println("SECRET words of the plan")
+		return 0
+	}
+	raw, err := os.ReadFile(os.Getenv("MIMA_FAKE_AGY_USAGE_FILE"))
+	if err != nil {
+		return 3
+	}
+	var usage map[string]any
+	if json.Unmarshal(raw, &usage) != nil {
+		return 3
+	}
+	usage["response"] = "SECRET words of the plan"
+	data := usage["command"].(map[string]any)["data"].(map[string]any)
+	data["description"] = "SECRET words of the plan"
+	groups := data["groups"].([]any)
+	gemini := groups[0].(map[string]any)
+	buckets := gemini["buckets"].([]any)
+	bucket := buckets[0].(map[string]any)
+	at := func(t time.Time) string { return t.UTC().Format(time.RFC3339) }
+	other := func(name string, left float64) map[string]any {
+		return map[string]any{"name": name, "description": "SECRET", "buckets": []any{map[string]any{
+			"id": "other-weekly", "name": "SECRET plan", "window": "weekly", "remaining_fraction": left, "reset_time": at(resetsAt.Add(5 * time.Hour))}}}
+	}
+	switch mode {
+	case "left":
+	case "exhausted":
+		bucket["remaining_fraction"], bucket["reset_time"] = 0, at(resetsAt)
+	case "exhausted-two":
+		bucket["remaining_fraction"], bucket["reset_time"] = 0, at(resetsAt)
+		daily := map[string]any{"id": "gemini-daily", "name": "SECRET", "window": "daily", "remaining_fraction": 0, "reset_time": at(resetsAt.Add(3 * time.Hour))}
+		gemini["buckets"] = append(buckets, daily)
+	case "exhausted-one-of-two":
+		bucket["remaining_fraction"], bucket["reset_time"] = 0, at(resetsAt)
+		gemini["buckets"] = append(buckets, map[string]any{"id": "gemini-daily", "name": "SECRET", "window": "daily", "remaining_fraction": 0.5, "reset_time": at(resetsAt.Add(3 * time.Hour))})
+	case "exhausted-nodate":
+		bucket["remaining_fraction"] = 0
+		delete(bucket, "reset_time")
+	case "exhausted-odd-date":
+		bucket["remaining_fraction"], bucket["reset_time"] = 0, "SECRET soon"
+	case "exhausted-no-fraction":
+		delete(bucket, "remaining_fraction")
+	case "exhausted-other-group":
+		bucket["remaining_fraction"], bucket["reset_time"] = 0, at(resetsAt)
+		usage["command"].(map[string]any)["data"].(map[string]any)["groups"] = []any{gemini, other("Claude Models", 0)}
+	case "exhausted-only-other-group":
+		bucket["remaining_fraction"] = 0.5
+		usage["command"].(map[string]any)["data"].(map[string]any)["groups"] = []any{other("Claude Models", 0)}
+	case "exhausted-no-group":
+		gemini["name"] = "SECRET models"
+		bucket["remaining_fraction"] = 0
+	case "exhausted-not-success":
+		usage["status"] = "ERROR"
+		bucket["remaining_fraction"] = 0
+	case "exhausted-not-usage":
+		usage["command"].(map[string]any)["name"] = "cost"
+		bucket["remaining_fraction"] = 0
+	default:
+		return 3
+	}
+	out, _ := json.Marshal(usage)
+	fmt.Println(string(out))
+	return 0
+}
+
 func playAgy(record string) int {
+	if len(os.Args) > 1 && os.Args[1] == "usage" {
+		return playAgyUsage(record)
+	}
 	dir, _ := os.Getwd()
 	f := &fakeAgy{in: bufio.NewReader(os.Stdin), record: record, dir: dir}
 	planning := false
@@ -165,7 +248,11 @@ func playAgy(record string) int {
 		}
 		switch line.Method {
 		case "initialize":
-			answer(`{"protocolVersion":1,"agentInfo":{"name":"Antigravity ACP Server","version":"1.6.0"}}`)
+			version := "1.6.0"
+			if v := os.Getenv("MIMA_FAKE_AGY_VERSION"); v != "" {
+				version = v
+			}
+			answer(`{"protocolVersion":1,"agentInfo":{"name":"Antigravity ACP Server","version":"` + version + `"}}`)
 		case "session/new":
 			if broken == "signed-out" {
 				refuse(-32000, "Authentication required")
@@ -234,6 +321,10 @@ func playAgy(record string) int {
 				}
 				continue
 			}
+			if strings.HasPrefix(text, "failing") {
+				refuse(-32603, "SECRET words of the plan")
+				continue
+			}
 			reason := f.play(strings.Fields(text + " reply")[0])
 			if reason == "" {
 				return 7
@@ -258,6 +349,8 @@ func (f *fakeAgy) play(scenario string) string {
 		inside = "/" + inside
 	}
 	switch scenario {
+	case "refused":
+		return "refusal"
 	case "tokens":
 		f.tokens()
 	case "reply":

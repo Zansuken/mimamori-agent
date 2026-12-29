@@ -14,6 +14,18 @@ What each `mima` release changes in what leaves the machine, and how it behaves.
     that the limit was reached and when it resets goes on, as for the others. A local model has no rule.
   - A Pi that doesn't send the event, or a provider with no rule, behaves as before.
 
+- **Antigravity's usage limit is recognized, and the thread can resume at its reset (MIM-250, decision 0115).** `agy acp`
+  says nothing of a limit, so after a turn fails `mima` runs `agy usage --json` once, with five seconds, and reads
+  whether the limit of the group that covers the thread's model (Gemini models for a Gemini model) is used up. If so the
+  turn ends on the limit, its owner sees it with the reset when `agy` gave one, and "Resume at reset" works as for Claude
+  Code and Codex. Any other failure, a limit with something left, the command failing, timing out or printing something
+  else, a model no group covers, a Gemini API key (which has no plan) and an `agy` older than 1.5.22 keep the turn's
+  error, as before.
+  - Nothing new leaves the machine but that the limit was reached and when it resets: never how much is left, a group's
+    or a plan's name, or `agy`'s words. The command writes in `agy`'s own folder what its first command always writes (a
+    default project record, logs); it runs no model and starts no conversation.
+  - Seen with `agy` 1.6.5 against the real account, once, with a full allowance: no real limit has been seen.
+
 - **OpenCode's usage limit is recognized, and the thread can resume at its reset (MIM-249, decision 0115).** When an
   OpenCode thread meets the limit of its own Go plan or its free tier, the turn now ends, and its owner sees that the
   limit is reached and, when OpenCode's provider said it, when it resets, as for Claude Code and Codex. "Resume at reset"

@@ -223,23 +223,42 @@ func (d antigravity) turn(t *thread, msg message, dir string) (string, string) {
 	if loose != "" {
 		return StatusFailed, loose
 	}
+	// A turn that failed may have met its plan's limit, which agy doesn't say: its own command does (decision 0115).
+	// Only once the turn failed; the turn keeps its own error unless the limit of its model's group is reached.
+	failing := func(words string) (string, string) {
+		if stopping {
+			return StatusFailed, words
+		}
+		model := msg.model
+		if model == "default" {
+			model = play.current
+		}
+		if resets, limited := agyLimited(agy, play.version, model); limited {
+			m.hitLimit(t, resets)
+			return StatusFailed, antigravityNoResult
+		}
+		return StatusFailed, words
+	}
 	if failed != nil {
 		var refusal *acp.Error
+		var shown shownError
 		switch {
 		case errors.Is(failed, errOutruled):
 			return statusOutruled, ""
 		case errors.Is(failed, errSignedOut):
 			return StatusFailed, antigravitySignedOut
+		case errors.As(failed, &shown):
+			return StatusFailed, failed.Error()
 		case errors.Is(failed, acp.ErrClosed) && ended != nil:
-			return StatusFailed, exitFailure("agy", ended)
+			return failing(exitFailure("agy", ended))
 		case errors.Is(failed, acp.ErrClosed):
-			return StatusFailed, antigravityNoResult
+			return failing(antigravityNoResult)
 		case errors.Is(failed, context.DeadlineExceeded):
-			return StatusFailed, antigravitySilent
+			return failing(antigravitySilent)
 		case errors.As(failed, &refusal):
-			return StatusFailed, refusal.Error()
+			return failing(refusal.Error())
 		}
-		return StatusFailed, failed.Error()
+		return failing(failed.Error())
 	}
 	switch reason {
 	case "end_turn":
@@ -247,7 +266,7 @@ func (d antigravity) turn(t *thread, msg message, dir string) (string, string) {
 	case "cancelled":
 		return StatusStopped, ""
 	}
-	return StatusFailed, "Antigravity stopped: " + reason
+	return failing("Antigravity stopped: " + reason)
 }
 
 // shownError is an error whose words the thread shows as they are, so they start as a sentence does.
@@ -332,6 +351,8 @@ type antigravityTurn struct {
 	tools *toolServer
 	// prompts are the turn's, once its first is sent (steeracp.go).
 	prompts *acpPrompts
+	// version is agy's, as it said it, and current the model a session it opened started on.
+	version, current string
 }
 
 type agyBlock struct {
@@ -386,9 +407,11 @@ type agyCall struct {
 // converse opens the session and plays the prompt. It returns why agy stopped.
 func (p *antigravityTurn) converse(dir, mode string, msg message, images [][]byte) (string, error) {
 	ctx := context.Background()
-	if _, err := openAntigravity(ctx, p.client); err != nil {
+	version, err := openAntigravity(ctx, p.client)
+	if err != nil {
 		return "", sessionError(err)
 	}
+	p.version = version
 	p.m.mu.Lock()
 	session := p.t.state.Session
 	p.m.mu.Unlock()
@@ -402,6 +425,7 @@ func (p *antigravityTurn) converse(dir, mode string, msg message, images [][]byt
 			return "", shownError(antigravityNoResult)
 		}
 		session = opened.ID
+		p.current = opened.Models.Current
 	} else if err := setupCall(ctx, p.client, "session/resume", map[string]any{"sessionId": session, "cwd": dir, "mcpServers": msg.tools.acp()}, nil); err != nil {
 		// Its conversation may be gone from the machine: the thread says so, and never goes on as if it were a new one.
 		return "", sessionError(err)
