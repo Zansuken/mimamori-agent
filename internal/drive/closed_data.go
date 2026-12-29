@@ -33,8 +33,8 @@ var (
 	// inlined are the options after which a program runs the next word as its source.
 	inlined = []string{"-c", "-e", "-E", "-p", "--eval", "--print", "-command", "--command", "-r"}
 	// hereText is PowerShell's literal here-string, which Bash reads as one text between single quotes too: so it holds
-	// no single quote.
-	hereText = regexp.MustCompile(`^@'(\r?\n)([^']*)(\r?\n)'@$`)
+	// no single quote, nor any PowerShell takes for one (‘ ’ ‚ ‛), nor a double one of its own (“ ” „).
+	hereText = regexp.MustCompile("^@'(\r?\n)([^'\u2018\u2019\u201a\u201b\u201c\u201d\u201e]*)(\r?\n)'@$")
 	// patchHead is a line of a patch, as apply_patch reads it, that names a file.
 	patchHead = regexp.MustCompile(`^\*\*\* (?:Add File|Update File|Delete File|Move to): (.+)$`)
 )
