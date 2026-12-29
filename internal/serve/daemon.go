@@ -629,9 +629,16 @@ func session(ctx context.Context, opts Options, api, token string, threads *driv
 				helpersTold = helpersTold || command.AgentsHelpers
 				namesTold = namesTold || command.AgentsHelperNames
 				agents.ask()
-			case command.Type == "thread-changes-ack" && command.Unsure && !unsure.told:
+			case command.Type == "thread-changes-ack" && (command.Unsure && !unsure.told || command.Start && !unsure.startTold):
 				runThreadCommand(opts, threads, command)
-				for _, id := range unsure.tell() {
+				var again []string
+				if command.Unsure && !unsure.told {
+					again = append(again, unsure.tell()...)
+				}
+				if command.Start && !unsure.startTold {
+					again = append(again, unsure.tellStart()...)
+				}
+				for _, id := range again {
 					threads.ReportAgain(id)
 				}
 			case command.Type == "release":
@@ -811,9 +818,12 @@ func session(ctx context.Context, opts Options, api, token string, threads *driv
 // unsureGate holds back that files were left out of a comparison until this connection's server has said, on its acks,
 // that it takes it (MIM-217): an older server refuses the field, and closes the channel. A report that went without it
 // goes again then.
+//
+// The reason "no-start" waits the same way (MIM-244): until the server says it takes it, the report says "failed", and
+// goes again then.
 type unsureGate struct {
-	told bool
-	held []string
+	told, startTold bool
+	held, heldStart []string
 }
 
 // out is the report as this server may have it.
@@ -824,7 +834,22 @@ func (g *unsureGate) out(r drive.Report) drive.Report {
 			g.held = append(g.held, r.Thread)
 		}
 	}
+	if r.Changes.Reason != nil && *r.Changes.Reason == "no-start" && !g.startTold {
+		failed := "failed"
+		r.Changes.Reason = &failed
+		if !slices.Contains(g.heldStart, r.Thread) {
+			g.heldStart = append(g.heldStart, r.Thread)
+		}
+	}
 	return r
+}
+
+// tellStart says the server takes the reason "no-start", and returns the threads whose report went as "failed".
+func (g *unsureGate) tellStart() []string {
+	g.startTold = true
+	held := g.heldStart
+	g.heldStart = nil
+	return held
 }
 
 // tell says the server takes it, and returns the threads whose report went without it.

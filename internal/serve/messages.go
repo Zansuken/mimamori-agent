@@ -52,6 +52,8 @@ type Command struct {
 	AgentsHelperNames bool
 	// Unsure is a thread-changes-ack's: this server takes `unsure` in a report of changes (MIM-217).
 	Unsure bool
+	// Start is a thread-changes-ack's: this server takes the reason "no-start" in a report of changes (MIM-244).
+	Start bool
 	// Project is a logo's, an issue question's or a skills-list's: which linked project; or a thread-setup's. Hash is the SHA-256 of the copy the room holds,
 	// empty for none.
 	Project string
@@ -513,6 +515,7 @@ func parseThreadCommand(kind, text string) (Command, error) {
 		Ask     *string `json:"ask"`
 		Helpers *bool   `json:"helpers"`
 		Unsure  *bool   `json:"unsure"`
+		Start   *bool   `json:"start"`
 	}
 	if err := strict(text, &v); err != nil {
 		return Command{}, err
@@ -539,17 +542,17 @@ func parseThreadCommand(kind, text string) (Command, error) {
 		"watch": v.Watch != nil, "on": v.On != nil, "until": v.Until != nil, "step": v.Step != nil, "ok": v.OK != nil,
 		"order": v.Order != nil}
 	want := map[string][]string{
-		"thread-start":  {"path", "worktree", "prompt", "model", "mode"},
-		"thread-send":   {"text", "model", "mode"},
-		"thread-stop":   {},
-		"thread-now":    {"message"},
+		"thread-start": {"path", "worktree", "prompt", "model", "mode"},
+		"thread-send":  {"text", "model", "mode"},
+		"thread-stop":  {},
+		"thread-now":   {"message"},
 		// What a restart left unsent (decision 0130): the id of the message, as thread-now's.
 		"thread-unsent-send":   {"message"},
 		"thread-unsent-remove": {"message"},
-		"thread-answer": {"approval", "approve"},
-		"thread-reply":  {"question", "answers"},
-		"thread-mode":   {"mode"},
-		"thread-ack":    {"seq"},
+		"thread-answer":        {"approval", "approve"},
+		"thread-reply":         {"question", "answers"},
+		"thread-mode":          {"mode"},
+		"thread-ack":           {"seq"},
 
 		"thread-rewind":      {"to", "files", "text", "model", "mode"},
 		"thread-rewind-undo": {"to"},
@@ -639,6 +642,10 @@ func parseThreadCommand(kind, text string) (Command, error) {
 		return Command{}, errors.New("a field of another command")
 	}
 	cmd.Unsure = v.Unsure != nil
+	if v.Start != nil && (kind != "thread-changes-ack" || !*v.Start) {
+		return Command{}, errors.New("a field of another command")
+	}
+	cmd.Start = v.Start != nil
 	if (v.From != nil && kind != "thread-start") || (v.Base != nil && kind != "thread-start" && kind != "thread-fetch") {
 		return Command{}, errors.New("a field of another command")
 	}

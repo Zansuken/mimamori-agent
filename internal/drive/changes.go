@@ -44,6 +44,9 @@ const (
 const (
 	reasonNoGit  = "no-git"
 	reasonFailed = "failed"
+	// reasonNoStart: the project's clone was on no branch, and no branch of origin's shares a commit with the thread's: where
+	// its changes start can't be told, and showing the files of others as its own would be false (MIM-244).
+	reasonNoStart = "no-start"
 )
 
 // ChangedFile is packages/protocol ChangedFile.
@@ -141,6 +144,17 @@ func (m *Manager) begins(t *thread, dir string) {
 	t.state.Base, t.state.From, t.state.OnDisk = base, from, !st.Worktree
 	m.save(t)
 	m.mu.Unlock()
+}
+
+// intoOf lists the branches a pull request of the thread's branch may go into: the panel offers them, and a ship or a
+// continued thread is checked against the same. A worktree made from a clone on no branch has no base to start from
+// (MIM-244): it is offered the branch of origin's it was put on, then the default branch.
+func intoOf(ctx context.Context, dir string, st state) []string {
+	if st.Worktree && st.Base == "" {
+		own := changes.Branch(ctx, dir)
+		return changes.DetachedInto(ctx, dir, own, changes.DetachedStart(ctx, dir, own))
+	}
+	return changes.Into(ctx, dir, st.Base)
 }
 
 // countedFrom is the commit a worktree thread's changes are counted from. A continued thread's base was fetched from the
@@ -244,13 +258,13 @@ func (m *Manager) AckChanges(id string, rev int) {
 	m.save(t)
 }
 
-// ReportAgain offers the thread's latest changes once more, under a new rev, when they say that files were left out: the
-// report went without it to a server that had not yet said it takes it.
+// ReportAgain offers the thread's latest changes once more, under a new rev, when they say that files were left out or
+// that their start can't be told: the report went without it to a server that had not yet said it takes it.
 func (m *Manager) ReportAgain(id string) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	t, ok := m.threads[id]
-	if !ok || t.changes == nil || !t.changes.Unsure {
+	if !ok || t.changes == nil || !t.changes.Unsure && (t.changes.Reason == nil || *t.changes.Reason != reasonNoStart) {
 		return
 	}
 	t.state.Rev++
@@ -294,9 +308,21 @@ func (m *Manager) compare(st state, masker *mask.Masker) (Changes, bool) {
 	from := st.From
 	if st.Worktree {
 		c.Base = orNull(st.Base)
-		c.Into = changes.Into(ctx, st.Dir, st.Base)
 		c.Pulls = changes.OnGitHub(ctx, st.Dir, changes.Remote(ctx, st.Dir, branch))
-		from = countedFrom(ctx, st.Dir, st, st.Base, st.From)
+		if st.Base == "" {
+			// The clone was on no branch, and the thread's branch may have moved to the latest of another since (MIM-244):
+			// it starts where it still shares a commit with origin, its own pushed branch left out.
+			from = changes.DetachedStart(ctx, st.Dir, branch)
+			c.Into = changes.DetachedInto(ctx, st.Dir, branch, from)
+			if from == "" && ctx.Err() == nil {
+				reason := reasonNoStart
+				c.Reason = &reason
+				return c, true
+			}
+		} else {
+			c.Into = changes.Into(ctx, st.Dir, st.Base)
+			from = countedFrom(ctx, st.Dir, st, st.Base, st.From)
+		}
 	}
 	failed := reasonFailed
 	if from == "" {

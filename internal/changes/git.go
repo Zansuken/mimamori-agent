@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -108,6 +109,102 @@ func Start(ctx context.Context, dir, base, fallback string, remotes ...string) s
 		}
 	}
 	return fallback
+}
+
+// originBranches are the branches origin has, as this clone last heard: not `origin/HEAD`, which only names one of them,
+// and not own, the thread's own branch pushed, which holds its work (MIM-244).
+func originBranches(ctx context.Context, dir, own string) []string {
+	var refs []string
+	for _, ref := range lines(ctx, dir, "for-each-ref", "--format=%(refname)", "refs/remotes/origin/") {
+		name := strings.TrimPrefix(ref, "refs/remotes/origin/")
+		if name == "" || name == "HEAD" || name == own {
+			continue
+		}
+		refs = append(refs, ref)
+	}
+	return refs
+}
+
+// DetachedStart is where a worktree's changes start when the clone it was made from was on no branch (MIM-244): the most
+// recent commit its branch shares with a branch of origin's, own, its own pushed branch, left out. Its branch may have
+// moved to the latest `origin/dev` since the thread began: what dev gained is not the thread's. "" when it can't be
+// told: no branch of origin's, or none that shares a commit with it.
+func DetachedStart(ctx context.Context, dir, own string) string {
+	refs := originBranches(ctx, dir, own)
+	head := Head(ctx, dir)
+	if len(refs) == 0 || head == "" {
+		return ""
+	}
+	// The commits of HEAD that no branch of origin's has, and the commits just before them, which it shares.
+	var in bytes.Buffer
+	in.WriteString("HEAD\n")
+	for _, ref := range refs {
+		in.WriteString("^" + ref + "\n")
+	}
+	cmd := git(ctx, dir, nil, "rev-list", "--boundary", "--stdin")
+	var out bytes.Buffer
+	cmd.Stdin, cmd.Stdout = &in, &out
+	if cmd.Run() != nil {
+		return ""
+	}
+	var shared, mine []string
+	for _, l := range strings.Fields(out.String()) {
+		if strings.HasPrefix(l, "-") {
+			shared = append(shared, strings.TrimPrefix(l, "-"))
+		} else {
+			mine = append(mine, l)
+		}
+	}
+	switch {
+	case len(mine) == 0:
+		// HEAD is on a branch of origin's.
+		return head
+	case len(shared) == 0:
+		return ""
+	case len(shared) == 1:
+		return shared[0]
+	}
+	// Several: the latest.
+	in.Reset()
+	for _, commit := range shared {
+		in.WriteString(commit + "\n")
+	}
+	cmd = git(ctx, dir, nil, "rev-list", "--no-walk=sorted", "--stdin")
+	out.Reset()
+	cmd.Stdin, cmd.Stdout = &in, &out
+	if cmd.Run() != nil {
+		return ""
+	}
+	if first := strings.Fields(out.String()); len(first) > 0 {
+		return first[0]
+	}
+	return ""
+}
+
+// DetachedInto lists the branches a pull request may go into when the clone was on no branch: the branch of origin's
+// nearest above start, dev for a thread that was put on `origin/dev`, then the repository's default branch.
+func DetachedInto(ctx context.Context, dir, own, start string) []string {
+	into := []string{}
+	best, ahead := "", -1
+	if start != "" {
+		for _, ref := range originBranches(ctx, dir, own) {
+			if _, err := output(ctx, dir, nil, "merge-base", "--is-ancestor", start, ref); err != nil {
+				continue
+			}
+			n, err := strconv.Atoi(line(ctx, dir, "rev-list", "--count", start+".."+ref))
+			if err == nil && (ahead < 0 || n < ahead) {
+				best, ahead = strings.TrimPrefix(ref, "refs/remotes/origin/"), n
+			}
+		}
+	}
+	if best != "" {
+		into = append(into, best)
+	}
+	standard := strings.TrimPrefix(line(ctx, dir, "symbolic-ref", "--short", "-q", "refs/remotes/origin/HEAD"), "origin/")
+	if standard != "" && standard != best {
+		into = append(into, standard)
+	}
+	return into
 }
 
 // Into lists the branches a pull request may go into: base, then the repository's default branch when it is another.

@@ -1,6 +1,7 @@
 package drive
 
 import (
+	"context"
 	"fmt"
 	"os"
 	"os/exec"
@@ -367,5 +368,96 @@ func TestASecretSeenInADiffStaysMasked(t *testing.T) {
 	}
 	if got := s.m.threads[id].masker.Text("it is " + secret); got != "it is [masked]" {
 		t.Errorf("the agent's words: %q", got)
+	}
+}
+
+// detachedRepo is newRepo with the project's clone left on an old commit and no branch: its remote has `main` at that
+// commit and `dev` two commits ahead (MIM-244).
+func detachedRepo(t *testing.T) *setup {
+	t.Helper()
+	s := newRepo(t)
+	old := s.git(s.folder, "rev-parse", "HEAD")
+	s.git(s.folder, "branch", "main")
+	s.put(filepath.Join(s.folder, "dev-one.txt"), "1\n")
+	s.git(s.folder, "add", "-A")
+	s.git(s.folder, "commit", "-q", "-m", "dev one")
+	s.put(filepath.Join(s.folder, "dev-two.txt"), "2\n")
+	s.git(s.folder, "add", "-A")
+	s.git(s.folder, "commit", "-q", "-m", "dev two")
+	remote := filepath.Join(t.TempDir(), "origin.git")
+	s.git(t.TempDir(), "init", "-q", "--bare", remote)
+	s.git(s.folder, "remote", "add", "origin", remote)
+	s.git(s.folder, "push", "-q", "origin", "main", "dev")
+	s.git(s.folder, "symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/main")
+	s.git(s.folder, "checkout", "-q", "--detach", old)
+	return s
+}
+
+// A clone on no branch: the thread's branch moved to the remote's latest `dev` and its agent wrote nothing, so the thread
+// changed nothing (MIM-244). What `dev` gained since the clone's commit is other people's work.
+func TestAThreadOnADetachedCloneShowsOnlyWhatItChanged(t *testing.T) {
+	s := detachedRepo(t)
+	s.m.Start(id, "~/code/api", true, "reply", "default", "accept-all")
+	s.waitTurns(id, 1)
+	s.quiet(id)
+	// The agent fetched and put its branch on origin/dev.
+	s.git(s.tree(), "reset", "-q", "--hard", "origin/dev")
+	s.later(time.Minute)
+	s.m.Look(id)
+	r := s.latest(id)
+	c := r.Changes
+	if c.Reason != nil || len(c.Files) != 0 || c.More != 0 || c.Added != 0 || c.Removed != 0 {
+		t.Fatalf("what dev gained is shown, or the start can't be told: %+v", c)
+	}
+	if got := strings.Join(c.Into, ","); got != "dev,main" {
+		t.Errorf("a pull request may go into %q, want dev and main", got)
+	}
+	// A ship is checked against the branches the panel offers: dev is one of them.
+	s.m.mu.Lock()
+	st := s.m.threads[id].state
+	s.m.mu.Unlock()
+	if got := intoOf(context.Background(), s.tree(), st); strings.Join(got, ",") != "dev,main" {
+		t.Errorf("a ship may go into %q, want dev and main", got)
+	}
+	// One change of its own, committed and pushed on its own branch: still that one change, not none.
+	s.put(filepath.Join(s.tree(), "mine.txt"), "mine\n")
+	s.git(s.tree(), "add", "-A")
+	s.git(s.tree(), "commit", "-q", "-m", "mine")
+	s.git(s.tree(), "push", "-q", "origin", "mimamori/"+id[:8])
+	s.later(time.Minute)
+	s.m.Look(id)
+	if r := s.latest(id); names(r.Changes) != "added mine.txt" || r.Changes.Reason != nil {
+		t.Errorf("its own change, pushed: %s %+v", names(r.Changes), r.Changes.Reason)
+	}
+}
+
+// When no branch of origin's shares a commit with the thread's, nothing is listed and the panel says why.
+func TestAThreadWhoseStartCantBeToldSaysSo(t *testing.T) {
+	s := detachedRepo(t)
+	s.m.Start(id, "~/code/api", true, "reply", "default", "accept-all")
+	s.waitTurns(id, 1)
+	s.quiet(id)
+	// Origin's branches are another history's.
+	unrelated := s.git(s.tree(), "commit-tree", "-m", "alone", s.git(s.tree(), "mktree"))
+	for _, name := range []string{"main", "dev"} {
+		s.git(s.tree(), "update-ref", "refs/remotes/origin/"+name, unrelated)
+	}
+	s.later(time.Minute)
+	s.m.Look(id)
+	c := s.latest(id).Changes
+	if c.Reason == nil || *c.Reason != "no-start" || len(c.Files) != 0 || c.Files == nil {
+		t.Errorf("report %+v", c)
+	}
+}
+
+// A clone on a branch is counted from that branch as before.
+func TestAThreadOnABranchKeepsItsBase(t *testing.T) {
+	s := detachedRepo(t)
+	s.git(s.folder, "checkout", "-q", "main")
+	s.m.Start(id, "~/code/api", true, "edit", "default", "accept-all")
+	s.waitTurns(id, 1)
+	c := s.latest(id).Changes
+	if c.Base == nil || *c.Base != "main" || names(c) != "added edited.txt" {
+		t.Errorf("base %v, files %s", c.Base, names(c))
 	}
 }

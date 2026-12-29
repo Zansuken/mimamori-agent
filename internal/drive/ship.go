@@ -225,7 +225,7 @@ func (m *Manager) ship(ctx context.Context, t *thread, now Ship, order ShipOrder
 		return now, &ship.Failure{Code: ship.Failed, Detail: failure}
 	}
 	branch := changes.Branch(ctx, dir)
-	into := changes.Into(ctx, dir, st.Base)
+	into := intoOf(ctx, dir, st)
 	switch {
 	case branch == "":
 		return now, &ship.Failure{Code: ship.Failed, Detail: shipNoBranch}
@@ -313,7 +313,7 @@ func (m *Manager) follow(t *thread, st state) (pull *ship.Pull, failure *ship.Fa
 	pushed := changes.RemoteHead(ctx, st.Dir, remote, branch)
 	// Never pushed, it has no pull request, and GitHub is not asked. Once merged, its remote branch is often deleted.
 	known := st.Ship != nil && st.Ship.Pull != nil
-	if remote != "" && (known || pushed != "") && !slices.Contains(changes.Into(ctx, st.Dir, st.Base), branch) && changes.OnGitHub(ctx, st.Dir, remote) {
+	if remote != "" && (known || pushed != "") && !slices.Contains(intoOf(ctx, st.Dir, st), branch) && changes.OnGitHub(ctx, st.Dir, remote) {
 		asked = true
 		pull, failure = m.view(ctx, st.Dir, remote, branch)
 		if pull != nil && pull.State == "open" {
