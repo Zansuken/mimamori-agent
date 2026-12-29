@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -28,6 +29,9 @@ const (
 	// piAsk starts the title of the select our extension opens for a call.
 	piAsk   = "mimamori:approval "
 	piAllow = "allow"
+	// piLimit starts the notification by which our extension says a provider's answer was a plan's limit, then the time it
+	// resets in milliseconds, 0 when the provider didn't say (decision 0115).
+	piLimit = "mimamori:limit "
 	// piClosed starts mima's own refusal, whose reason follows for the model.
 	piClosed = "closed:"
 )
@@ -116,6 +120,28 @@ func (d pi) reply(t *thread, a ask, replies []Reply, answers []string) bool {
 // piToolsEnv gives mima's extension the MCP server of a turn (helpers.go). It takes it out of the environment, so that no
 // command of the turn inherits it; on Linux another process of the member's can still read it in /proc (decision 0113).
 const piToolsEnv = "MIMA_PI_HELPERS"
+
+// piLimitsEnv gives the extension piLimits, when there are some.
+const piLimitsEnv = "MIMA_PI_LIMITS"
+
+// piLimitRule says when a provider's answer, as Pi reports it to an extension (`after_provider_response`: a status and
+// the headers, lowercased, and no body), is a plan's usage limit for sure and not a short rate limit: the provider Pi
+// names for the model, the status, a header with the value that says the plan is exhausted, and the header with the
+// reset, in `Unit` "epoch" (seconds since 1970) or "seconds" (from now).
+type piLimitRule struct {
+	Provider string `json:"provider"`
+	Status   int    `json:"status"`
+	Header   string `json:"header"`
+	Equals   string `json:"equals"`
+	Reset    string `json:"reset,omitempty"`
+	Unit     string `json:"unit,omitempty"`
+}
+
+// piLimits is the list of providers whose limit is recognized (decision 0115). It is empty: tried with Pi 1.10.0, none
+// of the plans Pi documents says its limit in a status and headers. A bare 429 is not enough, the codes are in bodies
+// the extension is not given, and an error inside a started stream gives no event at all. A sentence is never read.
+// A local model has no plan, so no rule names one.
+var piLimits = []piLimitRule{}
 
 func piLine(v any) []byte {
 	raw, _ := json.Marshal(v)
@@ -213,6 +239,12 @@ func (d pi) turn(t *thread, msg message, dir string) (string, string) {
 		cmd.Env = append(cmd.Env, piToolsEnv+"="+string(raw))
 		play.tools = msg.tools.mcpTools()
 	}
+	// Nobody else gives the extension its rules.
+	cmd.Env = slices.DeleteFunc(cmd.Env, func(v string) bool { return strings.HasPrefix(v, piLimitsEnv+"=") })
+	if len(piLimits) > 0 {
+		raw, _ := json.Marshal(piLimits)
+		cmd.Env = append(cmd.Env, piLimitsEnv+"="+string(raw))
+	}
 	// gives are the messages sent into the turn, written in order once their images are here.
 	var gives lane
 	port := func(s *steering) {
@@ -261,6 +293,10 @@ func (d pi) turn(t *thread, msg message, dir string) (string, string) {
 	switch {
 	case play.refused != "":
 		return StatusFailed, play.refused
+	// The plan's limit ended the turn: our extension said so, and Pi was told to stop trying (decision 0115).
+	case play.limit != nil && !stopping:
+		m.hitLimit(t, *play.limit)
+		return StatusFailed, piNoResult
 	case play.settled && (play.aborted || stopping):
 		return StatusStopped, ""
 	case play.settled && play.failure != "":
@@ -303,6 +339,8 @@ type piTurn struct {
 	// refused why it did not take the prompt.
 	settled, aborted bool
 	failure, refused string
+	// limit is when the plan's limit resets, the zero time when nobody knows, once our extension said it is reached.
+	limit *time.Time
 	// parts are those of the reply being written, by their place in it: Pi may write them in turn.
 	parts map[int]*piPart
 	// tools are the helper tools by their names, none when the turn has none (helpers.go).
@@ -439,6 +477,10 @@ func (p *piTurn) line(raw []byte) bool {
 	case "tool_execution_end":
 		p.end(r)
 	case "extension_ui_request":
+		if r.Method == "notify" && strings.HasPrefix(r.Text, piLimit) {
+			p.limited(strings.TrimPrefix(r.Text, piLimit))
+			return false
+		}
 		p.dialog(r, closed)
 	case "agent_settled":
 		p.settled, p.aborted = true, r.Aborted
@@ -457,6 +499,22 @@ func (p *piTurn) line(raw []byte) bool {
 		return true
 	}
 	return false
+}
+
+// limited takes our extension's word that a provider's answer was the plan's limit: a number, the time it resets in
+// milliseconds, 0 when nobody knows. Anything else is no limit, whoever sent it. Pi would go on trying, so it is told
+// to stop. Called with the lock held.
+func (p *piTurn) limited(said string) {
+	n, err := strconv.ParseInt(said, 10, 64)
+	if err != nil || n < 0 || p.limit != nil || p.t.stopping {
+		return
+	}
+	var resets time.Time
+	if n > 0 {
+		resets = time.UnixMilli(n)
+	}
+	p.limit = &resets
+	pi{p.m}.interrupt(p.t)
 }
 
 // steered takes Pi's answer to a `steer`: a refusal, or an extension that took the message as its command. A success

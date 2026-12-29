@@ -4,6 +4,16 @@ What each `mima` release changes in what leaves the machine, and how it behaves.
 
 ## 0.1.37
 
+- **Pi: the plumbing to recognize a usage limit, with no provider recognized yet (MIM-252, decision 0115).** Tried with
+  Pi 1.10.0 on a local fake provider: Pi's extension is given a provider answer's status and headers, never its body
+  nor a code, and no plan Pi documents says in a header that it is used up (a bare 429 is what a short rate limit sends
+  too). So no provider can be told for sure, and the list of rules `mima` gives the extension is empty: a Pi thread keeps
+  the provider's error, as before, and the extension listens to nothing. When a provider can be told for sure, it is one
+  rule: then the turn ends on the limit and the thread can resume at the reset, as for Claude Code and Codex.
+  - Nothing new leaves the machine: a rule's match is one number, the reset, between the extension and `mima`, and only
+    that the limit was reached and when it resets goes on, as for the others. A local model has no rule.
+  - A Pi that doesn't send the event, or a provider with no rule, behaves as before.
+
 - **OpenCode's usage limit is recognized, and the thread can resume at its reset (MIM-249, decision 0115).** When an
   OpenCode thread meets the limit of its own Go plan or its free tier, the turn now ends, and its owner sees that the
   limit is reached and, when OpenCode's provider said it, when it resets, as for Claude Code and Codex. "Resume at reset"

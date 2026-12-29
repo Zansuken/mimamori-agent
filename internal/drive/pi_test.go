@@ -7,8 +7,10 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
+	"time"
 )
 
 // The test binary stands for `pi` when MIMA_FAKE_PI names a file: it records there its arguments and what it is told,
@@ -78,12 +80,60 @@ func (f *fakePi) settled(aborted bool) {
 	f.say(fmt.Sprintf(`{"type":"agent_settled","aborted":%t}`, aborted))
 }
 
+// limits is what our extension says when a provider's answer matched one of the rules `mima` gave it (decision 0115):
+// a notification that holds the time the limit resets in milliseconds, and nothing else. Pi then goes on trying.
+func (f *fakePi) limits(scenario string) {
+	say := func(words string) {
+		f.say(`{"type":"extension_ui_request","id":"n-1","method":"notify","message":` + quote(words) + `,"notifyType":"info"}`)
+	}
+	switch scenario {
+	case "limit", "limit-sent-twice":
+		say(fmt.Sprintf("%s%d", piLimit, resetsAt.UnixMilli()))
+		if scenario == "limit-sent-twice" {
+			say(fmt.Sprintf("%s%d", piLimit, resetsAt.Add(time.Hour).UnixMilli()))
+		}
+	case "limit-unsaid":
+		say(piLimit + "0")
+	case "limit-words":
+		// Not a number: no limit, whoever said it.
+		say(piLimit + "SECRET words of the plan")
+	}
+}
+
+// afterLimit plays what Pi does next: it retries until it is aborted, and its words are the provider's.
+func (f *fakePi) afterLimit(scenario string) int {
+	if scenario == "limit-words" {
+		f.reply("", "error", "429: SECRET words of the plan")
+		f.settled(false)
+	} else {
+		for {
+			line, ok := f.next()
+			if !ok {
+				return 0
+			}
+			if line["type"] == "abort" {
+				f.reply("", "aborted", "SECRET words of the plan")
+				f.settled(true)
+				break
+			}
+		}
+	}
+	for {
+		if _, ok := f.next(); !ok {
+			return 0
+		}
+	}
+}
+
 func playPi(record string) int {
 	f := &fakePi{in: bufio.NewReader(os.Stdin), record: record}
 	dir, _ := os.Getwd()
 	_ = os.WriteFile(record+".args", []byte(os.Getenv(ThreadEnv)+"\n"+dir+"\n"+strings.Join(os.Args[1:], " ")), 0o600)
 	if tools := os.Getenv(piToolsEnv); tools != "" {
 		_ = os.WriteFile(record+".tools", []byte(tools), 0o600)
+	}
+	if limits, ok := os.LookupEnv(piLimitsEnv); ok {
+		_ = os.WriteFile(record+".limits", []byte(limits), 0o600)
 	}
 	if len(os.Args) > 1 && os.Args[1] == "--version" {
 		fmt.Println("1.10.0")
@@ -193,6 +243,12 @@ func playPi(record string) int {
 		}
 	case "fail":
 		f.reply("", "error", "Connection refused: http://localhost:9931/v1")
+	case "limit", "limit-unsaid", "limit-words", "limit-sent-twice":
+		f.limits(scenario)
+		return f.afterLimit(scenario)
+	case "notlimit":
+		// A bare 429: no rule of ours matched, so the extension said nothing.
+		f.reply("", "error", "429: SECRET words of the plan")
 	}
 	f.settled(false)
 	// Pi ends once its stdin is closed.
@@ -445,5 +501,75 @@ func TestProbePi(t *testing.T) {
 	}
 	if missing := probePi(t.Context(), t.TempDir(), none); missing.Installed || len(missing.Models) != 0 {
 		t.Errorf("missing %+v", missing)
+	}
+}
+
+// A rule of ours matched: the turn ends on the limit and its owner reads nothing of it (decision 0115).
+func TestPiSaysItsLimit(t *testing.T) {
+	for prompt, resets := range map[string]time.Time{"limit": resetsAt, "limit-sent-twice": resetsAt, "limit-unsaid": {}} {
+		t.Run(prompt, func(t *testing.T) {
+			s := newPiSetup(t)
+			s.startPi(prompt, "ask")
+			s.stoppedByLimit(s.waitTurns(id, 1), resets)
+			// Pi was told to stop trying.
+			if !slices.ContainsFunc(s.piTold(), func(line map[string]any) bool { return line["type"] == "abort" }) {
+				t.Error("Pi was not aborted")
+			}
+		})
+	}
+}
+
+// What no rule says is no limit: a bare 429, a notification that holds no number, a local model. Today's message.
+func TestWhatIsNoLimitOfPi(t *testing.T) {
+	for _, prompt := range []string{"notlimit", "limit-words"} {
+		t.Run(prompt, func(t *testing.T) {
+			s := newPiSetup(t)
+			s.startPi(prompt, "ask")
+			entries := s.waitTurns(id, 1)
+			failedWith(t, entries, "429: SECRET words of the plan")
+			s.quiet(id)
+			if got := s.m.Limits(); len(got) != 0 {
+				t.Errorf("limits %+v", got)
+			}
+		})
+	}
+}
+
+func TestAPiThreadResumesAtItsReset(t *testing.T) {
+	s := newPiSetup(t)
+	s.startPi("limit", "ask")
+	s.waitTurns(id, 1)
+	s.quiet(id)
+	s.plan(id, orderID)
+	s.at(resetsAt.Add(time.Minute))
+	s.askedFor(orderID)
+	s.allow(id, orderID, continues)
+	s.waitTurns(id, 2)
+	s.quiet(id)
+	s.prompted(id, "limit", "resumed: "+continues)
+}
+
+// The rules are given to the extension in its environment, and only when there are some: none is the list today, as no
+// provider can be told for sure (decision 0115), and then the extension listens to nothing.
+func TestPiIsGivenItsRulesOnlyWhenThereAreSome(t *testing.T) {
+	s := newPiSetup(t)
+	s.startPi("reply", "accept-all")
+	s.waitTurns(id, 1)
+	if _, err := os.Stat(s.record + ".limits"); err == nil {
+		t.Error("an empty list is given")
+	}
+	if len(piLimits) != 0 {
+		t.Fatalf("a rule ships: %+v", piLimits)
+	}
+	rule := piLimitRule{Provider: "plan", Status: 429, Header: "x-plan-status", Equals: "exhausted", Reset: "x-plan-reset", Unit: "epoch"}
+	s = newPiSetup(t)
+	defer func(old []piLimitRule) { piLimits = old }(piLimits)
+	piLimits = []piLimitRule{rule}
+	s.startPi("reply", "accept-all")
+	s.waitTurns(id, 1)
+	raw, err := os.ReadFile(s.record + ".limits")
+	var got []piLimitRule
+	if err != nil || json.Unmarshal(raw, &got) != nil || len(got) != 1 || got[0] != rule {
+		t.Errorf("rules %q (%v)", raw, err)
 	}
 }
