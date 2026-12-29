@@ -477,7 +477,8 @@ func (p *piTurn) line(raw []byte) bool {
 	case "tool_execution_end":
 		p.end(r)
 	case "extension_ui_request":
-		if r.Method == "notify" && strings.HasPrefix(r.Text, piLimit) {
+		// With no rule given, no notification is a limit, whichever extension sends it.
+		if r.Method == "notify" && len(piLimits) > 0 && strings.HasPrefix(r.Text, piLimit) {
 			p.limited(strings.TrimPrefix(r.Text, piLimit))
 			return false
 		}

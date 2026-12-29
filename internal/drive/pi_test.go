@@ -87,7 +87,7 @@ func (f *fakePi) limits(scenario string) {
 		f.say(`{"type":"extension_ui_request","id":"n-1","method":"notify","message":` + quote(words) + `,"notifyType":"info"}`)
 	}
 	switch scenario {
-	case "limit", "limit-sent-twice":
+	case "limit", "limit-sent-twice", "limit-norule":
 		say(fmt.Sprintf("%s%d", piLimit, resetsAt.UnixMilli()))
 		if scenario == "limit-sent-twice" {
 			say(fmt.Sprintf("%s%d", piLimit, resetsAt.Add(time.Hour).UnixMilli()))
@@ -102,7 +102,7 @@ func (f *fakePi) limits(scenario string) {
 
 // afterLimit plays what Pi does next: it retries until it is aborted, and its words are the provider's.
 func (f *fakePi) afterLimit(scenario string) int {
-	if scenario == "limit-words" {
+	if scenario == "limit-words" || scenario == "limit-norule" {
 		f.reply("", "error", "429: SECRET words of the plan")
 		f.settled(false)
 	} else {
@@ -243,7 +243,7 @@ func playPi(record string) int {
 		}
 	case "fail":
 		f.reply("", "error", "Connection refused: http://localhost:9931/v1")
-	case "limit", "limit-unsaid", "limit-words", "limit-sent-twice":
+	case "limit", "limit-unsaid", "limit-words", "limit-sent-twice", "limit-norule":
 		f.limits(scenario)
 		return f.afterLimit(scenario)
 	case "notlimit":
@@ -505,7 +505,26 @@ func TestProbePi(t *testing.T) {
 }
 
 // A rule of ours matched: the turn ends on the limit and its owner reads nothing of it (decision 0115).
+// withPiRule gives the turn one rule, as a later provider would, for the length of a test.
+func withPiRule(t *testing.T) {
+	old := piLimits
+	piLimits = []piLimitRule{{Provider: "plan", Status: 429, Header: "x-plan-status", Equals: "exhausted"}}
+	t.Cleanup(func() { piLimits = old })
+}
+
+// With no rule, which is the list today, our extension's notification is no limit either: another extension may send it.
+func TestNoRuleNoPiLimit(t *testing.T) {
+	s := newPiSetup(t)
+	s.startPi("limit-norule", "ask")
+	failedWith(t, s.waitTurns(id, 1), "429: SECRET words of the plan")
+	s.quiet(id)
+	if got := s.m.Limits(); len(got) != 0 {
+		t.Errorf("limits %+v", got)
+	}
+}
+
 func TestPiSaysItsLimit(t *testing.T) {
+	withPiRule(t)
 	for prompt, resets := range map[string]time.Time{"limit": resetsAt, "limit-sent-twice": resetsAt, "limit-unsaid": {}} {
 		t.Run(prompt, func(t *testing.T) {
 			s := newPiSetup(t)
@@ -536,6 +555,7 @@ func TestWhatIsNoLimitOfPi(t *testing.T) {
 }
 
 func TestAPiThreadResumesAtItsReset(t *testing.T) {
+	withPiRule(t)
 	s := newPiSetup(t)
 	s.startPi("limit", "ask")
 	s.waitTurns(id, 1)
