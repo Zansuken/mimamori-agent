@@ -14,6 +14,7 @@ import (
 	"runtime"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/Zansuken/mimamori-agent/internal/acp"
@@ -396,30 +397,37 @@ type codexSnapshot struct {
 
 // codexLimits are the windows of each limitId as Codex last said them (MIM-246, decision 0115): two are never mixed, and
 // an update with no window erases nothing. Codex 0.180.0 sent "premium" with no window right before the failure, after
-// "codex" with the right reset.
-type codexLimits map[string]codexWindows
+// "codex" with the right reset. The turn reads them while the reader takes what Codex still says: each method locks.
+type codexLimits struct {
+	mu sync.Mutex
+	by map[string]codexWindows
+}
 
 // take keeps an update: a window it gives replaces that window only.
 func (l *codexLimits) take(s codexSnapshot) {
 	if s.Primary == nil && s.Secondary == nil {
 		return
 	}
-	if *l == nil {
-		*l = codexLimits{}
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if l.by == nil {
+		l.by = map[string]codexWindows{}
 	}
-	known := (*l)[s.ID]
+	known := l.by[s.ID]
 	if s.Primary != nil {
 		known.Primary = s.Primary
 	}
 	if s.Secondary != nil {
 		known.Secondary = s.Secondary
 	}
-	(*l)[s.ID] = known
+	l.by[s.ID] = known
 }
 
 // full says one window of one limit is used up: what explains the failure.
-func (l codexLimits) full() bool {
-	for _, w := range l {
+func (l *codexLimits) full() bool {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	for _, w := range l.by {
 		if w.full() {
 			return true
 		}
@@ -429,9 +437,11 @@ func (l codexLimits) full() bool {
 
 // resets is when the thread can go on: the latest reset of the limits used up, each read on its own. Zero when none is,
 // or when one used up says no time.
-func (l codexLimits) resets() time.Time {
+func (l *codexLimits) resets() time.Time {
+	l.mu.Lock()
+	defer l.mu.Unlock()
 	var last time.Time
-	for _, w := range l {
+	for _, w := range l.by {
 		if !w.full() {
 			continue
 		}
