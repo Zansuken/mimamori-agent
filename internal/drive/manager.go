@@ -327,7 +327,10 @@ type Manager struct {
 	mu      sync.Mutex
 	threads map[string]*thread
 	// seen is what the machine last said of its agents (handover.go).
-	seen    map[string]MachineAgent
+	seen map[string]MachineAgent
+	// ordered says the room said the member keeps an order of agents on (switch.go): only then does a helper's report wait
+	// for the room's ack at a limit. Unknown until it says, as after a restart while offline: false.
+	ordered bool
 	changed chan struct{}
 	// progressed is signalled when a step's progress changed.
 	progressed chan struct{}

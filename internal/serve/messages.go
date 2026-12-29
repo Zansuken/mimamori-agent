@@ -104,6 +104,8 @@ type Command struct {
 	// thread-limit-ack's: what the room does after the limit, "switch" or "wait", "" for nothing.
 	Switch bool
 	Next   string
+	// Orders is an orders': the member keeps an order of agents on (MIM-246).
+	Orders bool
 	// Gone is a thread-rest's: the thread was deleted, not archived.
 	Gone bool
 	// Order is a thread-ship's.
@@ -167,6 +169,19 @@ func ParseCommand(text string) (Command, error) {
 			return Command{}, err
 		}
 		return Command{Type: head.Type, Latest: bool(ask.Latest)}, nil
+	case "orders":
+		// Whether the member keeps an order of agents on (MIM-246): a helper's report waits for the ack only then.
+		var orders struct {
+			Type string `json:"type"`
+			On   *bool  `json:"on"`
+		}
+		if err := strict(text, &orders); err != nil {
+			return Command{}, err
+		}
+		if orders.On == nil {
+			return Command{}, errors.New("orders without on")
+		}
+		return Command{Type: head.Type, Orders: *orders.On}, nil
 	case "agents-ask":
 		var ask struct {
 			Type string `json:"type"`

@@ -92,3 +92,10 @@ func (m *Manager) release(t *thread) {
 	m.save(lead)
 	m.wake(lead)
 }
+
+// Orders keeps what the room says of the member's order of agents: on or not (MIM-246).
+func (m *Manager) Orders(on bool) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.ordered = on
+}

@@ -643,6 +643,8 @@ func session(ctx context.Context, opts Options, api, token string, threads *driv
 				}
 			case command.Type == "release":
 				opts.follow.offer(command.Release)
+			case command.Type == "orders":
+				threads.Orders(command.Orders)
 			case command.Type == "links":
 				if err := SaveLinks(opts.Home, command.Links); err != nil {
 					opts.Log("could not keep the links: %v", pathless.Bare(err))
