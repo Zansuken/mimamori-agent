@@ -22,6 +22,15 @@ What each `mima` release changes in what leaves the machine, and how it behaves.
     reads as before.
   - Nothing new leaves the machine.
 
+- **A lead is given a helper's report, and the answers that came after it (MIM-231, decision 0127).** When a background
+  task ends after a Claude Code helper's result and its agent speaks again, or a message queued for the helper starts a
+  second turn right after the first, the lead used to get only the last text, often one line. Now it gets one message,
+  at the end, with the report (the last text before the agent's first result) and then each later answer, marked as
+  coming after it. Past 10,000 characters the report is kept first and the message says that part was cut.
+  `read_helper` returns the same text. A turn with a single text gives the lead exactly what it gave before. Codex,
+  Antigravity, OpenCode, Pi and Grok Build end a turn at their first result and behave as before.
+  - Nothing new on the wire: it is text the helper wrote, already sent as its entries, masked.
+
 ## 0.1.35 (2026-12-28)
 
 - **A lead may give a helper a short name when it starts it (MIM-220, decision 0126).** The `start_helper` tool takes an

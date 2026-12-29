@@ -104,6 +104,27 @@ func playAsks(prompt string, stdin *bufio.Reader) int {
 	case "ask-withdrawn":
 		say(askLine("req-1", "Bash", command, "", false))
 		say(`{"type":"control_cancel_request","request_id":"req-1"}`)
+	case "late-report":
+		// A report, a background task that ends after the result, then a second text: the agent takes its turn again.
+		text("Looking at the files.")
+		say(`{"type":"assistant","message":{"model":"claude-sonnet-5-5","content":[{"type":"tool_use","id":"toolu_r","name":"Read","input":{"file_path":"a.txt"}}]}}`)
+		say(`{"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"toolu_r","content":"x","is_error":false}]}}`)
+		text("Remark between two calls.")
+		say(`{"type":"assistant","message":{"model":"claude-sonnet-5-5","content":[{"type":"tool_use","id":"toolu_s","name":"Read","input":{"file_path":"b.txt"}}]}}`)
+		say(`{"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"toolu_s","content":"x","is_error":false}]}}`)
+		text("REPORT: the fix is in and the tests pass.")
+		say(`{"type":"system","subtype":"background_tasks_changed","tasks":[{"task_id":"b1"}]}`)
+		say(done)
+		time.Sleep(100 * time.Millisecond)
+		say(`{"type":"system","subtype":"background_tasks_changed","tasks":[]}`)
+		time.Sleep(50 * time.Millisecond)
+		text("Remark after the notice.")
+		say(`{"type":"assistant","message":{"model":"claude-sonnet-5-5","content":[{"type":"tool_use","id":"toolu_t","name":"Read","input":{"file_path":"c.txt"}}]}}`)
+		say(`{"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"toolu_t","content":"x","is_error":false}]}}`)
+		text("LATER: the task ended, all green.")
+	case "said-slow":
+		text("FIRST: the first turn's report.")
+		time.Sleep(600 * time.Millisecond)
 	case "ask-late":
 		// A background task outlives the turn's first result; the agent takes its turn again once it ends, and asks.
 		say(`{"type":"system","subtype":"background_tasks_changed","tasks":[{"task_id":"b1"}]}`)

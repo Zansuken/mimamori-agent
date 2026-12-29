@@ -21,8 +21,9 @@ type stream struct {
 	tools map[string]call
 	// masker is the thread's: what it masked in an earlier entry is masked again in this one.
 	masker *mask.Masker
-	// result is the turn's result line, once read.
-	result *result
+	// result is the turn's result line, once read, and results how many were read.
+	result  *result
+	results int
 	// limit is the plan's usage limit Claude Code last said is reached, nil while none is, and refused that nothing went on
 	// since: only then is it what ends the turn. withheld is what Claude Code wrote about a refused request, until the
 	// turn's end tells whether that was the limit.
@@ -114,6 +115,7 @@ func (s *stream) read(raw []byte) []Entry {
 			s.limit, s.refused = line.Limit, true
 		}
 	case "result":
+		s.results++
 		s.result = &result{ok: !line.IsError && line.Subtype == "success", error: resultError(line)}
 	}
 	return nil

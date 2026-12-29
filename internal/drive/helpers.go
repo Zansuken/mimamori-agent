@@ -708,6 +708,7 @@ func orElse(s, other string) string {
 // back says the turn came with an order to go back: its owner's business, which does not wake the lead (decision 0116).
 // Called with the lock held, once the thread is idle.
 func (m *Manager) ended(t *thread, status, failure string, loose, left, back bool) {
+	reply := m.leadReply(t)
 	lead := m.lead(t)
 	if lead == nil {
 		return
@@ -718,7 +719,7 @@ func (m *Manager) ended(t *thread, status, failure string, loose, left, back boo
 		return
 	}
 	last := helperResult{Number: t.state.Number, Agent: t.state.Agent, Task: t.state.Task, Status: status,
-		Error: cut(t.masker.Text(firstLine(failure)), MaxTurnError), Branch: orElse(t.state.Branch, treeBranch(t.id)), Loose: loose, Filtered: left, Reply: t.state.Reply}
+		Error: cut(t.masker.Text(firstLine(failure)), MaxTurnError), Branch: orElse(t.state.Branch, treeBranch(t.id)), Loose: loose, Filtered: left, Reply: reply}
 	t.state.Last = &last
 	quiet := t.quiet
 	t.quiet = false
@@ -734,6 +735,67 @@ func (m *Manager) ended(t *thread, status, failure string, loose, left, back boo
 	lead.state.Results = append(lead.state.Results, last)
 	m.save(lead)
 	m.wake(lead)
+}
+
+// bank notes the text that stands as the one at an agent's result: the report, or an answer after it. Called with the
+// lock held, on a thread that has a lead.
+func (m *Manager) bank(t *thread) {
+	if t.state.Lead == "" || t.state.Reply == "" || t.state.Banked {
+		return
+	}
+	t.state.Parts, t.state.Banked = append(t.state.Parts, t.state.Reply), true
+}
+
+// leadReply is what a lead is given of a helper's turn: its last text, as before, unless the agent gave results of its own
+// more than once or the turn followed another one: then the report and what came after (decision 0127). It forgets the
+// parts. Called with the lock held.
+func (m *Manager) leadReply(t *thread) string {
+	parts := t.state.Parts
+	if !t.state.Banked && t.state.Reply != "" && len(parts) > 0 {
+		parts = append(slices.Clone(parts), t.state.Reply)
+	}
+	t.state.Parts, t.state.Banked = nil, false
+	if len(parts) == 0 {
+		return t.state.Reply
+	}
+	return composeReply(parts)
+}
+
+const (
+	reportMark  = "[Report]\n"
+	answerMark  = "\n\n[Answer %d after the report: the agent spoke again once something woke it]\n"
+	reportOmits = "\n\n[Part of what the helper said after its report is cut: this message holds at most 10,000 characters. The helper's thread in Mimamori has it all.]"
+)
+
+// composeReply is a helper's report with the answers that followed it, each marked, within what a lead may be given
+// (maxReply). The report comes first and is kept; later answers are cut, and the text says so.
+func composeReply(parts []string) string {
+	if len(parts) == 1 {
+		return parts[0]
+	}
+	var b strings.Builder
+	b.WriteString(reportMark + parts[0])
+	used, cutOff := Length(parts[0]), false
+	for i, part := range parts[1:] {
+		head := fmt.Sprintf(answerMark, i+1)
+		room := maxReply - used - Length(head)
+		if room <= 0 {
+			cutOff = true
+			break
+		}
+		if Length(part) > room {
+			part, cutOff = cut(part, room), true
+		}
+		b.WriteString(head + part)
+		used += Length(head) + Length(part)
+		if cutOff {
+			break
+		}
+	}
+	if cutOff {
+		b.WriteString(reportOmits)
+	}
+	return b.String()
 }
 
 // retell puts a helper's last result in the place of the one its lead has not had yet: that one is of a conversation the

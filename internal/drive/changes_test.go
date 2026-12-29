@@ -193,7 +193,8 @@ func TestAFolderReportsWhatChangedSinceTheThread(t *testing.T) {
 		t.Error("the snapshot is not kept")
 	}
 	s.m.Rest(id, true)
-	s.until("forgotten", func() bool { return !exists(s.m.statePath(id)) })
+	// mima removes the state file, then the journal: wait for all that is checked.
+	s.until("forgotten", func() bool { return !exists(s.m.statePath(id)) && !exists(s.m.journalPath(id)) && !ref() })
 	if ref() || exists(s.m.journalPath(id)) || !exists(filepath.Join(s.folder, "edited.txt")) {
 		t.Error("the snapshot and the thread's files go, the folder's stay")
 	}
@@ -288,7 +289,10 @@ func TestADeletedThreadIsForgotten(t *testing.T) {
 	s.m.Start(id, "~/code/api", true, "slow", "default", "accept-all")
 	s.until("the worktree", func() bool { return exists(s.tree()) })
 	s.m.Rest(id, true)
-	s.until("forgotten", func() bool { return !exists(s.m.statePath(id)) })
+	// mima removes the state file, then the journal: wait for all that is checked.
+	s.until("forgotten", func() bool {
+		return !exists(s.m.statePath(id)) && !exists(s.m.journalPath(id)) && !exists(s.tree()) && len(s.m.Pending()) == 0
+	})
 	if exists(s.tree()) || exists(s.m.journalPath(id)) || len(s.m.Pending()) != 0 {
 		t.Error("something is left")
 	}
