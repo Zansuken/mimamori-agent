@@ -36,7 +36,10 @@ What each `mima` release changes in what leaves the machine, and how it behaves.
   - Refused, with the reason under the message, and nothing changed: during a turn, an agent this `mima` can't drive,
     one the team doesn't allow, a mode that lets the new agent do more without asking than the thread's did (Codex's
     Accept edits runs commands, Antigravity's Plan edits), an agent with no mode as strict, and an agent that can't lead
-    for a lead with open helpers.
+    for a lead with open helpers. Also an agent the machine last said it lacks or no one is signed in to (or whose
+    program can't be found when it hasn't said), and a command (`/review`) for a message: the handover would go first.
+  - A change that reaches the machine while a turn runs (one started meanwhile by the watch, a helper, a resume) is never
+    written into that turn: the message waits in the queue with its change, which is decided as its turn comes.
   - Waiting messages go to the new agent in order, the handover before the first. Going back to a message from before
     the change is refused: the places to go back to are forgotten at the change.
   - The thread's mode is kept on the machine as its owner last set it, to measure the change by.

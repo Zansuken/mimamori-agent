@@ -32,6 +32,9 @@ const (
 	changeTeam     = "Your team doesn't allow that agent, so the agent didn't change."
 	changeNoLead   = "This thread has helpers, and that agent can't lead them, so the agent didn't change."
 	changeAsHelper = "A helper keeps its agent while its lead works."
+	changeMissing  = "That agent isn't installed on this machine, so the agent didn't change."
+	changeOut      = "No one is signed in to that agent on this machine, so the agent didn't change."
+	changeCommand  = "Send a message, not a command, to change agent."
 )
 
 // grants is what a mode lets an agent do without asking: write at all, edit files, run commands. Antigravity's plan
@@ -213,13 +216,17 @@ func attachments(images, files int) string {
 }
 
 // changeRefusal says why t can't move to agent to in mode now, "" when it can. Called with the lock held.
-func (m *Manager) changeRefusal(t *thread, to, mode string) string {
+func (m *Manager) changeRefusal(t *thread, to, mode, text string, between bool) string {
 	from, was := agentOf(t), t.measure()
 	switch {
-	case t.busy || t.shipping:
+	case !between && (t.busy || t.shipping), t.shipping:
 		return changeBusy
 	case !ValidAgent(to):
 		return changeUnknown
+	case isCommand(text):
+		return changeCommand
+	case m.agentGone(to) != "":
+		return m.agentGone(to)
 	case t.state.Lead != "" && m.leadBusy(t):
 		return changeAsHelper
 	case TakeoverMode(from, was, to) == "":
@@ -263,10 +270,67 @@ func (m *Manager) changeAgent(t *thread, to, mode string) {
 	m.save(t)
 }
 
-// measure is the mode a change of agent is measured against: the thread's as last known, else the strictest. Called
-// with the lock held.
+// changeAt hands t over as msg's turn starts, when msg waited with a change of agent: the turn before it has ended.
+// It says why not, "" once handed over or for no change. Called with the lock held.
+func (m *Manager) changeAt(t *thread, msg message) string {
+	if msg.agent == "" || msg.agent == agentOf(t) {
+		return ""
+	}
+	if why := m.changeRefusal(t, msg.agent, t.mode, msg.text, true); why != "" {
+		m.opts.Log("thread %s: the agent didn't change", t.id)
+		return why
+	}
+	m.opts.Log("thread %s: changes agent", t.id)
+	m.changeAgent(t, msg.agent, t.mode)
+	return ""
+}
+
+// measure is the mode a change of agent is measured against: the thread's as last known, else its last message's, else
+// the strictest. Called with the lock held.
 func (t *thread) measure() string {
-	return cmp.Or(t.state.Mode, t.mode, "plan")
+	if t.state.Mode != "" {
+		return t.state.Mode
+	}
+	for i := len(t.journal) - 1; i >= 0; i-- {
+		if e := t.journal[i].Entry; e.Kind == KindPrompt && ValidMode(e.Mode) {
+			return e.Mode
+		}
+	}
+	return cmp.Or(t.mode, "plan")
+}
+
+// SawAgents keeps what the machine last said of its agents (decision 0079): a change of agent is refused to one it
+// doesn't have, or no one is signed in to.
+func (m *Manager) SawAgents(report []MachineAgent) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.seen = map[string]MachineAgent{}
+	for _, a := range report {
+		m.seen[a.Agent] = a
+	}
+}
+
+// agentGone says why agent can't take a thread over on this machine, "" when it can: what the machine last said of it,
+// else whether its program can be found. Called with the lock held.
+func (m *Manager) agentGone(agent string) string {
+	if a, ok := m.seen[agent]; ok {
+		switch {
+		case !a.Installed:
+			return changeMissing
+		case a.SignedIn != nil && !*a.SignedIn:
+			return changeOut
+		}
+		return ""
+	}
+	find := map[string]func() (string, error){AgentClaude: m.opts.Claude, AgentAntigravity: m.opts.Antigravity,
+		AgentPi: m.opts.Pi, AgentCodex: m.opts.Codex, AgentOpenCode: m.opts.OpenCode, AgentGrok: m.opts.Grok}[agent]
+	if find == nil {
+		return changeMissing
+	}
+	if _, err := find(); err != nil {
+		return changeMissing
+	}
+	return ""
 }
 
 // piSession is the Pi session a thread's turn opens: the thread's own id, unless it changed to Pi (decision 0131).
@@ -274,4 +338,16 @@ func (m *Manager) piSession(t *thread) string {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	return cmp.Or(t.state.Session, t.id)
+}
+
+// conversationOpen says the agent a thread changed to has its conversation now, after a turn that ended with status:
+// Claude Code started its session, the others named theirs, Pi was seen running. Called with the lock held.
+func (m *Manager) conversationOpen(t *thread, status string) bool {
+	switch agentOf(t) {
+	case AgentClaude:
+		return t.state.Started || status == StatusDone
+	case AgentPi:
+		return status == StatusDone || status == StatusStopped
+	}
+	return t.state.Session != "" || status == StatusDone
 }

@@ -62,6 +62,8 @@ type parked struct {
 	// From and Helpers are the message's: its lead wrote it, its agent may ask for helpers (helpers.go).
 	From    string `json:"from,omitempty"`
 	Helpers bool   `json:"helpers,omitempty"`
+	// Agent is the agent it goes to with a change of agent that waits for its turn (decision 0131).
+	Agent string `json:"agent,omitempty"`
 }
 
 // LimitReport is a thread's usage limit, not yet acked: packages/protocol RunnerThreadLimit. Resets is zero when the

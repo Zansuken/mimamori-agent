@@ -765,6 +765,8 @@ func session(ctx context.Context, opts Options, api, token string, threads *driv
 			if len(report) == 0 {
 				continue
 			}
+			// A change of agent is refused to one the machine doesn't have, or no one is signed in to (decision 0131).
+			threads.SawAgents(report)
 			if helpersTold {
 				report = withHelpers(report, threads.HelpersCan())
 			}

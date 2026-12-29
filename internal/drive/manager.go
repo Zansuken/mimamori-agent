@@ -210,6 +210,9 @@ type message struct {
 	back *backOrder
 	// trouble is what a setup that failed right before it says to the agent (setup.go).
 	trouble string
+	// agent is the agent it goes to, when it came during a turn with a change of agent: decided as its turn comes
+	// (decision 0131). "" keeps the thread's.
+	agent string
 }
 
 type thread struct {
@@ -316,6 +319,8 @@ type Manager struct {
 	opts    Options
 	mu      sync.Mutex
 	threads map[string]*thread
+	// seen is what the machine last said of its agents (handover.go).
+	seen    map[string]MachineAgent
 	changed chan struct{}
 	// progressed is signalled when a step's progress changed.
 	progressed chan struct{}
@@ -643,10 +648,12 @@ func (at Turns) sendLocked(command, id string, msg message) {
 	}
 	msg.command, msg.level, msg.helpers = command, at.level, at.helpers
 	// To another agent (decision 0131): handed over before anything else, or refused with its reason under the message.
-	if at.agent != "" && at.agent != agentOf(t) {
+	// A turn that started since the server let it through is never written into: the message waits with its change, which
+	// is decided as its turn comes (changeAt).
+	if to := cmp.Or(at.agent, msg.agent); to != "" && to != agentOf(t) && !t.busy {
 		// Judged under the rules that came with it, the latest.
 		m.rule(t, at.rules)
-		if why := m.changeRefusal(t, at.agent, msg.mode); why != "" {
+		if why := m.changeRefusal(t, to, msg.mode, msg.text, false); why != "" {
 			m.opts.Log("thread %s: the agent didn't change", id)
 			t.take(command)
 			m.emit(t, m.promptEntry(t, msg))
@@ -655,7 +662,9 @@ func (at Turns) sendLocked(command, id string, msg message) {
 			return
 		}
 		m.opts.Log("thread %s: changes agent", id)
-		m.changeAgent(t, at.agent, msg.mode)
+		m.changeAgent(t, to, msg.mode)
+	} else if to != "" && to != agentOf(t) {
+		msg.agent = to
 	}
 	// Its owner writes: what its helpers did may start a turn again.
 	t.wakeAt, t.wakeWait, t.wakeClaim = time.Time{}, 0, nil
@@ -918,8 +927,9 @@ func (m *Manager) run(t *thread, msg message) {
 			status, failure = StatusFailed, m.barredWords(t)
 		}
 		m.settleSent(t)
-		// The agent it changed to has its conversation now: the handover was read (decision 0131).
-		if status == StatusDone {
+		// The agent it changed to has its conversation now, whatever became of the turn: the handover was read (decision
+		// 0131).
+		if t.state.Handover != "" && m.conversationOpen(t, status) {
 			t.state.Handover = ""
 		}
 		// Written already when the process went on past it and then ended well.
@@ -987,6 +997,14 @@ func (m *Manager) run(t *thread, msg message) {
 // says how the turn ended, and why if it failed.
 func (m *Manager) turn(t *thread, msg message) (string, string) {
 	m.mu.Lock()
+	// A change of agent that waited for this turn: the thread is between turns now (decision 0131).
+	if why := m.changeAt(t, msg); why != "" {
+		if !m.closing {
+			m.emit(t, m.promptEntry(t, msg))
+		}
+		m.mu.Unlock()
+		return StatusFailed, why
+	}
 	refusal := m.fits(t)
 	// The member, or its rules, may have changed it since the message was taken.
 	msg.mode = t.mode

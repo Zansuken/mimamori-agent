@@ -242,7 +242,11 @@ func (m *Manager) Mode(id, mode string) {
 	if t.mode != mode {
 		t.picked = mode
 	}
-	if t.unparked {
+	// What its owner set is the measure of a change of agent (decision 0131), whatever the running turn keeps.
+	if ValidMode(mode) && t.state.Mode != mode {
+		t.state.Mode = mode
+		m.save(t)
+	} else if t.unparked {
 		m.save(t)
 	}
 	m.tighten(t)
