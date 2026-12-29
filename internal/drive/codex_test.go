@@ -117,6 +117,15 @@ func playCodex(record string) int {
 				hooks += `,{"key":"<session>:pre_tool_use:0:0","currentHash":"sha256:ours","matcher":` + quote(found[1]) + `}`
 			}
 			answer(`{"data":[{"cwd":"/x","hooks":[` + hooks + `],"errors":[],"warnings":[]}]}`)
+		case "account/rateLimits/read":
+			// What Codex answers at a real limit has not been seen (decision 0115): each test says it.
+			switch read := os.Getenv("MIMA_FAKE_CODEX_READ"); read {
+			case "":
+				refuse(-32601, "unknown method")
+			case "silent":
+			default:
+				answer(read)
+			}
 		case "account/read":
 			if broken == "signed-out" {
 				answer(`{"account":null,"requiresOpenaiAuth":true}`)
@@ -308,7 +317,7 @@ func (f *fakeCodex) play(scenario string) bool {
 		f.completed("completed", "")
 	case "fail":
 		f.completed("failed", "You've hit your usage limit.")
-	case "limit", "limit-both", "limit-open", "limit-unsaid":
+	case "limit", "limit-both", "limit-open", "limit-unsaid", "limit-91-premium", "limit-100-premium":
 		f.limited(scenario)
 	case "crash":
 		return false

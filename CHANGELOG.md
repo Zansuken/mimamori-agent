@@ -15,6 +15,14 @@ What each `mima` release changes in what leaves the machine, and how it behaves.
   - New on the wire: a reason, `no-start`, in the changes, sent only once the server says it takes it; no path or branch
     name beyond what was sent.
 
+- **Codex: the reset of its usage limit is no longer lost (MIM-246, decision 0115).** At the first real Codex limit
+  (Codex 0.180.0), the last update before the failure was another limit's (`"premium"`) with no window, after
+  `"codex"` with the right reset, and `mima` kept only the last one: it said that Codex doesn't say when it resets. Each
+  limit's windows are now kept apart, and an update with no window erases nothing. When the turn ends on the limit and
+  no window said is used up, `mima` asks Codex `account/rateLimits/read` once, with three seconds, before closing it: no
+  clear answer leaves the reset unknown, as before. The error's sentence is never read, and nothing more leaves the
+  machine.
+
 - **Pi: the plumbing to recognize a usage limit, with no provider recognized yet (MIM-252, decision 0115).** Tried with
   Pi 1.10.0 on a local fake provider: Pi's extension is given a provider answer's status and headers, never its body
   nor a code, and no plan Pi documents says in a header that it is used up (a bare 429 is what a short rate limit sends

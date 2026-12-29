@@ -3,6 +3,7 @@ package drive
 import (
 	"bufio"
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -195,6 +196,10 @@ func (d codex) turn(t *thread, msg message, dir string) (string, string) {
 	}()
 
 	end, failed := play.converse(msg, files)
+	// Before the app server closes: what it knows of the limit that ended the turn, when nothing said explains it.
+	if failed == nil && end.status == "failed" && end.limited {
+		play.readLimits()
+	}
 
 	m.mu.Lock()
 	t.port = nil
@@ -250,7 +255,7 @@ func (d codex) turn(t *thread, msg message, dir string) (string, string) {
 	case end.status == "interrupted" || stopping:
 		return StatusStopped, ""
 	case end.status == "failed" && end.limited:
-		m.hitLimit(t, play.windows.resets())
+		m.hitLimit(t, play.limits.resets())
 		return StatusFailed, codexNoResult
 	case end.status == "failed" && end.message != "":
 		return StatusFailed, cut(t.masker.Text(end.message), MaxTurnError)
@@ -378,6 +383,96 @@ func (w codexWindows) resets() time.Time {
 	return time.Unix(last, 0)
 }
 
+// full says a window is used up.
+func (w codexWindows) full() bool {
+	return w.Primary != nil && w.Primary.Used >= 100 || w.Secondary != nil && w.Secondary.Used >= 100
+}
+
+// codexSnapshot is one update of the account's limits: its limitId, "" for Codex's own as older ones send.
+type codexSnapshot struct {
+	ID string `json:"limitId"`
+	codexWindows
+}
+
+// codexLimits are the windows of each limitId as Codex last said them (MIM-246, decision 0115): two are never mixed, and
+// an update with no window erases nothing. Codex 0.180.0 sent "premium" with no window right before the failure, after
+// "codex" with the right reset.
+type codexLimits map[string]codexWindows
+
+// take keeps an update: a window it gives replaces that window only.
+func (l *codexLimits) take(s codexSnapshot) {
+	if s.Primary == nil && s.Secondary == nil {
+		return
+	}
+	if *l == nil {
+		*l = codexLimits{}
+	}
+	known := (*l)[s.ID]
+	if s.Primary != nil {
+		known.Primary = s.Primary
+	}
+	if s.Secondary != nil {
+		known.Secondary = s.Secondary
+	}
+	(*l)[s.ID] = known
+}
+
+// full says one window of one limit is used up: what explains the failure.
+func (l codexLimits) full() bool {
+	for _, w := range l {
+		if w.full() {
+			return true
+		}
+	}
+	return false
+}
+
+// resets is when the thread can go on: the latest reset of the limits used up, each read on its own. Zero when none is,
+// or when one used up says no time.
+func (l codexLimits) resets() time.Time {
+	var last time.Time
+	for _, w := range l {
+		if !w.full() {
+			continue
+		}
+		at := w.resets()
+		if at.IsZero() {
+			return time.Time{}
+		}
+		if at.After(last) {
+			last = at
+		}
+	}
+	return last
+}
+
+// codexRead is how long mima waits for `account/rateLimits/read` at a limit no window explains.
+const codexRead = 3 * time.Second
+
+// readLimits asks Codex for its limits once, when the turn ended on its plan's limit and no window it said is used up
+// (decision 0115): one thread's last figure was 91%, 93 seconds before the failure. No clear answer leaves what was known.
+func (p *codexTurn) readLimits() {
+	if p.limits.full() {
+		return
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), codexRead)
+	defer cancel()
+	var answer struct {
+		Limits *codexSnapshot           `json:"rateLimits"`
+		ByID   map[string]codexSnapshot `json:"rateLimitsByLimitId"`
+	}
+	if p.client.Call(ctx, "account/rateLimits/read", map[string]any{}, &answer) != nil {
+		return
+	}
+	if answer.Limits != nil {
+		p.limits.take(*answer.Limits)
+	}
+	for id, s := range answer.ByID {
+		s.ID = cmp.Or(s.ID, id)
+		p.limits.take(s)
+	}
+}
+
 // codexLimit is Codex's code for a turn its plan's usage limit ended (app-server schema, 0.180.0): a string, where the
 // codes with details are objects.
 const codexLimit = `"usageLimitExceeded"`
@@ -403,8 +498,8 @@ type codexTurn struct {
 	edits bool
 	// crowded: the permissions last asked for list so much that Codex may not go through it in time.
 	crowded bool
-	// windows are read by the turn once ended has told: Codex sends them before.
-	windows codexWindows
+	// limits are read by the turn once ended has told: Codex sends them before.
+	limits codexLimits
 }
 
 type codexCall struct {
@@ -616,17 +711,15 @@ func (p *codexTurn) Notification(method string, params json.RawMessage) {
 				Info    json.RawMessage `json:"codexErrorInfo"`
 			} `json:"error"`
 		} `json:"turn"`
-		Limits *struct {
-			codexWindows
-		} `json:"rateLimits"`
+		Limits *codexSnapshot `json:"rateLimits"`
 	}
 	if json.Unmarshal(params, &v) != nil {
 		return
 	}
 	if method == "account/rateLimits/updated" {
-		// The account's, of no thread. The latest one before the turn's end is the one that ended it.
+		// The account's, of no thread: each limitId's windows, as last said.
 		if v.Limits != nil {
-			p.windows = v.Limits.codexWindows
+			p.limits.take(*v.Limits)
 		}
 		return
 	}

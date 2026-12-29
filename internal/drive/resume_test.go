@@ -91,6 +91,15 @@ func (f *fakeCodex) limited(scenario string) {
 		limits(window(80, resetsAt), "null")
 	case "limit-unsaid":
 		limits(`{"usedPercent":100}`, "null")
+	case "limit-91-premium", "limit-100-premium":
+		// The first real limit (2026-12-29, Codex 0.180.0): the last update before the failure was another limitId's, with
+		// no window at all.
+		used := 91
+		if scenario == "limit-100-premium" {
+			used = 100
+		}
+		limits(window(used, resetsAt), "null")
+		f.notify("account/rateLimits/updated", `{"rateLimits":{"limitId":"premium","limitName":null,"planType":"SECRET","primary":null,"secondary":null,"credits":null}}`)
 	}
 	f.notify("turn/completed", `{"threadId":"`+codexThreadID+`","turn":{"id":"turn-1","status":"failed","error":{"message":"You've hit your SECRET limit.","codexErrorInfo":"usageLimitExceeded"},"items":[]}}`)
 }
@@ -707,5 +716,64 @@ func TestALimitIsNotLogged(t *testing.T) {
 		if strings.Contains(text, word) {
 			t.Errorf("the log says %q: %s", word, text)
 		}
+	}
+}
+
+// Codex's first real limit (MIM-246, decision 0115): the last update before the failure was "premium", with no window.
+// An update with no window erases nothing, and two limitIds are never mixed.
+func TestCodexKeepsEachLimitsWindows(t *testing.T) {
+	window := func(used int, at time.Time) string {
+		return fmt.Sprintf(`{"rateLimits":{"limitId":"codex","planType":"SECRET","primary":{"usedPercent":%d,"windowDurationMins":300,"resetsAt":%d},"secondary":null}}`, used, at.Unix())
+	}
+	read := func(used int) string {
+		return fmt.Sprintf(`{"rateLimits":{"limitId":"codex","primary":{"usedPercent":%d,"resetsAt":%d},"secondary":null},"rateLimitsByLimitId":null}`, used, resetsAt.Unix())
+	}
+	for _, c := range []struct {
+		name, prompt, read string
+		resets             time.Time
+		asks               bool
+	}{
+		// At 100% before "premium": known, and nothing is asked.
+		{"100 then premium", "limit-100-premium", "", resetsAt, false},
+		// At 91%: asked, and no clear answer leaves it unknown.
+		{"91 then premium, refused", "limit-91-premium", "", time.Time{}, true},
+		{"91 then premium, silent", "limit-91-premium", "silent", time.Time{}, true},
+		{"91 then premium, still 91", "limit-91-premium", read(91), time.Time{}, true},
+		{"91 then premium, not json", "limit-91-premium", `"later"`, time.Time{}, true},
+		// The read says 100%: its reset.
+		{"91 then premium, read 100", "limit-91-premium", read(100), resetsAt, true},
+		{"91 then premium, read by limitId", "limit-91-premium",
+			fmt.Sprintf(`{"rateLimits":{"limitId":"premium","primary":null,"secondary":null},"rateLimitsByLimitId":{"codex":{"limitId":"codex","primary":{"usedPercent":100,"resetsAt":%d},"secondary":null}}}`, resetsAt.Unix()),
+			resetsAt, true},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			t.Setenv("MIMA_FAKE_CODEX_READ", c.read)
+			s := newCodexSetup(t)
+			s.startCodex(c.prompt, "ask")
+			s.stoppedByLimit(s.waitTurns(id, 1), c.resets)
+			raw, _ := os.ReadFile(s.record)
+			if asked := strings.Contains(string(raw), `"account/rateLimits/read"`); asked != c.asks {
+				t.Errorf("asked %v, want %v", asked, c.asks)
+			}
+		})
+	}
+	// The windows themselves: an empty update keeps what was known, and another limitId's is its own.
+	var p codexTurn
+	p.Notification("account/rateLimits/updated", json.RawMessage(window(100, resetsAt)))
+	p.Notification("account/rateLimits/updated", json.RawMessage(`{"rateLimits":{"limitId":"premium","primary":null,"secondary":null}}`))
+	p.Notification("account/rateLimits/updated", json.RawMessage(`{"rateLimits":{"limitId":"codex","primary":null,"secondary":null}}`))
+	if got := p.limits.resets(); !got.Equal(resetsAt) {
+		t.Errorf("resets %v, want %v", got, resetsAt)
+	}
+	p.Notification("account/rateLimits/updated", json.RawMessage(`{"rateLimits":{"limitId":"premium","primary":{"usedPercent":100,"resetsAt":0},"secondary":null}}`))
+	if got := p.limits.resets(); !got.IsZero() {
+		t.Errorf("a window at 100%% with no time is unknown: %v", got)
+	}
+	var q codexTurn
+	// An update with no limitId is Codex's own, as older ones are.
+	q.Notification("account/rateLimits/updated", json.RawMessage(fmt.Sprintf(`{"rateLimits":{"primary":{"usedPercent":100,"resetsAt":%d},"secondary":null}}`, resetsAt.Unix())))
+	q.Notification("account/rateLimits/updated", json.RawMessage(fmt.Sprintf(`{"rateLimits":{"secondary":{"usedPercent":50,"resetsAt":%d}}}`, resetsAt.Add(time.Hour).Unix())))
+	if got := q.limits.resets(); !got.Equal(resetsAt) {
+		t.Errorf("one window given replaces that one only: %v", got)
 	}
 }
