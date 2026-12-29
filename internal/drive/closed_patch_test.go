@@ -112,6 +112,16 @@ func TestWhereTextGoesIsStillJudged(t *testing.T) {
 		"apply_patch <<'EOF'\n" + patch("*** Add File: ../../agreements.json", "+x") + "\nEOF",
 		"apply_patch <<'EOF'\n" + patch("*** Update File: ../bbbbbbbb/secret.txt", "@@", "+x") + "\nEOF",
 		"apply_patch <<'EOF'\n" + patch("*** Delete File: ../../credentials.json") + "\nEOF",
+		// PowerShell's call operator runs the program a here-string names, the others its arguments.
+		"& @'\ncat\n'@ @'\n../../credentials.json\n'@",
+		"& @'\nGet-Content\n'@ @'\n../../credentials.json\n'@",
+		"& @'\ncp\n'@ @'\n../../credentials.json\n'@ @'\nleak.txt\n'@",
+		"true &&& @'\ncat\n'@ @'\n../../credentials.json\n'@",
+		"@'\ncat\n'@ @'\n../../credentials.json\n'@",
+		". @'\n../../credentials.json\n'@",
+		"Write-Output x; & @'\n../../credentials.json\n'@",
+		"Write-Output x & @'\n../../credentials.json\n'@",
+		"(& @'\n../../credentials.json\n'@)",
 		"@'\n" + patch("*** Update File: web/a.ts", "*** Move to: ../../x.json", "@@", "+x") + "\n'@ | apply_patch",
 		"@'\nconst f = require(\"fs\").readFileSync(\"../../credentials.json\")\n'@ | node -",
 	} {

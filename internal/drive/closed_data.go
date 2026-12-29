@@ -135,7 +135,12 @@ func (p *parted) classify(cut script) bool {
 			next = strings.ToLower(cut.steps[at+1].words[0].text())
 		}
 		if len(words) > 0 && !slices.ContainsFunc(words, func(w word) bool { _, ok := p.hereOf(w); return !ok }) {
-			// Here-strings alone: PowerShell passes them on, to the next command.
+			// Here-strings alone: PowerShell passes them on, to the next command. One, at the start of a statement:
+			// after `&` or `.`, PowerShell runs the program a text names, and the others are its arguments.
+			if len(words) > 1 || !p.starts(words[0].from) {
+				p.others = true
+				continue
+			}
 			for _, w := range words {
 				body, _ := p.hereOf(w)
 				switch {
@@ -191,6 +196,25 @@ func (p *parted) classify(cut script) bool {
 		}
 	}
 	return true
+}
+
+// starts says whether what stands at from begins a statement: the text's start, a new line, `;`, `|` or `&&`, with only
+// spaces between. A cutter drops a `&` before a word, which PowerShell reads as running it.
+func (p *parted) starts(from int) bool {
+	at := from - 1
+	for at >= 0 && (p.runes[at] == ' ' || p.runes[at] == '\t') {
+		at--
+	}
+	if at < 0 {
+		return true
+	}
+	switch p.runes[at] {
+	case '\n', ';', '|':
+		return true
+	case '&':
+		return at >= 1 && p.runes[at-1] == '&' && (at < 2 || p.runes[at-2] != '&')
+	}
+	return false
 }
 
 // hereOf is the text of a PowerShell here-string, where it stands, when a word is one that Bash reads alike.
