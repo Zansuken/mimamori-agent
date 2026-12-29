@@ -10,11 +10,15 @@ What each `mima` release changes in what leaves the machine, and how it behaves.
   and the like). A message given whole between quotes to `git commit`, `git tag`, `gh pr` or `gh issue`, or on their
   input from a here-document, is not read as paths either, when nothing in the call writes a file and Git is given no
   option that runs a program. Everything else in the call is judged as before, the file written too.
+  - The same goes for a PowerShell here-string (`@'` … `'@`) written with `Set-Content`, `Add-Content` or `Out-File`,
+    when PowerShell and Bash read the call alike, and for a patch given to `apply_patch`: its text is left out, and
+    every file it adds, changes, moves or deletes is judged as a path the call writes.
   - Still refused, and listed in 0121: a here-document written and run, tested, committed or sent in the same call (two
     calls pass), a script given inline, a `cd` that may not happen before a `..` that would lead into the folder, and
     anything on Windows, where cmd runs a here-document's lines.
   - A refusal now says, where it can, what couldn't be judged and what form passes: write the file in a call of its
-    own, save an inline script as a file, give each `cd` its full path. It never names a closed path. Any other refusal
+    own (on Windows, with the edit tool), make an inline script's change with the edit tool or save it as a file, give
+    each `cd` its full path. It never names a closed path. Any other refusal
     reads as before.
   - Nothing new leaves the machine.
 

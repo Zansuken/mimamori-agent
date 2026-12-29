@@ -112,8 +112,14 @@ type run struct {
 
 // command says whether a command's text names the closed part, or searches from above it.
 func (c closure) command(text, cwd string) bool {
-	// What is only data, a here-document or a message nothing runs, is left out first (MIM-222).
-	_, closed := c.looking().script(data(text), []string{cwd}, nil, 0, false)
+	// What is only data, a here-document or a message nothing runs, is left out first, and each file a patch in it
+	// names is judged as one the call writes (MIM-222).
+	c = c.looking()
+	text, patched := data(text)
+	if slices.ContainsFunc(patched, func(name string) bool { return c.path(name, cwd) }) {
+		return true
+	}
+	_, closed := c.script(text, []string{cwd}, nil, 0, false)
 	return closed
 }
 

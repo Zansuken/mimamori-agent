@@ -17,24 +17,35 @@ import (
 // change to pass, where that can be told.
 
 var (
-	// quiet are the programs that run nothing of what they are given, nor anything a file tells them to.
-	quiet = []string{"cat", "tee", "echo", "printf", "ls", "head", "tail", "wc", "grep", "cut", "tr", "uniq", "cd", "pushd", "popd", "pwd", "mkdir", "touch", "cp", "mv", "rm", "true"}
+	// quiet are the programs that run nothing of what they are given, nor anything a file tells them to. PowerShell's
+	// are named in lower case, as it reads them; no Unix program has their names.
+	quiet = []string{
+		"cat", "tee", "echo", "printf", "ls", "head", "tail", "wc", "grep", "cut", "tr", "uniq", "cd", "pushd", "popd", "pwd", "mkdir",
+		"touch", "cp", "mv", "rm", "true", "apply_patch", "set-content", "add-content", "out-file", "tee-object", "write-output",
+		"write-host", "out-null",
+	}
 	// writers are those of them that change what is on the disk.
-	writers = []string{"tee", "mkdir", "touch", "cp", "mv", "rm"}
+	writers = []string{"tee", "mkdir", "touch", "cp", "mv", "rm", "apply_patch", "set-content", "add-content", "out-file", "tee-object"}
 	// lineRange is the only `sed` script taken: `sed -n 1,80p`.
 	lineRange = regexp.MustCompile(`^[0-9]+(,([0-9]+|\$))?p$`)
 	// gitQuiet are the subcommands of Git a message may share a call with.
 	gitQuiet = []string{"add", "commit", "tag", "status", "log", "diff", "show", "push", "fetch", "rev-parse", "branch", "switch"}
 	// inlined are the options after which a program runs the next word as its source.
 	inlined = []string{"-c", "-e", "-E", "-p", "--eval", "--print", "-command", "--command", "-r"}
+	// hereText is PowerShell's literal here-string, which Bash reads as one text between single quotes too: so it holds
+	// no single quote.
+	hereText = regexp.MustCompile(`^@'(\r?\n)([^']*)(\r?\n)'@$`)
+	// patchHead is a line of a patch, as apply_patch reads it, that names a file.
+	patchHead = regexp.MustCompile(`^\*\*\* (?:Add File|Update File|Delete File|Move to): (.+)$`)
 )
 
 // Hints: what the agent is told to change, after the first sentence of closedWhy. None names a path.
 const (
 	hintWriteThenRun = "It couldn't tell what the rest of the command does with the text it writes. Write the file in a " +
 		"command of its own, or with your file tool, then run what needs it in the next command."
-	hintInline = "It couldn't tell what the script given inline opens. Save the script as a file in your worktree, then " +
-		"run that file."
+	hintEditTool = "It couldn't tell that the text this command writes is only text. Write the file with your edit tool."
+	hintInline   = "It couldn't tell what the script given inline opens. Make the change with your edit tool, or save the " +
+		"script as a file in your worktree and run that file."
 	hintFullPath = "A cd in it may not happen, and a path with .. would then start from where the command began, from " +
 		"where it leads into that folder. Give each cd the full path of where it goes."
 )
@@ -42,18 +53,22 @@ const (
 // parts of a call that are data, and how sure that is.
 type parted struct {
 	runes []rune
-	// heredocs are texts given to programs that run nothing; messages are those given to Git or gh. inline are the
-	// sources a program is given to run, for a hint only.
-	heredocs, messages, inline []span
+	// heredocs and heres (PowerShell's here-strings) are texts given to programs that run nothing; messages are those
+	// given to Git or gh. inline are the sources a program is given to run, for a hint only.
+	heredocs, heres, messages, inline []span
+	// patched are the files the patches given to apply_patch name, each to be judged where the call starts.
+	patched []string
 	// others: a program that may run what it is given, or anything a file names. writes: something changes the disk.
-	// gits: Git or gh, which run what a repository or a config names (a hook, a filter, a pager).
-	others, writes, gits bool
+	// gits: Git or gh, which run what a repository or a config names (a hook, a filter, a pager). moves: a step goes to
+	// another folder, from where a patch's names would start.
+	others, writes, gits, moves bool
 }
 
-// partsOf cuts a call as Bash does, and finds its data. False when nothing of it can be left out.
-func partsOf(text string) (parted, bool) {
+// partsOf cuts a call as Bash does, and as PowerShell does when it holds a here-string, and finds its data. False when
+// nothing of it can be left out. anyOS: on Windows too, for a hint only.
+func partsOf(text string, anyOS bool) (parted, bool) {
 	p := parted{runes: []rune(text)}
-	if windows || !utf8.ValidString(text) || strings.ContainsAny(text, "\x00"+string(gap)+string(fromList)) {
+	if windows && !anyOS || !utf8.ValidString(text) || strings.ContainsAny(text, "\x00"+string(gap)+string(fromList)) {
 		return p, false
 	}
 	cut := cutScript(text, unixShell)
@@ -77,7 +92,31 @@ func partsOf(text string) (parted, bool) {
 		// Arithmetic, where `<<` is a shift and starts no text.
 		return p, false
 	}
-	for _, one := range cut.steps {
+	if !p.classify(cut) {
+		return p, false
+	}
+	if !strings.Contains(text, "@'") && !strings.Contains(text, `@"`) {
+		return p, true
+	}
+	// PowerShell must read the same: the same here-strings, and nothing that runs.
+	ps := cutScript(text, powerShell)
+	if cut.docs || ps.broken || ps.blocks || len(ps.inner) > 0 {
+		return p, false
+	}
+	q := parted{runes: p.runes}
+	if !q.classify(ps) || !slices.Equal(p.heres, q.heres) {
+		return p, false
+	}
+	p.others, p.writes, p.gits, p.moves = p.others || q.others, p.writes || q.writes, p.gits || q.gits, p.moves || q.moves
+	p.inline = append(p.inline, q.inline...)
+	p.patched = append(p.patched, q.patched...)
+	return p, true
+}
+
+// classify finds the data of a call as one shell cuts it. False when it holds a patch apply_patch would not read as
+// written here.
+func (p *parted) classify(cut script) bool {
+	for at, one := range cut.steps {
 		var words []word
 		for _, w := range one.words {
 			if !w.target {
@@ -91,7 +130,31 @@ func partsOf(text string) (parted, bool) {
 		for len(words) > 0 && (p.raw(words[0]) == "{" || p.raw(words[0]) == "}") {
 			words = words[1:]
 		}
+		next := ""
+		if one.op == "|" && at+1 < len(cut.steps) && len(cut.steps[at+1].words) > 0 {
+			next = strings.ToLower(cut.steps[at+1].words[0].text())
+		}
+		if len(words) > 0 && !slices.ContainsFunc(words, func(w word) bool { _, ok := p.hereOf(w); return !ok }) {
+			// Here-strings alone: PowerShell passes them on, to the next command.
+			for _, w := range words {
+				body, _ := p.hereOf(w)
+				switch {
+				case slices.Contains(scripted, programOf(next)):
+					p.inline = append(p.inline, body)
+				case next == "apply_patch" && !p.patch(string(p.runes[body.from:body.to])):
+					return false
+				default:
+					p.heres = append(p.heres, body)
+				}
+			}
+			continue
+		}
 		kind, reads := p.kind(words), false
+		program := ""
+		if len(words) > 0 {
+			program = strings.ToLower(words[0].text())
+		}
+		p.moves = p.moves || slices.Contains(moves, program) || slices.Contains(backs, program)
 		switch kind {
 		case "git", "gh":
 			p.gits = true
@@ -100,10 +163,24 @@ func partsOf(text string) (parted, bool) {
 			p.others = true
 			p.inlineOf(words)
 		}
+		for _, w := range words[min(1, len(words)):] {
+			body, ok := p.hereOf(w)
+			switch {
+			case !ok:
+			case kind == "" && program == "apply_patch" && !p.patch(string(p.runes[body.from:body.to])):
+				return false
+			case kind == "":
+				p.heres = append(p.heres, body)
+			case slices.Contains(scripted, programOf(program)):
+				p.inline = append(p.inline, body)
+			}
+		}
 		for nth, body := range one.bodies {
 			literal := body.raw || !strings.ContainsAny(one.input[nth], "$`\\")
 			switch {
 			case body.from >= body.to:
+			case kind == "" && literal && program == "apply_patch" && !p.patch(one.input[nth]):
+				return false
 			case kind == "" && literal:
 				p.heredocs = append(p.heredocs, body)
 			case reads && literal:
@@ -113,7 +190,53 @@ func partsOf(text string) (parted, bool) {
 			}
 		}
 	}
-	return p, true
+	return true
+}
+
+// hereOf is the text of a PowerShell here-string, where it stands, when a word is one that Bash reads alike.
+func (p *parted) hereOf(w word) (span, bool) {
+	found := hereText.FindStringSubmatch(p.raw(w))
+	if found == nil || w.target {
+		return span{}, false
+	}
+	from := w.from + 2 + len([]rune(found[1]))
+	return span{from: from, to: from + len([]rune(found[2]))}, true
+}
+
+// patch keeps the files a patch names, as apply_patch reads it. False when a line is not one of a patch: the patch is
+// then judged as the text it is.
+func (p *parted) patch(text string) bool {
+	began, ended := false, false
+	for _, line := range strings.Split(text, "\n") {
+		line = strings.TrimRight(line, "\r")
+		trimmed := strings.TrimSpace(line)
+		switch {
+		case !began && trimmed == "":
+		case !began:
+			if trimmed != "*** Begin Patch" {
+				return false
+			}
+			began = true
+		case ended:
+			if trimmed != "" {
+				return false
+			}
+		case strings.HasPrefix(trimmed, "***"):
+			switch found := patchHead.FindStringSubmatch(trimmed); {
+			case trimmed == "*** End Patch":
+				ended = true
+			case trimmed == "*** End of File":
+			case found == nil:
+				return false
+			default:
+				p.patched = append(p.patched, strings.TrimSpace(found[1]))
+			}
+		case line == "", strings.HasPrefix(line, "@@"), line[0] == '+', line[0] == '-', line[0] == ' ':
+		default:
+			return false
+		}
+	}
+	return began && ended
 }
 
 // kind says what a command is: "" for one that runs nothing it is given, "git" and "gh" for those a message may go to,
@@ -126,9 +249,9 @@ func (p *parted) kind(words []word) string {
 	if p.raw(words[0]) != name || !words[0].plain() {
 		return "other"
 	}
-	switch {
-	case slices.Contains(quiet, name):
-		if slices.Contains(writers, name) {
+	switch lower := strings.ToLower(name); {
+	case slices.Contains(quiet, name), strings.Contains(name, "-") && slices.Contains(quiet, lower):
+		if slices.Contains(writers, lower) {
 			p.writes = true
 		}
 		return ""
@@ -289,19 +412,23 @@ func (p parted) blank(parts ...[]span) string {
 	return out.String()
 }
 
-// data is a call with what is only data in it left out, under the conditions of decision 0121.
-func data(text string) string {
-	p, ok := partsOf(text)
+// data is a call with what is only data in it left out, under the conditions of decision 0121, and the files its
+// patches name, which are judged from where it starts.
+func data(text string) (string, []string) {
+	p, ok := partsOf(text, false)
 	switch {
 	case !ok || p.others:
-		return text
+		return text, nil
 	case p.gits && p.writes:
 		// What is written may be what Git or gh runs: a hook, a filter, a pager.
-		return text
+		return text, nil
 	case p.gits:
-		return p.blank(p.messages)
+		return p.blank(p.messages), nil
+	case len(p.patched) > 0 && p.moves:
+		// A patch's names start where apply_patch runs, which a move makes another folder.
+		return text, nil
 	}
-	return p.blank(p.heredocs)
+	return p.blank(p.heredocs, p.heres), p.patched
 }
 
 // hint is what a refused call can change to pass, "" when nothing can be said: a part of it that names the folder
@@ -323,7 +450,7 @@ func (c closure) hint(tool string, input json.RawMessage, cwd string) string {
 	if key == "" {
 		return ""
 	}
-	p, ok := partsOf(text)
+	p, ok := partsOf(text, true)
 	passes := func(text string, trust bool) bool {
 		left := time.Until(c.look.end)
 		if left <= 0 {
@@ -341,10 +468,15 @@ func (c closure) hint(tool string, input json.RawMessage, cwd string) string {
 		return err == nil && !fresh.refuses(tool, raw, cwd) && !fresh.look.late.Load()
 	}
 	if ok {
-		if c.names(p, p.heredocs, p.messages, p.inline) {
+		if c.names(p, p.heredocs, p.heres, p.messages, p.inline) ||
+			slices.ContainsFunc(p.patched, func(name string) bool { return c.fresh().path(name, cwd) }) {
 			return ""
 		}
-		if (len(p.heredocs) > 0 || len(p.messages) > 0) && passes(p.blank(p.heredocs, p.messages), false) {
+		if len(p.heredocs)+len(p.heres)+len(p.messages) > 0 && passes(p.blank(p.heredocs, p.heres, p.messages), false) {
+			if windows {
+				// Nothing is left out there: a call of its own would be refused too.
+				return hintEditTool
+			}
 			return hintWriteThenRun
 		}
 		if len(p.inline) > 0 && passes(p.blank(p.inline), false) {
@@ -355,6 +487,12 @@ func (c closure) hint(tool string, input json.RawMessage, cwd string) string {
 		return hintFullPath
 	}
 	return ""
+}
+
+// fresh is the closure with a look of its own, ending when the call's does.
+func (c closure) fresh() closure {
+	c.look = newLook(time.Until(c.look.end))
+	return c
 }
 
 // names says whether one of these parts names the folder itself, the thread's own folders apart.

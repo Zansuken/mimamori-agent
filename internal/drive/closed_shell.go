@@ -51,6 +51,8 @@ type word struct {
 	split bool
 	// from and to are where it stands in the text, in characters, quotes and all (closed_data.go).
 	from, to int
+	// here is the quote of PowerShell's here-string, when the word is one.
+	here rune
 }
 
 // span is a part of a text, in characters. For a here-document's text: raw, its end word was quoted, which no shell
@@ -426,6 +428,7 @@ func (c *cutter) escaped() {
 // hereString reads PowerShell's `@'` and `@"`, which end at the start of a line.
 func (c *cutter) hereString(quote rune) {
 	c.begun, c.quoted = true, true
+	c.word.here = quote
 	end := strings.Index(string(c.text[c.at+2:]), "\n"+string(quote)+"@")
 	if end < 0 {
 		c.out.broken = true
