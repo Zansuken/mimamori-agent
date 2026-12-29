@@ -831,3 +831,74 @@ func TestTheToolsSayWhatTheyTake(t *testing.T) {
 		t.Errorf("tools %+v", tools)
 	}
 }
+
+// A background task that ends after the agent's result wakes it again: the lead gets one message with the report, the
+// last text before the first result, then the later answer marked as coming after it (decision 0127).
+func TestAHelperReportSurvivesALateAnswer(t *testing.T) {
+	l := newLed(t)
+	key := l.works("accept-all")
+	l.starts(key, otherID, 1, "claude-code", "late-report", "accept-all")
+	l.waitTurns(otherID, 1)
+	l.until("its result", func() bool { return len(l.state(id).Results) == 1 })
+	got := l.state(id).Results[0].Reply
+	if !strings.HasPrefix(got, "[Report]\nREPORT: the fix is in and the tests pass.") ||
+		!strings.Contains(got, "[Answer 1 after the report") || !strings.HasSuffix(got, "LATER: the task ended, all green.") {
+		t.Errorf("reply %q", got)
+	}
+	for _, out := range []string{"Remark", "Looking at"} {
+		if strings.Contains(got, out) {
+			t.Errorf("%q is no report: %q", out, got)
+		}
+	}
+	read := l.call(key, HelperCall{Action: "read", Helper: 1})
+	l.m.AnswerHelper(id, HelperAnswer{Ask: l.asked().Ask, OK: true})
+	if r := reply(t, read); r.Failed || !strings.Contains(r.Text, got) {
+		t.Errorf("read %+v", r)
+	}
+	if again := l.state(otherID); len(again.Parts) != 0 {
+		t.Errorf("parts kept: %+v", again.Parts)
+	}
+	l.m.Stop(id)
+}
+
+func TestAHelperTellsOnlyAsMuchAsALeadMayRead(t *testing.T) {
+	big := strings.Repeat("a", maxReply-100)
+	got := composeReply([]string{big, strings.Repeat("b", 500), "c"})
+	if !strings.HasPrefix(got, "[Report]\n"+big) || strings.Contains(got, "[Answer 2") || !strings.Contains(got, "is cut") ||
+		strings.Count(got, "b") > 100 {
+		t.Errorf("reply of %d: %q", len(got), got[len(got)-200:])
+	}
+	if Length(got) > maxReply+len(reportMark)+len(reportOmits) {
+		t.Errorf("too long: %d", Length(got))
+	}
+	// A report that fills it leaves no room for an answer.
+	if full := composeReply([]string{strings.Repeat("a", maxReply), "later"}); strings.Contains(full, "later") || !strings.Contains(full, "is cut") {
+		t.Errorf("full: %q", full[len(full)-100:])
+	}
+	if one := composeReply([]string{"only"}); one != "only" {
+		t.Errorf("one text: %q", one)
+	}
+	if kept := composeReply([]string{"r", "x"}); strings.Contains(kept, "is cut") || !strings.Contains(kept, "x") {
+		t.Errorf("two texts: %q", kept)
+	}
+}
+
+// A message queued for a helper that is still on its first turn starts a second turn at once: the first turn's report
+// still reaches the lead, in the one message that tells of both.
+func TestAHelperReportSurvivesAQueuedMessage(t *testing.T) {
+	l := newLed(t)
+	key := l.works("accept-all")
+	l.starts(key, otherID, 1, "claude-code", "said-slow", "accept-all")
+	l.until("its first text", func() bool { return l.state(otherID).Reply != "" })
+	l.m.mu.Lock()
+	h := l.m.threads[otherID]
+	h.queue = append(h.queue, message{text: "reply", mode: "accept-all", model: "default"})
+	l.m.mu.Unlock()
+	l.waitTurns(otherID, 2)
+	l.until("its result", func() bool { return len(l.state(id).Results) == 1 })
+	got := l.state(id).Results[0].Reply
+	if !strings.Contains(got, "FIRST: the first turn's report.") || !strings.Contains(got, "the test passes now") {
+		t.Errorf("reply %q", got)
+	}
+	l.m.Stop(id)
+}

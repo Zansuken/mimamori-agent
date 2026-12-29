@@ -144,11 +144,15 @@ type state struct {
 
 	// A helper's (helpers.go): the thread it helps and its number there, the commit its worktree starts at, its task in a
 	// line, the last reply of its last turn, and how that turn ended.
-	Lead   string        `json:"lead,omitempty"`
-	Number int           `json:"number,omitempty"`
-	Commit string        `json:"commit,omitempty"`
-	Task   string        `json:"task,omitempty"`
-	Reply  string        `json:"reply,omitempty"`
+	Lead   string `json:"lead,omitempty"`
+	Number int    `json:"number,omitempty"`
+	Commit string `json:"commit,omitempty"`
+	Task   string `json:"task,omitempty"`
+	Reply  string `json:"reply,omitempty"`
+	// Parts are the texts that stood at each result of the agent so far this turn, in order, and Banked says Reply is
+	// the last of them (decision 0127). Both are empty for an agent whose turn ends at its first result.
+	Parts  []string      `json:"parts,omitempty"`
+	Banked bool          `json:"banked,omitempty"`
 	Last   *helperResult `json:"last,omitempty"`
 	// A lead's: its helpers' results it has not had, and Held, that they wait for its owner's next message.
 	Results []helperResult `json:"results,omitempty"`
@@ -916,6 +920,12 @@ func (m *Manager) run(t *thread, msg message) {
 			// Written while the thread was to go back, and it did not.
 			t.queue = append(t.unpark(next.mode, next.helpers), t.queue...)
 		}
+		// What it said before the next turn begins is still its report to the lead (decision 0127).
+		if status == StatusStopped || msg.back != nil {
+			t.state.Parts = nil
+		} else {
+			m.bank(t)
+		}
 		msg, t.queue = t.queue[0], t.queue[1:]
 		// What was stopped without a word to the lead is over: how this one ends counts.
 		t.mode, t.picked, t.turnModel, t.turnLevel, t.quiet = msg.mode, "", msg.model, msg.level, false
@@ -1171,10 +1181,10 @@ func (m *Manager) emit(t *thread, entry Entry) {
 		case KindPrompt:
 			// One sent into the turn starts none: what the agent said before it may be its last word (decision 0114).
 			if entry.Sent == "" {
-				t.state.Reply = ""
+				t.state.Reply, t.state.Banked = "", false
 			}
 		case KindText, KindPlan:
-			t.state.Reply = cutMarked(entry.Text, maxReply)
+			t.state.Reply, t.state.Banked = cutMarked(entry.Text, maxReply), false
 		}
 	}
 	// The entry says it now.

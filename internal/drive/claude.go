@@ -117,7 +117,7 @@ func (d claude) turn(t *thread, msg message, dir string) (string, string) {
 	}()
 
 	s := newStream(dir, m.opts.Now, &t.masker)
-	seen := false
+	seen, results := false, 0
 	for {
 		line, err := out.ReadBytes('\n')
 		if len(bytes.TrimSpace(line)) > 0 {
@@ -144,6 +144,11 @@ func (d claude) turn(t *thread, msg message, dir string) (string, string) {
 			}
 			for _, entry := range entries {
 				m.emit(t, entry)
+			}
+			if s.results > results {
+				// The agent's own result: the text that stands is its report, or a later answer (decision 0127).
+				results = s.results
+				m.bank(t)
 			}
 			// A message given in the agent's last words runs as a turn of its own in this process: this one is over. Not one
 			// its usage limit ended: the message meets the same limit, and what is said of it waits for the end (resume.go).
