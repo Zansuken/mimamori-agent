@@ -2,7 +2,7 @@
 
 What each `mima` release changes in what leaves the machine, and how it behaves.
 
-## 0.1.38
+## 0.1.38 (2026-12-29)
 
 - **`mima serve` no longer freezes when a page asks what waits for a turn (MIM-245, decision 0130).** In 0.1.37 the loop
   that read the question handed its answer to a channel that only this same loop empties, and waited for good: the
