@@ -15,6 +15,18 @@ What each `mima` release changes in what leaves the machine, and how it behaves.
   - New on the wire: a reason, `no-start`, in the changes, sent only once the server says it takes it; no path or branch
     name beyond what was sent.
 
+- **A thread can go on with another agent at a usage limit, on its owner's order (MIM-246, decision 0115 as amended).**
+  The server keeps the member's order of agents and decides; `mima` takes its `thread-send` marked `switch` as any change
+  of agent (MIM-148's `changeAgent`, the same checks and handover), and also refuses an agent that is at its own limit
+  on this machine with a reset still ahead. Before the new agent reads anything, what the stopped agent changed in the
+  thread's own worktree is committed on the thread's own branch (`mimamori/…`), with no Git hook run, never pushed; a
+  thread with no worktree of its own keeps its files as they are. A helper switches while its lead works; its lead hears
+  nothing of the turn that met the limit until the server's ack says whether anything follows (`next`), then one report,
+  the next turn's, which says that the helper changed agent and never why.
+  - Without `switch`, a change of agent is as before. With no order, the ack says nothing follows and the lead is told as
+    before.
+  - Nothing new leaves the machine: the switch is the thread's own content, and a refusal's words never tell the limit.
+
 - **Codex: the reset of its usage limit is no longer lost (MIM-246, decision 0115).** At the first real Codex limit
   (Codex 0.180.0), the last update before the failure was another limit's (`"premium"`) with no window, after
   `"codex"` with the right reset, and `mima` kept only the last one: it said that Codex doesn't say when it resets. Each

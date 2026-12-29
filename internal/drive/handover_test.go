@@ -160,7 +160,7 @@ func TestNoChangeDuringATurn(t *testing.T) {
 	s.m.Start(id, "~/code/api", false, "sleep", "default", "ask")
 	s.until("the turn runs", func() bool { return len(s.calls()) == 1 })
 	s.m.mu.Lock()
-	why := s.m.changeRefusal(s.m.threads[id], AgentCodex, "ask", "go on", false)
+	why := s.m.changeRefusal(s.m.threads[id], AgentCodex, "ask", "go on", false, false)
 	s.m.mu.Unlock()
 	if why != changeBusy {
 		t.Errorf("refusal %q", why)
@@ -179,15 +179,15 @@ func TestALeadMovesOnlyToAnAgentThatLeads(t *testing.T) {
 	defer s.m.mu.Unlock()
 	lead := s.m.threads[id]
 	s.m.threads[otherID] = &thread{id: otherID, state: state{Lead: id, Number: 1}}
-	if why := s.m.changeRefusal(lead, AgentGrok, "ask", "go on", false); why != changeNoLead {
+	if why := s.m.changeRefusal(lead, AgentGrok, "ask", "go on", false, false); why != changeNoLead {
 		t.Errorf("to grok: %q", why)
 	}
-	if why := s.m.changeRefusal(lead, AgentCodex, "ask", "go on", false); why != "" {
+	if why := s.m.changeRefusal(lead, AgentCodex, "ask", "go on", false, false); why != "" {
 		t.Errorf("to codex: %q", why)
 	}
 	// One archived or deleted is no longer open.
 	s.m.threads[otherID].state.Rest = "archived"
-	if why := s.m.changeRefusal(lead, AgentGrok, "ask", "go on", false); why != "" {
+	if why := s.m.changeRefusal(lead, AgentGrok, "ask", "go on", false, false); why != "" {
 		t.Errorf("with a helper put away: %q", why)
 	}
 }
@@ -329,11 +329,11 @@ func TestAChangeNeedsTheAgentAndAMessage(t *testing.T) {
 	defer s.m.mu.Unlock()
 	th := s.m.threads[id]
 	for to, want := range map[string]string{AgentCodex: changeMissing, AgentOpenCode: changeOut, AgentPi: changeMissing, AgentGrok: ""} {
-		if got := s.m.changeRefusal(th, to, "ask", "go on", false); got != want {
+		if got := s.m.changeRefusal(th, to, "ask", "go on", false, false); got != want {
 			t.Errorf("%s: %q, want %q", to, got, want)
 		}
 	}
-	if got := s.m.changeRefusal(th, AgentGrok, "ask", "/review", false); got != changeCommand {
+	if got := s.m.changeRefusal(th, AgentGrok, "ask", "/review", false, false); got != changeCommand {
 		t.Errorf("a command: %q", got)
 	}
 }

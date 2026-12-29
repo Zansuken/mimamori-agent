@@ -32,6 +32,8 @@ func TestLimitedHelper(t *testing.T) {
 	l.starts(key, otherID, 1, "claude-code", "limit", "accept-all")
 	l.waitTurns(otherID, 1)
 	l.quiet(otherID)
+	// With no order of agents (MIM-246), the room's ack says nothing follows the limit: the lead hears of it then.
+	l.m.AckLimit(otherID, l.m.Limits()[0].Rev, "")
 	r := l.state(id).Results
 	if len(r) != 1 || r[0].Status != StatusFailed || r[0].Error != noResultError || r[0].Reply != "" {
 		t.Fatalf("results %+v", r)

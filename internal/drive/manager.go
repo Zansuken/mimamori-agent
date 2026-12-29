@@ -170,6 +170,12 @@ type state struct {
 	// Handover is what the agent it changed to is given before its first message, until a turn of it ended well
 	// (handover.go, decision 0131).
 	Handover string `json:"handover,omitempty"`
+	// SaveWork names the agent a switch at a usage limit left, until what it changed is committed before the new agent's
+	// first turn; Switched says a helper's next report tells its lead it changed agent; Withheld is the result of the
+	// turn that met the limit, until the room says whether anything follows (switch.go).
+	SaveWork string        `json:"saveWork,omitempty"`
+	Switched bool          `json:"switched,omitempty"`
+	Withheld *helperResult `json:"withheld,omitempty"`
 	// Mode is the thread's mode as its owner last set it, the measure of a change of agent (decision 0131).
 	Mode string `json:"mode,omitempty"`
 	// Waiting is the queue as the file last held it (waiting.go, decision 0130): a daemon that starts moves it to Unsent,
@@ -211,8 +217,9 @@ type message struct {
 	// trouble is what a setup that failed right before it says to the agent (setup.go).
 	trouble string
 	// agent is the agent it goes to, when it came during a turn with a change of agent: decided as its turn comes
-	// (decision 0131). "" keeps the thread's.
-	agent string
+	// (decision 0131). "" keeps the thread's. switching says that change is the switch at a usage limit (switch.go).
+	agent     string
+	switching bool
 }
 
 type thread struct {
@@ -490,7 +497,7 @@ func Open(opts Options) (*Manager, error) {
 	cmdline.End(started)
 	// Once every thread is known: a helper cut with the daemon is told to its lead.
 	for _, t := range broken {
-		m.ended(t, StatusFailed, serveStopped, true, false, cut[t] || t.points.Left != nil)
+		m.ended(t, StatusFailed, serveStopped, true, false, cut[t] || t.points.Left != nil, false)
 	}
 	return m, nil
 }
@@ -646,14 +653,14 @@ func (at Turns) sendLocked(command, id string, msg message) {
 		m.opts.Log("thread %s: message already taken", id)
 		return
 	}
-	msg.command, msg.level, msg.helpers = command, at.level, at.helpers
+	msg.command, msg.level, msg.helpers, msg.switching = command, at.level, at.helpers, at.switching
 	// To another agent (decision 0131): handed over before anything else, or refused with its reason under the message.
 	// A turn that started since the server let it through is never written into: the message waits with its change, which
 	// is decided as its turn comes (changeAt).
 	if to := cmp.Or(at.agent, msg.agent); to != "" && to != agentOf(t) && !t.busy {
 		// Judged under the rules that came with it, the latest.
 		m.rule(t, at.rules)
-		if why := m.changeRefusal(t, to, msg.mode, msg.text, false); why != "" {
+		if why := m.switchRefusal(t, to, msg.mode, msg.text, false, msg.switching); why != "" {
 			m.opts.Log("thread %s: the agent didn't change", id)
 			t.take(command)
 			m.emit(t, m.promptEntry(t, msg))
@@ -662,7 +669,11 @@ func (at Turns) sendLocked(command, id string, msg message) {
 			return
 		}
 		m.opts.Log("thread %s: changes agent", id)
+		was := agentOf(t)
 		m.changeAgent(t, to, msg.mode)
+		if msg.switching {
+			m.switched(t, was)
+		}
 	} else if to != "" && to != agentOf(t) {
 		msg.agent = to
 	}
@@ -881,6 +892,8 @@ func (m *Manager) begin(t *thread, msg message) {
 	t.state.Rest = ""
 	// The limit is the last turn's: a new one ends its order too (resume.go).
 	t.state.Limit, t.state.LimitOut, t.resumeAsked, t.resuming = nil, nil, time.Time{}, msg.resume
+	// This turn reports to the lead: the one that met the limit has nothing more to say.
+	t.state.Withheld = nil
 	if w := t.state.Watch; w != nil {
 		w.Turn = msg.watch
 	}
@@ -963,7 +976,7 @@ func (m *Manager) run(t *thread, msg message) {
 			t.state.Running = false
 			m.save(t)
 			t.unparked = false
-			m.ended(t, status, failure, loose, left, msg.back != nil)
+			m.ended(t, status, failure, loose, left, msg.back != nil, hit != nil)
 			m.wake(t)
 			m.clean(t)
 			m.mu.Unlock()
@@ -1013,6 +1026,8 @@ func (m *Manager) turn(t *thread, msg message) (string, string) {
 		m.noUndo(t)
 	}
 	m.mu.Unlock()
+	// A switch at a usage limit: what the stopped agent changed is committed before the new one reads anything.
+	m.saveWork(t)
 	if msg.back != nil {
 		if why := m.goBack(t, msg, refusal); why != "" {
 			m.mu.Lock()

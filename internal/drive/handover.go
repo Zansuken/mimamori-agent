@@ -216,7 +216,9 @@ func attachments(images, files int) string {
 }
 
 // changeRefusal says why t can't move to agent to in mode now, "" when it can. Called with the lock held.
-func (m *Manager) changeRefusal(t *thread, to, mode, text string, between bool) string {
+// A switch at a usage limit (switch.go) is no change of the owner's that its lead could mind: a helper switches while its
+// lead works.
+func (m *Manager) changeRefusal(t *thread, to, mode, text string, between, switching bool) string {
 	from, was := agentOf(t), t.measure()
 	switch {
 	case !between && (t.busy || t.shipping), t.shipping:
@@ -227,7 +229,7 @@ func (m *Manager) changeRefusal(t *thread, to, mode, text string, between bool) 
 		return changeCommand
 	case m.agentGone(to) != "":
 		return m.agentGone(to)
-	case t.state.Lead != "" && m.leadBusy(t):
+	case t.state.Lead != "" && !switching && m.leadBusy(t):
 		return changeAsHelper
 	case TakeoverMode(from, was, to) == "":
 		return changeNoMode
@@ -276,12 +278,16 @@ func (m *Manager) changeAt(t *thread, msg message) string {
 	if msg.agent == "" || msg.agent == agentOf(t) {
 		return ""
 	}
-	if why := m.changeRefusal(t, msg.agent, t.mode, msg.text, true); why != "" {
+	if why := m.switchRefusal(t, msg.agent, t.mode, msg.text, true, msg.switching); why != "" {
 		m.opts.Log("thread %s: the agent didn't change", t.id)
 		return why
 	}
 	m.opts.Log("thread %s: changes agent", t.id)
+	was := agentOf(t)
 	m.changeAgent(t, msg.agent, t.mode)
+	if msg.switching {
+		m.switched(t, was)
+	}
 	return ""
 }
 

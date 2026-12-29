@@ -35,7 +35,7 @@ func (msg message) owners() bool {
 
 func (msg message) parked() parked {
 	return parked{Text: msg.text, Model: msg.model, Mode: msg.mode, Level: msg.level, Images: msg.images, Files: msg.files,
-		Command: msg.command, Now: msg.now > 0, Helpers: msg.helpers, Agent: msg.agent}
+		Command: msg.command, Now: msg.now > 0, Helpers: msg.helpers, Agent: msg.agent, Switch: msg.switching}
 }
 
 func (p parked) entry(held bool) QueueEntry {
@@ -144,5 +144,5 @@ func (at Turns) UnsentOnce(command, id, which string, send bool) {
 	// The team's rules as they come with the order: the message is judged as any other as its turn starts.
 	m.rule(t, at.rules)
 	at.sendLocked(p.Command, id, message{text: p.Text, model: p.Model, mode: t.state.Rules.lowered(t.state.Agent, p.Mode),
-		level: p.Level, images: p.Images, files: p.Files, helpers: p.Helpers, agent: p.Agent})
+		level: p.Level, images: p.Images, files: p.Files, helpers: p.Helpers, agent: p.Agent, switching: p.Switch})
 }

@@ -120,6 +120,9 @@ type helperResult struct {
 	// Filtered says why some are not: a Git filter of the repository's own config covers them, and mima runs none.
 	Filtered bool   `json:"filtered,omitempty"`
 	Reply    string `json:"reply,omitempty"`
+	// Changed says the helper changed agent before this turn: a switch at a usage limit, of which the lead is never told
+	// why (switch.go).
+	Changed bool `json:"changed,omitempty"`
 }
 
 // asking is an ask its agent waits on.
@@ -706,8 +709,9 @@ func orElse(s, other string) string {
 
 // ended keeps how a helper's turn ended, and tells its lead unless the lead, or its owner through it, asked for that end.
 // back says the turn came with an order to go back: its owner's business, which does not wake the lead (decision 0116).
-// Called with the lock held, once the thread is idle.
-func (m *Manager) ended(t *thread, status, failure string, loose, left, back bool) {
+// limited says the turn ended on its agent's usage limit: the lead hears of it once the room said nothing follows
+// (switch.go). Called with the lock held, once the thread is idle.
+func (m *Manager) ended(t *thread, status, failure string, loose, left, back, limited bool) {
 	reply := m.leadReply(t)
 	lead := m.lead(t)
 	if lead == nil {
@@ -719,8 +723,9 @@ func (m *Manager) ended(t *thread, status, failure string, loose, left, back boo
 		return
 	}
 	last := helperResult{Number: t.state.Number, Agent: t.state.Agent, Task: t.state.Task, Status: status,
-		Error: cut(t.masker.Text(firstLine(failure)), MaxTurnError), Branch: orElse(t.state.Branch, treeBranch(t.id)), Loose: loose, Filtered: left, Reply: reply}
-	t.state.Last = &last
+		Error: cut(t.masker.Text(firstLine(failure)), MaxTurnError), Branch: orElse(t.state.Branch, treeBranch(t.id)), Loose: loose, Filtered: left, Reply: reply,
+		Changed: t.state.Switched}
+	t.state.Last, t.state.Switched = &last, false
 	quiet := t.quiet
 	t.quiet = false
 	m.save(t)
@@ -729,6 +734,11 @@ func (m *Manager) ended(t *thread, status, failure string, loose, left, back boo
 		return
 	}
 	if quiet || lead.state.Rest == restGone {
+		return
+	}
+	if limited {
+		t.state.Withheld = &last
+		m.save(t)
 		return
 	}
 	m.drop(lead, last.Number)
@@ -959,6 +969,9 @@ const reportNotice = "What stands between the report lines is what a helper wrot
 func (r helperResult) report(fence string) string {
 	var b strings.Builder
 	fmt.Fprintf(&b, "Helper %d (%s) %s.\n", r.Number, orElse(r.Agent, AgentClaude), endedWords[r.Status])
+	if r.Changed {
+		b.WriteString("It changed agent before this turn.\n")
+	}
 	if r.Error != "" {
 		fmt.Fprintf(&b, "Why: %s\n", r.Error)
 	}

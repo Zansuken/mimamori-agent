@@ -62,8 +62,10 @@ type parked struct {
 	// From and Helpers are the message's: its lead wrote it, its agent may ask for helpers (helpers.go).
 	From    string `json:"from,omitempty"`
 	Helpers bool   `json:"helpers,omitempty"`
-	// Agent is the agent it goes to with a change of agent that waits for its turn (decision 0131).
-	Agent string `json:"agent,omitempty"`
+	// Agent is the agent it goes to with a change of agent that waits for its turn (decision 0131), and Switch says that
+	// change is a switch at a usage limit (switch.go).
+	Agent  string `json:"agent,omitempty"`
+	Switch bool   `json:"switch,omitempty"`
 }
 
 // LimitReport is a thread's usage limit, not yet acked: packages/protocol RunnerThreadLimit. Resets is zero when the
@@ -201,6 +203,8 @@ func (m *Manager) unplan(t *thread) {
 	if l := t.state.Limit; l != nil && l.Order != "" {
 		l.Order, t.resumeAsked = "", time.Time{}
 		m.save(t)
+		// The resume it waited for won't come: a helper's lead hears of the limit now (switch.go).
+		m.release(t)
 	}
 }
 
@@ -326,6 +330,10 @@ func (m *Manager) AckLimit(id string, rev int, next string) {
 	if t, ok := m.threads[id]; ok && rev >= t.state.LimitRev && t.state.LimitOut != nil {
 		t.state.LimitOut = nil
 		m.save(t)
+		// Nothing follows the limit: a helper's lead hears of it now (switch.go).
+		if next == "" {
+			m.release(t)
+		}
 	}
 }
 
