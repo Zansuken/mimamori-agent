@@ -10,6 +10,7 @@ import (
 	"strings"
 
 	"github.com/Zansuken/mimamori-agent/internal/credentials"
+	"github.com/Zansuken/mimamori-agent/internal/sandbox"
 )
 
 // EnableOptions are what `mima serve enable` and `mima serve disable` need.
@@ -23,6 +24,10 @@ type EnableOptions struct {
 // Enable is `mima serve enable`: it exchanges the machine token for a runner token, keeps it beside it, then installs
 // and starts the service. Run again, it replaces the token (the server closes the old one's channel) and restarts it.
 func Enable(ctx context.Context, opts EnableOptions) error {
+	// A sandbox build asks for no runner token either: the sandbox wrote the throwaway machine's (decision 0128).
+	if sandboxed {
+		return sandbox.ErrNoService
+	}
 	creds, err := credentials.Load(opts.Home)
 	if err != nil {
 		return errors.New("this machine isn't linked to Mimamori: run mima login first")
@@ -50,6 +55,9 @@ func Enable(ctx context.Context, opts EnableOptions) error {
 // Disable is `mima serve disable`: it stops and removes the service, then deletes the runner token here. The server's
 // copy is useless without a daemon; the Machines page turns it off there.
 func Disable(ctx context.Context, opts EnableOptions) error {
+	if sandboxed {
+		return sandbox.ErrNoService
+	}
 	creds, _ := credentials.Load(opts.Home)
 	installed := opts.Service.Installed()
 	if err := opts.Service.Uninstall(ctx); err != nil {

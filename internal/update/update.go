@@ -28,6 +28,7 @@ import (
 	"time"
 
 	"github.com/Zansuken/mimamori-agent/internal/pathless"
+	"github.com/Zansuken/mimamori-agent/internal/sandbox"
 )
 
 // DefaultReleases is where mima's releases are published (the public mirror, decision 0029).
@@ -36,6 +37,15 @@ const DefaultReleases = "https://github.com/Zansuken/mimamori-agent/releases"
 // PublicKey is the Ed25519 key, base64, whose private half signs each release's checksums.txt (decision 0051). A
 // release whose checksums.txt.sig does not verify with it is never installed.
 const PublicKey = "fnThL9/zc6qttZUeeqW972j7FuxOdTSXgFt3dwjT7z4="
+
+// TrustedKey is the key this build checks releases with: PublicKey, but in a sandbox build given the sandbox's
+// throwaway key at link time (MIM-233, decision 0128), which then trusts that key only. A release build has no such key.
+func TrustedKey() string {
+	if key := sandbox.UpdateKey(); key != "" {
+		return key
+	}
+	return PublicKey
+}
 
 const (
 	// CheckEvery: flush looks for a new release at most this often.
@@ -63,7 +73,7 @@ type Options struct {
 	// cannot be reached, as in a Claude project thread whose network lets GitHub reach only its own repositories. What
 	// it serves must carry the same signature.
 	Mirror string
-	// PublicKey verifies checksums.txt.sig, base64; PublicKey when empty.
+	// PublicKey verifies checksums.txt.sig, base64; TrustedKey() when empty.
 	PublicKey string
 	Client    *http.Client
 	// Home is the machine's home folder, where the update lock is kept (MIM-219, decision 0124): flush, `mima serve` and
@@ -153,7 +163,7 @@ func Run(ctx context.Context, opts Options) (Result, error) {
 	if err != nil {
 		return res, err
 	}
-	if err := verify(orDefault(opts.PublicKey, PublicKey), sums, sig); err != nil {
+	if err := verify(orDefault(opts.PublicKey, TrustedKey()), sums, sig); err != nil {
 		return res, err
 	}
 	name := ArchiveName(opts.OS, opts.Arch)

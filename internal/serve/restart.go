@@ -5,6 +5,8 @@ import (
 	"errors"
 	"os"
 	"time"
+
+	"github.com/Zansuken/mimamori-agent/internal/sandbox"
 )
 
 // ErrReplaced is Run's answer when mima's binary was replaced (an update) and no turn runs: the daemon must start again
@@ -36,6 +38,9 @@ func Replaced(exe string) func() bool {
 // a daemon holds the lock: the task is asked to run only once the old one is gone, and again if no new one shows up,
 // because a request made while the task's last run winds down is ignored.
 func (s Service) Resume(ctx context.Context, running func() bool, sleep func(context.Context, time.Duration) bool) error {
+	if sandboxed {
+		return sandbox.ErrNoService
+	}
 	for look := 0; running(); look++ {
 		if look == resumeGone {
 			return errors.New("the old daemon is still running")

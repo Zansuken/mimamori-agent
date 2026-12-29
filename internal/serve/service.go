@@ -14,7 +14,12 @@ import (
 	"unicode/utf16"
 
 	"github.com/Zansuken/mimamori-agent/internal/pathless"
+	"github.com/Zansuken/mimamori-agent/internal/sandbox"
 )
+
+// sandboxed: this is a sandbox build (MIM-233, decision 0128), which reaches no service manager, whatever it is asked.
+// The tests change it.
+var sandboxed = sandbox.On
 
 // Names of the service on each OS.
 const (
@@ -67,6 +72,9 @@ func (s Service) Installed() bool {
 
 // Install writes the service's definition and (re)starts it.
 func (s Service) Install(ctx context.Context) error {
+	if sandboxed {
+		return sandbox.ErrNoService
+	}
 	definition, err := s.definition()
 	if err != nil {
 		return err
@@ -100,6 +108,9 @@ func (s Service) Install(ctx context.Context) error {
 
 // Uninstall stops the service and removes its definition. A service never installed is left as it is.
 func (s Service) Uninstall(ctx context.Context) error {
+	if sandboxed {
+		return sandbox.ErrNoService
+	}
 	if !s.Installed() {
 		return nil
 	}
@@ -129,6 +140,9 @@ func (s Service) launchTarget() string { return "gui/" + strconv.Itoa(s.UID) + "
 
 // steps runs each command in turn and stops at the first that fails, with what it said.
 func (s Service) steps(ctx context.Context, commands ...[]string) error {
+	if sandboxed {
+		return sandbox.ErrNoService
+	}
 	for _, command := range commands {
 		if out, err := s.Run(ctx, command[0], command[1:]...); err != nil {
 			said := strings.TrimSpace(string(out))
@@ -143,6 +157,9 @@ func (s Service) steps(ctx context.Context, commands ...[]string) error {
 
 // try runs a command whose failure is expected and harmless (nothing to stop).
 func (s Service) try(ctx context.Context, name string, args ...string) {
+	if sandboxed {
+		return
+	}
 	_, _ = s.Run(ctx, name, args...)
 }
 

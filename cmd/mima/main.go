@@ -32,6 +32,7 @@ import (
 	"github.com/Zansuken/mimamori-agent/internal/install"
 	"github.com/Zansuken/mimamori-agent/internal/login"
 	"github.com/Zansuken/mimamori-agent/internal/pathless"
+	"github.com/Zansuken/mimamori-agent/internal/sandbox"
 	"github.com/Zansuken/mimamori-agent/internal/send"
 	"github.com/Zansuken/mimamori-agent/internal/serve"
 	"github.com/Zansuken/mimamori-agent/internal/setup"
@@ -61,6 +62,11 @@ func main() {
 	case "login":
 		os.Exit(runLogin(os.Args[2:]))
 	case "setup":
+		if sandbox.On {
+			// Its first answer turns driving on, as `mima serve enable` does (decision 0128).
+			fmt.Fprintln(os.Stderr, "mima setup:", sandbox.ErrNoService)
+			os.Exit(1)
+		}
 		os.Exit(runSetup(os.Args[2:]))
 	case "install":
 		os.Exit(runInstall(os.Args[2:], install.Install))
@@ -619,6 +625,10 @@ func serveUpdate(exe string) func(ctx context.Context) (update.Result, error) {
 // openServeLog opens ~/.mimamori/serve.log for appending, starting it over past 1 MB.
 func openServeLog(home string) (*os.File, error) {
 	path := filepath.Join(credentials.Dir(home), "serve.log")
+	if own := sandbox.LogPath(); own != "" {
+		// A sandbox build logs outside its throwaway home's folder, where an agent driven by Mimamori reads it (decision 0128).
+		path = own
+	}
 	if info, err := os.Stat(path); err == nil && info.Size() > 1<<20 {
 		_ = os.Remove(path)
 	}
