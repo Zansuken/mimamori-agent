@@ -170,7 +170,7 @@ func (m *Manager) push(ctx context.Context, t *thread, now Ship, expected, messa
 		return now, &ship.Failure{Code: ship.Failed, Detail: shipNoBranch}
 	case branch != expected:
 		return now, &ship.Failure{Code: ship.Failed, Detail: "The worktree is on " + branch + ", not on " + expected + "."}
-	case slices.Contains(changes.Into(ctx, dir, st.Base), branch):
+	case slices.Contains(intoOf(ctx, dir, st), branch):
 		return now, &ship.Failure{Code: ship.Failed, Detail: "The worktree is on " + branch + " itself: it needs a branch of its own."}
 	}
 	commitCtx, cancel := context.WithTimeout(ctx, shipStep)

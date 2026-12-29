@@ -44,6 +44,9 @@ const (
 const (
 	reasonNoGit  = "no-git"
 	reasonFailed = "failed"
+	// reasonNoStart: the project's clone was on no branch, and no branch of origin's shares a commit with the thread's: where
+	// its changes start can't be told, and showing the files of others as its own would be false (MIM-244).
+	reasonNoStart = "no-start"
 )
 
 // ChangedFile is packages/protocol ChangedFile.
@@ -143,6 +146,28 @@ func (m *Manager) begins(t *thread, dir string) {
 	m.mu.Unlock()
 }
 
+// intoOf lists the branches a pull request of the thread's branch may go into: the panel offers them, and a ship or a
+// continued thread is checked against the same. A worktree made from a clone on no branch has no base to start from
+// (MIM-244): it is offered the branch of origin's it was put on, then the default branch.
+func intoOf(ctx context.Context, dir string, st state) []string {
+	if st.Worktree && st.Base == "" {
+		start, _ := detachedStart(ctx, dir, st)
+		return changes.DetachedInto(ctx, dir, start)
+	}
+	return changes.Into(ctx, dir, st.Base)
+}
+
+// detachedStart is where the changes of a worktree made from a clone on no branch start: the latest commit its branch
+// shares with origin (MIM-244), or, when origin has no branch to share one with, the commit the worktree was made from.
+// "" when origin has branches and none shares a commit with the thread's: it can't be told.
+func detachedStart(ctx context.Context, dir string, st state) (string, bool) {
+	start, branches := changes.DetachedStart(ctx, dir, changes.Branch(ctx, dir))
+	if start == "" && branches == 0 {
+		return st.From, st.From != ""
+	}
+	return start, start != ""
+}
+
 // countedFrom is the commit a worktree thread's changes are counted from. A continued thread's base was fetched from the
 // remote that had its branch, origin or not (decision 0098): it is looked for on every one.
 func countedFrom(ctx context.Context, dir string, st state, base, fallback string) string {
@@ -185,7 +210,12 @@ func (m *Manager) report(t *thread) {
 			}
 			if !t.shipping {
 				m.mu.Unlock()
-				m.follow(t, st)
+				// What the comparison found of where a pull request may go, which it needn't find again.
+				var into []string
+				if ok && got.Reason == nil {
+					into = got.Into
+				}
+				m.follow(t, st, into)
 				m.mu.Lock()
 			}
 			if !t.again {
@@ -244,13 +274,13 @@ func (m *Manager) AckChanges(id string, rev int) {
 	m.save(t)
 }
 
-// ReportAgain offers the thread's latest changes once more, under a new rev, when they say that files were left out: the
-// report went without it to a server that had not yet said it takes it.
+// ReportAgain offers the thread's latest changes once more, under a new rev, when they say that files were left out or
+// that their start can't be told: the report went without it to a server that had not yet said it takes it.
 func (m *Manager) ReportAgain(id string) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	t, ok := m.threads[id]
-	if !ok || t.changes == nil || !t.changes.Unsure {
+	if !ok || t.changes == nil || !t.changes.Unsure && (t.changes.Reason == nil || *t.changes.Reason != reasonNoStart) {
 		return
 	}
 	t.state.Rev++
@@ -294,9 +324,21 @@ func (m *Manager) compare(st state, masker *mask.Masker) (Changes, bool) {
 	from := st.From
 	if st.Worktree {
 		c.Base = orNull(st.Base)
-		c.Into = changes.Into(ctx, st.Dir, st.Base)
 		c.Pulls = changes.OnGitHub(ctx, st.Dir, changes.Remote(ctx, st.Dir, branch))
-		from = countedFrom(ctx, st.Dir, st, st.Base, st.From)
+		if st.Base == "" {
+			// The clone was on no branch, and the thread's branch may have moved to the latest of another since (MIM-244):
+			// it starts where it still shares a commit with origin, its own pushed branch left out.
+			from, _ = detachedStart(ctx, st.Dir, st)
+			c.Into = changes.DetachedInto(ctx, st.Dir, from)
+			if from == "" && ctx.Err() == nil {
+				reason := reasonNoStart
+				c.Reason = &reason
+				return c, true
+			}
+		} else {
+			c.Into = changes.Into(ctx, st.Dir, st.Base)
+			from = countedFrom(ctx, st.Dir, st, st.Base, st.From)
+		}
 	}
 	failed := reasonFailed
 	if from == "" {

@@ -225,7 +225,7 @@ func (m *Manager) ship(ctx context.Context, t *thread, now Ship, order ShipOrder
 		return now, &ship.Failure{Code: ship.Failed, Detail: failure}
 	}
 	branch := changes.Branch(ctx, dir)
-	into := changes.Into(ctx, dir, st.Base)
+	into := intoOf(ctx, dir, st)
 	switch {
 	case branch == "":
 		return now, &ship.Failure{Code: ship.Failed, Detail: shipNoBranch}
@@ -297,8 +297,9 @@ func (m *Manager) shown(t *thread, p *ship.Pull) *ShipPull {
 
 // follow reads again what of the thread's branch is pushed, whether its worktree has something left to ship, and its
 // branch's pull request, whoever pushed or opened it. What can't be read stays as it was. It says the pull request it
-// read, why gh could not, and whether gh was asked at all.
-func (m *Manager) follow(t *thread, st state) (pull *ship.Pull, failure *ship.Failure, asked bool) {
+// read, why gh could not, and whether gh was asked at all. into is where a pull request may go, as the comparison found it
+// (nil: found here).
+func (m *Manager) follow(t *thread, st state, into []string) (pull *ship.Pull, failure *ship.Failure, asked bool) {
 	ctx, cancel := context.WithTimeout(m.ctx, gitTime)
 	defer cancel()
 	if !st.Worktree || !isDir(st.Dir) {
@@ -309,11 +310,14 @@ func (m *Manager) follow(t *thread, st state) (pull *ship.Pull, failure *ship.Fa
 		return
 	}
 	// Without a remote, nothing is pushed, which is said too (decision 0098).
+	if into == nil {
+		into = intoOf(ctx, st.Dir, st)
+	}
 	remote := changes.Remote(ctx, st.Dir, branch)
 	pushed := changes.RemoteHead(ctx, st.Dir, remote, branch)
 	// Never pushed, it has no pull request, and GitHub is not asked. Once merged, its remote branch is often deleted.
 	known := st.Ship != nil && st.Ship.Pull != nil
-	if remote != "" && (known || pushed != "") && !slices.Contains(changes.Into(ctx, st.Dir, st.Base), branch) && changes.OnGitHub(ctx, st.Dir, remote) {
+	if remote != "" && (known || pushed != "") && !slices.Contains(into, branch) && changes.OnGitHub(ctx, st.Dir, remote) {
 		asked = true
 		pull, failure = m.view(ctx, st.Dir, remote, branch)
 		if pull != nil && pull.State == "open" {

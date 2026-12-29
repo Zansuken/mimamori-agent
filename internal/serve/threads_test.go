@@ -215,6 +215,8 @@ func TestThreadChangesMatchTheContract(t *testing.T) {
 				{Path: ".env", State: "modified", Added: 1, Removed: 1, Omitted: text("secret")}}}},
 		"thread-changes-none": {Rev: 1, Changes: drive.Changes{At: "2026-12-20T14:02:13.000Z", Place: "folder", Into: []string{},
 			Files: []drive.ChangedFile{}, Reason: text("no-git")}},
+		"thread-changes-nostart": {Rev: 4, Changes: drive.Changes{At: "2026-12-20T14:02:13.000Z", Place: "worktree", Branch: text("mimamori/0b9d6c1e"),
+			Into: []string{"dev", "main"}, Pulls: true, Files: []drive.ChangedFile{}, Reason: text("no-start")}},
 		"thread-changes-unsure": {Rev: 2, Changes: drive.Changes{At: "2026-12-20T14:02:13.000Z", Place: "worktree", Branch: text("mimamori/0b9d6c1e"),
 			Base: text("dev"), Into: []string{"dev"}, Added: 1, Removed: 1, Unsure: true, Files: []drive.ChangedFile{
 				{Path: "src/login.ts", State: "modified", Added: 1, Removed: 1, Patch: text("@@ -1 +1 @@\n-old()\n+await old()\n")}}}},
@@ -237,6 +239,8 @@ func TestParseChangesCommands(t *testing.T) {
 		`{"type":"thread-changes-ack","thread":"` + threadID + `","rev":3}`: {Type: "thread-changes-ack", Thread: threadID, Rev: 3},
 		`{"type":"thread-changes-ack","thread":"` + threadID + `","rev":3,"unsure":true}`: {Type: "thread-changes-ack", Thread: threadID, Rev: 3,
 			Unsure: true},
+		`{"type":"thread-changes-ack","thread":"` + threadID + `","rev":3,"start":true}`: {Type: "thread-changes-ack", Thread: threadID, Rev: 3,
+			Start: true},
 		`{"type":"thread-look","thread":"` + threadID + `"}`:             {Type: "thread-look", Thread: threadID},
 		`{"type":"thread-rest","thread":"` + threadID + `","gone":true}`: {Type: "thread-rest", Thread: threadID, Gone: true},
 	} {
@@ -343,5 +347,30 @@ func TestUnsureWaitsForTheServer(t *testing.T) {
 	}
 	if again := g.tell(); len(again) > 0 {
 		t.Errorf("again %q", again)
+	}
+}
+
+// That the start of a thread's changes can't be told waits for the server's word too: an older server refuses the reason.
+// It reads "failed" until then, and the report goes again once the server says it takes it.
+func TestNoStartWaitsForTheServer(t *testing.T) {
+	g := &unsureGate{}
+	no := "no-start"
+	r := drive.Report{Thread: threadID, Rev: 1, Changes: drive.Changes{Reason: &no}}
+	if got := g.out(r); got.Changes.Reason == nil || *got.Changes.Reason != "failed" {
+		t.Errorf("sent %v before the server took it", got.Changes.Reason)
+	}
+	if no != "no-start" {
+		t.Error("the thread's own report was changed")
+	}
+	// Unsure alone doesn't tell it.
+	g.tell()
+	if got := g.out(r); *got.Changes.Reason != "failed" {
+		t.Error("the unsure word told it")
+	}
+	if again := g.tellStart(); !slices.Equal(again, []string{threadID}) {
+		t.Errorf("again %q", again)
+	}
+	if got := g.out(r); *got.Changes.Reason != "no-start" {
+		t.Error("held back once the server took it")
 	}
 }

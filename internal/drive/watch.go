@@ -328,7 +328,7 @@ func (m *Manager) lookAtPull(t *thread, st state, watch string) {
 		end(watchLost)
 		return
 	}
-	pull, failure, asked := m.follow(t, st)
+	pull, failure, asked := m.follow(t, st, nil)
 	switch {
 	case failure != nil && failure.Code == ship.GhMissing:
 		end(watchNoGh)

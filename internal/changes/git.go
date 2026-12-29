@@ -110,6 +110,96 @@ func Start(ctx context.Context, dir, base, fallback string, remotes ...string) s
 	return fallback
 }
 
+// originBranches are the branches origin has, as this clone last heard: not `origin/HEAD`, which only names one of them,
+// and not where the thread's own branch (own) is pushed or tracked, which holds its work: under its own name, under
+// another one, or as git would push it (MIM-244).
+func originBranches(ctx context.Context, dir, own string) []string {
+	left := map[string]bool{"refs/remotes/origin/HEAD": true}
+	if own != "" {
+		left["refs/remotes/origin/"+own] = true
+		// What it tracks, and where git would push it.
+		for _, ref := range strings.Fields(line(ctx, dir, "for-each-ref", "--format=%(upstream) %(push)", "refs/heads/"+own)) {
+			left[ref] = true
+		}
+	}
+	var refs []string
+	for _, ref := range lines(ctx, dir, "for-each-ref", "--format=%(refname)", "refs/remotes/origin/") {
+		if !left[ref] {
+			refs = append(refs, ref)
+		}
+	}
+	return refs
+}
+
+// maxShared bounds the commits it shares with origin that DetachedStart tells apart: more are a history it doesn't read.
+const maxShared = 64
+
+// DetachedStart is where a worktree's changes start when the clone it was made from was on no branch (MIM-244): the most
+// recent commit its branch shares with a branch of origin's, the thread's own pushed branch left out. Its branch may have
+// moved to the latest `origin/dev` since the thread began: what dev gained is not the thread's. Of the commits it shares,
+// it is the one every other leads up to; when none is, it can't be told. It says how many branches of origin's it looked
+// at: "" and none, there is nothing to compare with; "" and some, none shares a commit, or no shared commit is the latest.
+func DetachedStart(ctx context.Context, dir, own string) (start string, branches int) {
+	refs := originBranches(ctx, dir, own)
+	head := Head(ctx, dir)
+	if len(refs) == 0 || head == "" {
+		return "", len(refs)
+	}
+	// The commits of HEAD that no branch of origin's has, and the commits just before them, which it shares.
+	var in bytes.Buffer
+	in.WriteString("HEAD\n")
+	for _, ref := range refs {
+		in.WriteString("^" + ref + "\n")
+	}
+	cmd := git(ctx, dir, nil, "rev-list", "--boundary", "--stdin")
+	var out bytes.Buffer
+	cmd.Stdin, cmd.Stdout = &in, &out
+	if cmd.Run() != nil {
+		return "", len(refs)
+	}
+	var shared, mine []string
+	for _, l := range strings.Fields(out.String()) {
+		if strings.HasPrefix(l, "-") {
+			shared = append(shared, strings.TrimPrefix(l, "-"))
+		} else {
+			mine = append(mine, l)
+		}
+	}
+	switch {
+	case len(mine) == 0:
+		// HEAD is on a branch of origin's.
+		return head, len(refs)
+	case len(shared) == 0 || len(shared) > maxShared:
+		return "", len(refs)
+	case len(shared) == 1:
+		return shared[0], len(refs)
+	}
+	// Those that no other leads to: one, or none that every other leads up to.
+	last := strings.Fields(line(ctx, dir, append([]string{"merge-base", "--independent"}, shared...)...))
+	if len(last) != 1 {
+		return "", len(refs)
+	}
+	return last[0], len(refs)
+}
+
+// DetachedInto lists the branches a pull request may go into when the clone was on no branch: dev, when origin has one
+// that holds start (a thread put on `origin/dev`), then the repository's default branch. No other branch of origin's is
+// ever offered or named: a teammate's is not the thread's to tell.
+func DetachedInto(ctx context.Context, dir, start string) []string {
+	into := []string{}
+	dev := false
+	if start != "" && line(ctx, dir, "rev-parse", "-q", "--verify", "refs/remotes/origin/dev") != "" {
+		if _, err := output(ctx, dir, nil, "merge-base", "--is-ancestor", start, "refs/remotes/origin/dev"); err == nil {
+			into, dev = append(into, "dev"), true
+		}
+	}
+	standard := strings.TrimPrefix(line(ctx, dir, "symbolic-ref", "--short", "-q", "refs/remotes/origin/HEAD"), "origin/")
+	if standard != "" && (!dev || standard != "dev") {
+		into = append(into, standard)
+	}
+	return into
+}
+
 // Into lists the branches a pull request may go into: base, then the repository's default branch when it is another.
 func Into(ctx context.Context, dir, base string) []string {
 	into := []string{}
