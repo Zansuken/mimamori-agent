@@ -21,7 +21,8 @@ What each `mima` release changes in what leaves the machine, and how it behaves.
   on this machine with a reset still ahead, this very thread's former agent included. Before the new agent reads
   anything, what the stopped agent changed in the thread's own worktree is committed on the thread's own branch
   (`mimamori/…`), with no Git hook run, never pushed; a thread with no worktree of its own keeps its files as they are. A
-  switch that came during a turn which ended well is dropped. A helper switches while its lead works. While the member
+  switch that came during a turn which ended well is dropped, and the room is told (`thread-switch-dropped`, the
+  switch's command id and nothing more) so that its owner's page no longer says it happened. A helper switches while its lead works. While the member
   keeps an order on (the room's `orders`), its lead hears nothing of the turn that met the limit until the server's ack
   says whether anything follows (`next`), then one report, the next turn's, which says that the helper changed agent and
   never why; a refused switch, a wait never ordered or five minutes with nothing started give the lead its report.

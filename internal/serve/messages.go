@@ -437,6 +437,17 @@ func NewThreadLimit(r drive.LimitReport) ThreadLimit {
 }
 
 // ResumeClaim asks the room to start a resume that is due (decision 0115).
+// SwitchDropped says a switch the room sent was dropped (MIM-246): packages/protocol RunnerThreadSwitchDropped.
+type SwitchDropped struct {
+	Type    string `json:"type"`
+	Thread  string `json:"thread"`
+	Command string `json:"command"`
+}
+
+func NewSwitchDropped(d drive.SwitchDrop) SwitchDropped {
+	return SwitchDropped{Type: "thread-switch-dropped", Thread: d.Thread, Command: d.Command}
+}
+
 type ResumeClaim struct {
 	Type   string `json:"type"`
 	Thread string `json:"thread"`

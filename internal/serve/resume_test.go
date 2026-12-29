@@ -23,6 +23,7 @@ func TestResumeMessagesMatchTheContract(t *testing.T) {
 		"thread-limit-dropped": NewThreadLimit(drive.LimitReport{Thread: thread, Rev: 3, Turn: 12, Resets: reset.Add(5 * time.Hour),
 			Order: order, Why: "limit-back"}),
 		"thread-resume-claim":        NewResumeClaim(drive.ResumeClaim{Thread: thread, Order: order}),
+		"thread-switch-dropped":      NewSwitchDropped(drive.SwitchDrop{Thread: thread, Command: order}),
 		"thread-entry-prompt-resume": NewThreadEntry(drive.Numbered{Thread: thread, Seq: 13, Entry: prompt}),
 	} {
 		got, err := json.Marshal(message)

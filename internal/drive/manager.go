@@ -173,10 +173,12 @@ type state struct {
 	// SaveWork names the agent a switch at a usage limit left, until what it changed is committed before the new agent's
 	// first turn; Switched says a helper's next report tells its lead it changed agent; Withheld is the result of the
 	// turn that met the limit, until the room says whether anything follows (switch.go).
-	SaveWork   string        `json:"saveWork,omitempty"`
-	Switched   bool          `json:"switched,omitempty"`
-	Withheld   *helperResult `json:"withheld,omitempty"`
-	WithheldAt int64         `json:"withheldAt,omitempty"`
+	SaveWork string        `json:"saveWork,omitempty"`
+	Switched bool          `json:"switched,omitempty"`
+	Withheld *helperResult `json:"withheld,omitempty"`
+	// Dropped are the command ids of switches dropped behind a turn that ended well, until the room is told (switch.go).
+	Dropped    []string `json:"dropped,omitempty"`
+	WithheldAt int64    `json:"withheldAt,omitempty"`
 	// Left is when each agent this thread stopped on resets, in milliseconds: a switch never goes back to one before.
 	Left map[string]int64 `json:"left,omitempty"`
 	// Mode is the thread's mode as its owner last set it, the measure of a change of agent (decision 0131).

@@ -321,4 +321,23 @@ func TestASwitchQueuedBehindATurnThatEndsWellIsDropped(t *testing.T) {
 	if queued != 0 {
 		t.Errorf("still queued: %d", queued)
 	}
+	// The room is told, once: its owner's page no longer says the switch happened.
+	if got := s.m.DroppedSwitches(); len(got) != 1 || got[0] != (SwitchDrop{Thread: id, Command: cmdN}) {
+		t.Errorf("dropped %+v", got)
+	}
+	if got := s.m.DroppedSwitches(); len(got) != 0 {
+		t.Errorf("told again: %+v", got)
+	}
+}
+
+// A switch that runs, and a switch refused, are no drop: the room learns of those from the thread's entries.
+func TestOnlyADroppedSwitchIsSaidDropped(t *testing.T) {
+	s, _ := stopped(t)
+	withCodex(t, s)
+	s.switchTo(id, AgentCodex, "ask")
+	s.waitTurns(id, 2)
+	s.quiet(id)
+	if got := s.m.DroppedSwitches(); len(got) != 0 {
+		t.Errorf("dropped %+v", got)
+	}
 }

@@ -480,6 +480,12 @@ func session(ctx context.Context, opts Options, api, token string, threads *driv
 				return err
 			}
 		}
+		for _, d := range threads.DroppedSwitches() {
+			message, _ := json.Marshal(NewSwitchDropped(d))
+			if err := conn.Write(ctx, string(message)); err != nil {
+				return err
+			}
+		}
 		return nil
 	}
 	// What the leads' agents ask, and which idle leads have results to read (decision 0113): each asked once.

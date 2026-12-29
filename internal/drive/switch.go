@@ -129,11 +129,41 @@ func (m *Manager) dropSwitches(t *thread) {
 	for _, msg := range t.queue {
 		if msg.switching {
 			m.opts.Log("thread %s: a change of agent was dropped", t.id)
+			// The room is told, so that its owner's page no longer says the switch happened.
+			if msg.command != "" {
+				t.state.Dropped = append(t.state.Dropped, msg.command)
+			}
 			continue
 		}
 		kept = append(kept, msg)
 	}
+	if len(kept) != len(t.queue) {
+		m.save(t)
+		m.signal()
+	}
 	t.queue = kept
+}
+
+// SwitchDrop is a switch the room sent that mima dropped: packages/protocol RunnerThreadSwitchDropped.
+type SwitchDrop struct{ Thread, Command string }
+
+// DroppedSwitches are the dropped switches the room has not been told of, each given once.
+func (m *Manager) DroppedSwitches() []SwitchDrop {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	var all []SwitchDrop
+	for _, id := range m.ids() {
+		t := m.threads[id]
+		if len(t.state.Dropped) == 0 {
+			continue
+		}
+		for _, command := range t.state.Dropped {
+			all = append(all, SwitchDrop{Thread: id, Command: command})
+		}
+		t.state.Dropped = nil
+		m.save(t)
+	}
+	return all
 }
 
 // release gives a helper's lead the result the room had it wait for: nothing follows the limit after all. Called with
