@@ -91,6 +91,13 @@ func TestOnlyASandboxBuildTakesTheThrowawayUpdateKey(t *testing.T) {
 		}
 	})
 
+	t.Run("a sandbox build given no key refuses every release", func(t *testing.T) {
+		code, after := tryUpdate(t, buildMima(t, "", "mimasandbox"), publish())
+		if code == 0 || after == next {
+			t.Fatalf("a sandbox build with no key updated (exit %d)", code)
+		}
+	})
+
 	t.Run("a sandbox build refuses a release the throwaway key did not sign", func(t *testing.T) {
 		_, other, _ := ed25519.GenerateKey(rand.Reader)
 		rel := signedRelease("v0.0.2", ArchiveName(runtime.GOOS, runtime.GOARCH), tarGz(t, "mima", []byte(next)), other)

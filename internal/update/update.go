@@ -38,11 +38,12 @@ const DefaultReleases = "https://github.com/Zansuken/mimamori-agent/releases"
 // release whose checksums.txt.sig does not verify with it is never installed.
 const PublicKey = "fnThL9/zc6qttZUeeqW972j7FuxOdTSXgFt3dwjT7z4="
 
-// TrustedKey is the key this build checks releases with: PublicKey, but in a sandbox build given the sandbox's
-// throwaway key at link time (MIM-233, decision 0128), which then trusts that key only. A release build has no such key.
+// TrustedKey is the key this build checks releases with: PublicKey in a release build. A sandbox build (MIM-233, decision
+// 0128) trusts only the throwaway key it was given at link time, and none when it was given none: it never installs a
+// release of Mimamori's over itself.
 func TrustedKey() string {
-	if key := sandbox.UpdateKey(); key != "" {
-		return key
+	if sandbox.On {
+		return sandbox.UpdateKey()
 	}
 	return PublicKey
 }
