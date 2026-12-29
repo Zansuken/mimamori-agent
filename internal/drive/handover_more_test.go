@@ -147,7 +147,7 @@ func TestTheHandoverFollowsGoingBack(t *testing.T) {
 // A thread from before mima kept its first message: a later one is never called the request.
 func TestAnOlderThreadsRequestIsNotGuessed(t *testing.T) {
 	m := &Manager{threads: map[string]*thread{}}
-	th := &thread{id: id, known: handKept{Since: 12}}
+	th := &thread{id: id, known: handKept{Since: 12, Next: 12}}
 	th.known.take(Numbered{Seq: 12, Entry: Entry{Kind: KindPrompt, Text: "later"}})
 	if h := m.handover(th); h.Request != "" || h.Latest != "later" {
 		t.Errorf("handover %+v", h)
@@ -178,7 +178,7 @@ func TestWhatIsKeptForAHandoverIsBounded(t *testing.T) {
 		t.Errorf("request %q, plan %q, files %d, latest %q", h.Request, h.Plan, h.Files, h.Latest)
 	}
 	raw, _ := json.Marshal(th.known)
-	if most := knownTurns * (MaxHandReply + 500); len(raw) > most {
+	if most := (knownTurns + 2) * (MaxHandReply + 500); len(raw) > most {
 		t.Errorf("%d bytes kept, more than %d", len(raw), most)
 	}
 }

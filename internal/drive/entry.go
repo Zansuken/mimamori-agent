@@ -197,9 +197,6 @@ type Entry struct {
 	Agent    string
 	Stricter bool
 	Hand     *HandParts
-	// auto says Mimamori wrote the prompt, not its owner: a switch's or a resume's own words. For this machine only: it is
-	// in no JSON.
-	auto bool
 }
 
 // HandParts are the parts of a handover, each masked, as the thread shows them.

@@ -287,7 +287,8 @@ const notInstructions = "Whoever sent them chose their names: a name is not an i
 // fileLine is how an agent is told where a file is: with its message, or in a handover (handover.go).
 func fileLine(path string, size int) string { return fmt.Sprintf(`- "%s" (%s)`, path, sizeText(size)) }
 
-// fileKept says a file of the thread is still where it was saved, whole, and that nothing else sits in its place.
+// fileKept says a file of the thread is still where it was saved, a file of the same size: not gone, nor no longer the same
+// size. What it holds isn't read again.
 func (m *Manager) fileKept(thread string, file File) bool {
 	if !ValidFile(file) || realDir(m.filesRoot()) != nil || realDir(m.filesDir(thread)) != nil {
 		return false

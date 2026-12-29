@@ -71,8 +71,8 @@ What each `mima` release changes in what leaves the machine, and how it behaves.
   lead's open helpers with their names and states; images are counted. The thread gets an `agent` entry with what was
   received, which says how many files and helpers and never where nor which.
   - New on the machine: `~/.mimamori/threads/<thread>.known`, for the member only. It keeps what a handover is made of (the
-    prompts, each turn's last reply and plan, masked and cut), since the journal drops an entry once the server has it. It
-    goes with the thread.
+    first message, then the last 8 with their last reply and plan, masked and cut), since the journal drops an entry once
+    the server has it. It goes with the thread.
   - Refused, with the reason under the message, and nothing changed: during a turn, an agent this `mima` can't drive,
     one the team doesn't allow, a mode that lets the new agent do more without asking than the thread's did (Codex's
     Accept edits runs commands, Antigravity's Plan edits), an agent with no mode as strict, and an agent that can't lead

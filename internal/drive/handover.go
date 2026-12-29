@@ -84,12 +84,14 @@ type Handover struct {
 	Plan    string
 	Reply   string
 	Branch  string
+	// PlanBy and ReplyBy are the agents that wrote them: not always the last one, which may have stopped before a word.
+	PlanBy, ReplyBy string
 	// Latest is the last thing the thread was asked before the change, when that isn't its first message.
 	Latest string
 	// ByLead and LatestByLead say that a helper's lead wrote the request, and the latest message, not its owner.
 	ByLead, LatestByLead bool
 	// Images and Files count what earlier messages carried that isn't passed on: images are not kept on this computer, and
-	// a file may be gone. Passed are the files that are: the agent is told where, the thread how many.
+	// a file may be gone, or no longer the same size. Passed are the files that are: the agent is told where, the thread how many.
 	Images, Files int
 	Passed        []passedFile
 	// Helpers are a lead's, not archived nor deleted: the agent is told which, the thread how many.
@@ -111,8 +113,9 @@ type openHelper struct {
 // 0116). Called with the lock held.
 func (m *Manager) handover(t *thread) Handover {
 	var h Handover
+	kept := t.known.standing()
 	first, latest := -1, -1
-	for i, one := range t.known.Entries {
+	for i, one := range kept {
 		if !one.asked() {
 			continue
 		}
@@ -127,20 +130,20 @@ func (m *Manager) handover(t *thread) Handover {
 		h.Request, h.ByLead = cut(t.state.Task, MaxHandRequest), t.state.Task != ""
 		first = -1
 	case first >= 0:
-		one := t.known.Entries[first]
+		one := kept[first]
 		h.Request, h.ByLead = promptWords(one, MaxHandRequest), one.Entry.From == FromLead
 	}
-	if one := latest; one >= 0 && one != first && !t.known.Entries[one].Old {
-		h.Latest = promptWords(t.known.Entries[one], MaxHandLatest)
-		h.LatestByLead = t.known.Entries[one].Entry.From == FromLead
+	if one := latest; one >= 0 && one != first {
+		h.Latest = promptWords(kept[one], MaxHandLatest)
+		h.LatestByLead = kept[one].Entry.From == FromLead
 	}
-	for i := len(t.known.Entries) - 1; i >= 0; i-- {
-		e := t.known.Entries[i].Entry
+	for i := len(kept) - 1; i >= 0; i-- {
+		e, by := kept[i].Entry, cmp.Or(kept[i].By, agentOf(t))
 		if h.Plan == "" && e.Kind == KindPlan {
-			h.Plan = cut(e.Text, MaxHandPlan)
+			h.Plan, h.PlanBy = cut(e.Text, MaxHandPlan), by
 		}
 		if h.Reply == "" && e.Kind == KindText {
-			h.Reply = cut(e.Text, MaxHandReply)
+			h.Reply, h.ReplyBy = cut(e.Text, MaxHandReply), by
 		}
 	}
 	h.Branch = cut(branchState(t.changes), MaxHandBranch)
@@ -166,7 +169,7 @@ func promptWords(one knownEntry, max int) string {
 func (m *Manager) carried(t *thread, h *Handover) {
 	seen := map[string]bool{}
 	var files []File
-	for _, one := range t.known.Entries {
+	for _, one := range t.known.standing() {
 		for _, image := range one.Entry.Images {
 			if !seen[image.ID] {
 				seen[image.ID] = true
@@ -315,8 +318,8 @@ func (h Handover) sections(from string) []string {
 		}
 	}
 	add(byLead("The request", h.ByLead), h.Request)
-	add("The plan", h.Plan)
-	add(agentName(from)+"'s last reply", h.Reply)
+	add("The plan, by "+agentName(h.PlanBy), h.Plan)
+	add(agentName(h.ReplyBy)+"'s last reply", h.Reply)
 	add(byLead("The latest message before this change", h.LatestByLead), h.Latest)
 	if h.Branch != "" {
 		add("The branch", h.Branch+" Look at it with git before you change anything.")

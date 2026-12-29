@@ -227,8 +227,6 @@ type message struct {
 	// (decision 0131). "" keeps the thread's. switching says that change is the switch at a usage limit (switch.go).
 	agent     string
 	switching bool
-	// auto says the server wrote it, as no message waited at the plan's reset (resume.go).
-	auto bool
 }
 
 type thread struct {
@@ -945,7 +943,8 @@ func (m *Manager) run(t *thread, msg message) {
 			status, failure = StatusFailed, modeRefused
 		}
 		if m.closing {
-			// Left running: the next daemon ends it failed.
+			// Left running: the next daemon ends it failed. What it replied is kept for a handover (known.go).
+			m.saveKnown(t)
 			m.mu.Unlock()
 			return
 		}
@@ -1134,8 +1133,7 @@ func (m *Manager) turn(t *thread, msg message) (string, string) {
 
 // promptEntry is a message's prompt. Called with the lock held.
 func (m *Manager) promptEntry(t *thread, msg message) Entry {
-	prompt := Entry{Kind: KindPrompt, At: stamp(m.opts.Now()), Text: cut(t.masker.Text(msg.text), MaxText), Model: msg.model, Mode: msg.mode, Images: msg.images, Attached: msg.files, Watch: msg.watch, From: msg.from, Resume: msg.resume,
-		auto: msg.auto || msg.switching}
+	prompt := Entry{Kind: KindPrompt, At: stamp(m.opts.Now()), Text: cut(t.masker.Text(msg.text), MaxText), Model: msg.model, Mode: msg.mode, Images: msg.images, Attached: msg.files, Watch: msg.watch, From: msg.from, Resume: msg.resume}
 	if msg.now > 0 {
 		// Sent now and run on its own: the page knows it by its id.
 		prompt.Message = msg.command

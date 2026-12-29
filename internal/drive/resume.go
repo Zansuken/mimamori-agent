@@ -420,7 +420,7 @@ func (m *Manager) AllowResume(id string, answer ResumeGo) {
 	t.state.Rules = m.ruled(t, answer.Rules)
 	waiting := t.unpark(answer.Mode, answer.Helpers)
 	if len(waiting) == 0 {
-		waiting = []message{{text: answer.Text, model: answer.Model, mode: answer.Mode, helpers: answer.Helpers, goesOn: l.From, auto: true}}
+		waiting = []message{{text: answer.Text, model: answer.Model, mode: answer.Mode, helpers: answer.Helpers, goesOn: l.From}}
 	}
 	waiting[0].resume = true
 	t.queue = waiting[1:]
