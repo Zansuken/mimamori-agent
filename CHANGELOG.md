@@ -34,7 +34,7 @@ What each `mima` release changes in what leaves the machine, and how it behaves.
 - **A sandbox build, for trying a freshly built `mima` for real before a release (MIM-233, decision 0128).** Built only
   by `pnpm mima:sandbox`, with the `mimasandbox` tag, never published. Such a build reaches no service manager: `mima
   serve enable`, `serve disable` and `setup` refuse, and nothing calls `systemctl`, `launchctl` or `schtasks`. It checks
-  updates with a throwaway key set at link time, and only that key, and its daemon logs where `MIMA_SANDBOX_LOG` says.
+  updates with a throwaway key set at link time and only that key (given none, it installs no release), and its daemon logs where `MIMA_SANDBOX_LOG` says.
   - A release build is unchanged: it has no such key (a link-time value finds nothing to set), still trusts Mimamori's
     release key only, ignores `MIMA_SANDBOX_LOG`, and installs and runs its service as before.
   - Nothing new leaves the machine.
