@@ -4,8 +4,10 @@ import (
 	"context"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
+	"time"
 )
 
 // detached builds what MIM-244 saw: a remote whose `main` is behind its `dev`, a clone left on an old commit with no
@@ -54,12 +56,12 @@ func TestADetachedCloneStartsAtTheLatestCommitOriginShares(t *testing.T) {
 		t.Fatalf("branches %q %q", Branch(ctx, d.clone.dir), own)
 	}
 	// Made from the old commit, which origin's main and dev both hold.
-	if got := DetachedStart(ctx, d.tree.dir, own); got != d.old {
+	if got := start1(ctx, d.tree.dir, own); got != d.old {
 		t.Errorf("start %s, want the old commit %s", got, d.old)
 	}
 	// The agent fetched and put its branch on origin/dev, and wrote nothing: that is no change of the thread's.
 	d.tree.git("reset", "-q", "--hard", "origin/dev")
-	start := DetachedStart(ctx, d.tree.dir, own)
+	start := start1(ctx, d.tree.dir, own)
 	if start != d.dev {
 		t.Fatalf("start %s, want origin/dev %s", start, d.dev)
 	}
@@ -77,7 +79,7 @@ func TestADetachedCloneStartsAtTheLatestCommitOriginShares(t *testing.T) {
 		if pushed {
 			d.tree.git("push", "-q", "origin", own)
 		}
-		start := DetachedStart(ctx, d.tree.dir, own)
+		start := start1(ctx, d.tree.dir, own)
 		got := compare(t, d.tree, start)
 		if start != d.dev || len(got.Files) != 1 || got.Files[0].Path != "mine.txt" {
 			t.Errorf("pushed %v: start %s, files %+v", pushed, start, got.Files)
@@ -90,7 +92,7 @@ func TestADetachedClonesStartCantBeTold(t *testing.T) {
 	t.Run("no remote", func(t *testing.T) {
 		r := newRepository(t)
 		r.commit("one")
-		if got := DetachedStart(ctx, r.dir, "main"); got != "" {
+		if got := start1(ctx, r.dir, "main"); got != "" {
 			t.Errorf("start %q", got)
 		}
 	})
@@ -100,7 +102,7 @@ func TestADetachedClonesStartCantBeTold(t *testing.T) {
 		// A branch of origin whose history is another's.
 		unrelated := r.git("commit-tree", "-m", "alone", r.git("mktree"))
 		r.git("update-ref", "refs/remotes/origin/other", unrelated)
-		if got := DetachedStart(ctx, r.dir, "main"); got != "" {
+		if got := start1(ctx, r.dir, "main"); got != "" {
 			t.Errorf("start %q", got)
 		}
 	})
@@ -111,7 +113,7 @@ func TestADetachedClonesStartCantBeTold(t *testing.T) {
 		for _, name := range []string{"main", "dev"} {
 			d.tree.git("update-ref", "-d", "refs/remotes/origin/"+name)
 		}
-		if got := DetachedStart(ctx, d.tree.dir, "mimamori/aaaaaaaa"); got != "" {
+		if got := start1(ctx, d.tree.dir, "mimamori/aaaaaaaa"); got != "" {
 			t.Errorf("start %q: its own pushed branch counts as shared", got)
 		}
 	})
@@ -125,17 +127,23 @@ func TestADetachedClonesPullRequestMayGoIntoDev(t *testing.T) {
 	d.tree.write("mine.txt", "mine\n")
 	d.tree.commit("mine")
 	d.tree.git("push", "-q", "origin", own)
-	start := DetachedStart(ctx, d.tree.dir, own)
-	got := DetachedInto(ctx, d.tree.dir, own, start)
+	start := start1(ctx, d.tree.dir, own)
+	got := DetachedInto(ctx, d.tree.dir, start)
 	if strings.Join(got, ",") != "dev,main" {
 		t.Errorf("into %v, want dev and the default branch main", got)
 	}
 	// Nothing was ever offered twice, nor more than two, nor the thread's own branch.
 	d.tree.git("push", "-q", "origin", "mimamori/aaaaaaaa:refs/heads/other-1", "mimamori/aaaaaaaa:refs/heads/other-2")
 	d.tree.git("fetch", "-q", "origin")
-	if got := DetachedInto(ctx, d.tree.dir, own, start); len(got) > 2 || slicesContain(got, own) {
+	if got := DetachedInto(ctx, d.tree.dir, start); len(got) > 2 || slicesContain(got, own) {
 		t.Errorf("into %v", got)
 	}
+}
+
+// start1 is DetachedStart's commit alone.
+func start1(ctx context.Context, dir, own string) string {
+	start, _ := DetachedStart(ctx, dir, own)
+	return start
 }
 
 func slicesContain(list []string, want string) bool {
@@ -154,3 +162,154 @@ func runGit(t *testing.T, dir string, args ...string) (string, error) {
 	out, err := cmd.CombinedOutput()
 	return string(out), err
 }
+
+// A teammate's branch closer to the thread's start than dev must not take dev's place, nor be named: only dev and the
+// default branch are offered (a branch name leaves the machine, and a teammate's is not the thread's to tell).
+func TestADetachedClonesPullRequestNeverNamesAnotherBranch(t *testing.T) {
+	ctx := context.Background()
+	d := newDetached(t)
+	own := Branch(ctx, d.tree.dir)
+	// alice/secret is one commit above the clone's old commit; dev is two above main, which holds the old commit.
+	d.clone.git("checkout", "-q", "-b", "alice/secret", d.old)
+	d.clone.write("alice.txt", "a\n")
+	d.clone.commit("alice")
+	d.clone.git("push", "-q", "origin", "alice/secret")
+	d.clone.git("checkout", "-q", "--detach", d.old)
+	d.tree.git("fetch", "-q", "origin")
+	start := start1(ctx, d.tree.dir, own)
+	if got := strings.Join(DetachedInto(ctx, d.tree.dir, d.old), ","); got != "dev,main" {
+		t.Errorf("into %s (start %s), want dev,main", got, start)
+	}
+	// Tied branches: many branches at the same distance change nothing.
+	for _, name := range []string{"t1", "t2", "t3"} {
+		d.clone.git("push", "-q", "origin", "alice/secret:refs/heads/"+name)
+	}
+	d.tree.git("fetch", "-q", "origin")
+	if got := strings.Join(DetachedInto(ctx, d.tree.dir, d.old), ","); got != "dev,main" {
+		t.Errorf("tied: into %s, want dev,main", got)
+	}
+	// dev doesn't hold the start (a thread that left it): only the default branch.
+	d.tree.git("checkout", "-q", "-b", "elsewhere", d.old)
+	d.tree.write("x.txt", "x\n")
+	d.tree.commit("x")
+	x := d.tree.git("rev-parse", "HEAD")
+	if got := strings.Join(DetachedInto(ctx, d.tree.dir, x), ","); got != "main" {
+		t.Errorf("a start dev doesn't hold: into %s, want main", got)
+	}
+	// No dev on the remote at all.
+	d.tree.git("update-ref", "-d", "refs/remotes/origin/dev")
+	if got := strings.Join(DetachedInto(ctx, d.tree.dir, d.old), ","); got != "main" {
+		t.Errorf("no dev: into %s, want main", got)
+	}
+}
+
+// Of the commits it shares with origin, the thread starts at the one all the others lead up to; two that don't lead to
+// each other can't be told apart, so nothing is said.
+func TestADetachedStartIsTheOneEveryOtherSharedCommitLeadsTo(t *testing.T) {
+	ctx := context.Background()
+	d := newDetached(t)
+	own := Branch(ctx, d.tree.dir)
+	// A teammate's branch from a commit older than dev's tip, and another from main: merged into the thread's branch.
+	d.clone.git("checkout", "-q", "-b", "x", d.old)
+	d.clone.write("x.txt", "x\n")
+	d.clone.commit("x")
+	d.clone.git("checkout", "-q", "-b", "y", d.old)
+	d.clone.write("y.txt", "y\n")
+	d.clone.commit("y")
+	d.clone.git("push", "-q", "origin", "x", "y")
+	d.clone.git("checkout", "-q", "--detach", d.old)
+	d.tree.git("fetch", "-q", "origin")
+	d.tree.git("reset", "-q", "--hard", "origin/dev")
+	// A commit of its own made from an older commit, merged in: that base is an ancestor of dev's tip, so the start stays
+	// dev's tip, and the merged commit is the thread's.
+	d.tree.git("checkout", "-q", "-b", "side", d.old)
+	d.tree.write("side.txt", "s\n")
+	d.tree.commit("side")
+	d.tree.git("checkout", "-q", own)
+	d.tree.git("merge", "-q", "--no-edit", "side")
+	if got := start1(ctx, d.tree.dir, own); got != d.dev {
+		t.Errorf("start %s, want dev's tip %s", got, d.dev)
+	}
+	// A teammate's pushed branch merged in is shared with origin too, and dev's tip does not lead to its tip, nor the
+	// reverse: nothing is said, whichever is newer.
+	d.tree.git("reset", "-q", "--hard", "origin/dev")
+	d.tree.git("merge", "-q", "--no-edit", "origin/x")
+	if got, n := DetachedStart(ctx, d.tree.dir, own); got != "" || n == 0 {
+		t.Errorf("start %q of %d branches: told apart by their date", got, n)
+	}
+	// Merging both x and y, with a thread that left dev: two shared commits that lead to neither.
+	d.tree.git("reset", "-q", "--hard", d.old)
+	d.tree.git("merge", "-q", "--no-edit", "origin/x", "origin/y")
+	d.tree.git("update-ref", "-d", "refs/remotes/origin/dev")
+	d.tree.git("update-ref", "-d", "refs/remotes/origin/main")
+	if got, n := DetachedStart(ctx, d.tree.dir, own); got != "" || n == 0 {
+		t.Errorf("start %q of %d branches: two commits that lead to neither were told apart by their date", got, n)
+	}
+}
+
+// With no branch of origin's at all there is nothing to compare with: the caller keeps the commit the worktree was made
+// from. Unrelated histories are another thing, which the tests above settle.
+func TestADetachedStartWithNoOriginBranchSaysSo(t *testing.T) {
+	ctx := context.Background()
+	r := newRepository(t)
+	r.commit("one")
+	if start, n := DetachedStart(ctx, r.dir, "main"); start != "" || n != 0 {
+		t.Errorf("start %q of %d branches", start, n)
+	}
+}
+
+// The thread's own branch pushed under another name, or upstream of it, is left out too.
+func TestADetachedStartLeavesOutWhereTheBranchIsPushedAndTracked(t *testing.T) {
+	ctx := context.Background()
+	d := newDetached(t)
+	own := Branch(ctx, d.tree.dir)
+	d.tree.git("reset", "-q", "--hard", "origin/dev")
+	d.tree.write("mine.txt", "mine\n")
+	d.tree.commit("mine")
+	// Pushed as another name, and tracked.
+	d.tree.git("push", "-q", "origin", own+":refs/heads/other-name")
+	d.tree.git("branch", "-q", "--set-upstream-to=origin/other-name", own)
+	got, _ := DetachedStart(ctx, d.tree.dir, own)
+	if got != d.dev {
+		t.Errorf("start %s, want dev's tip %s: its work pushed under another name was taken for shared", got, d.dev)
+	}
+	if files := compare(t, d.tree, got).Files; len(files) != 1 || files[0].Path != "mine.txt" {
+		t.Errorf("files %+v", files)
+	}
+	// Pushed to a branch named otherwise by `push.default`'s own rule: `@{push}`.
+	d.tree.git("config", "branch."+own+".pushRemote", "origin")
+	d.tree.git("config", "push.default", "upstream")
+	if got, _ := DetachedStart(ctx, d.tree.dir, own); got != d.dev {
+		t.Errorf("start %s with push.default upstream", got)
+	}
+}
+
+// A repository with many branches costs a handful of git commands, not one or two for each: the start and the choices of a
+// pull request are the same, and fast.
+func TestADetachedStartDoesNotRunGitForEachBranch(t *testing.T) {
+	ctx := context.Background()
+	d := newDetached(t)
+	own := Branch(ctx, d.tree.dir)
+	var refs strings.Builder
+	for i := 0; i < 1500; i++ {
+		refs.WriteString("create refs/remotes/origin/feature/" + strings.Repeat("x", i%7) + string(rune('a'+i%26)) + "-" + itoa(i) + " " + d.main + "\n")
+	}
+	cmd := exec.Command("git", "-C", d.tree.dir, "update-ref", "--stdin")
+	cmd.Stdin = strings.NewReader(refs.String())
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("%v: %s", err, out)
+	}
+	d.tree.git("reset", "-q", "--hard", "origin/dev")
+	began := time.Now()
+	start, branches := DetachedStart(ctx, d.tree.dir, own)
+	into := DetachedInto(ctx, d.tree.dir, start)
+	if start != d.dev || branches < 1500 || strings.Join(into, ",") != "dev,main" {
+		t.Errorf("start %s of %d branches, into %v", start, branches, into)
+	}
+	// Some thirty git commands at the most would do: a command for each of 1,500 branches would take far longer.
+	if took := time.Since(began); took > 3*time.Second {
+		t.Errorf("took %v", took)
+	}
+}
+
+func itoa(n int) string { return strconv.Itoa(n) }

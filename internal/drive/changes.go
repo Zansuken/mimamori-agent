@@ -151,10 +151,21 @@ func (m *Manager) begins(t *thread, dir string) {
 // (MIM-244): it is offered the branch of origin's it was put on, then the default branch.
 func intoOf(ctx context.Context, dir string, st state) []string {
 	if st.Worktree && st.Base == "" {
-		own := changes.Branch(ctx, dir)
-		return changes.DetachedInto(ctx, dir, own, changes.DetachedStart(ctx, dir, own))
+		start, _ := detachedStart(ctx, dir, st)
+		return changes.DetachedInto(ctx, dir, start)
 	}
 	return changes.Into(ctx, dir, st.Base)
+}
+
+// detachedStart is where the changes of a worktree made from a clone on no branch start: the latest commit its branch
+// shares with origin (MIM-244), or, when origin has no branch to share one with, the commit the worktree was made from.
+// "" when origin has branches and none shares a commit with the thread's: it can't be told.
+func detachedStart(ctx context.Context, dir string, st state) (string, bool) {
+	start, branches := changes.DetachedStart(ctx, dir, changes.Branch(ctx, dir))
+	if start == "" && branches == 0 {
+		return st.From, st.From != ""
+	}
+	return start, start != ""
 }
 
 // countedFrom is the commit a worktree thread's changes are counted from. A continued thread's base was fetched from the
@@ -199,7 +210,12 @@ func (m *Manager) report(t *thread) {
 			}
 			if !t.shipping {
 				m.mu.Unlock()
-				m.follow(t, st)
+				// What the comparison found of where a pull request may go, which it needn't find again.
+				var into []string
+				if ok && got.Reason == nil {
+					into = got.Into
+				}
+				m.follow(t, st, into)
 				m.mu.Lock()
 			}
 			if !t.again {
@@ -312,8 +328,8 @@ func (m *Manager) compare(st state, masker *mask.Masker) (Changes, bool) {
 		if st.Base == "" {
 			// The clone was on no branch, and the thread's branch may have moved to the latest of another since (MIM-244):
 			// it starts where it still shares a commit with origin, its own pushed branch left out.
-			from = changes.DetachedStart(ctx, st.Dir, branch)
-			c.Into = changes.DetachedInto(ctx, st.Dir, branch, from)
+			from, _ = detachedStart(ctx, st.Dir, st)
+			c.Into = changes.DetachedInto(ctx, st.Dir, from)
 			if from == "" && ctx.Err() == nil {
 				reason := reasonNoStart
 				c.Reason = &reason

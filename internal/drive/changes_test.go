@@ -461,3 +461,16 @@ func TestAThreadOnABranchKeepsItsBase(t *testing.T) {
 		t.Errorf("base %v, files %s", c.Base, names(c))
 	}
 }
+
+// A detached clone with no branch of origin's at all has nothing to compare with: the thread keeps the commit its worktree
+// was made from, as before.
+func TestAThreadOnADetachedCloneWithNoOriginBranchKeepsItsFirstStart(t *testing.T) {
+	s := newRepo(t)
+	s.git(s.folder, "checkout", "-q", "--detach")
+	s.m.Start(id, "~/code/api", true, "edit", "default", "accept-all")
+	s.waitTurns(id, 1)
+	c := s.latest(id).Changes
+	if c.Reason != nil || names(c) != "added edited.txt" {
+		t.Errorf("reason %v, files %s", c.Reason, names(c))
+	}
+}

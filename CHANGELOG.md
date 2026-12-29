@@ -7,9 +7,11 @@ What each `mima` release changes in what leaves the machine, and how it behaves.
 - **A thread made from a clone on a detached commit no longer shows other people's files (MIM-244, decision 0088).** When
   the project's clone was on no branch, the thread's changes were counted from the commit its worktree was made from, so a
   branch moved to the latest `origin/dev` listed everything `dev` had gained. They are now counted from the most recent
-  commit the thread's branch shares with a branch of origin's (its own pushed branch and `origin/HEAD` left out), a pull
-  request may go into `dev` as well as the default branch, and when no start can be told the changes say so and list no
-  file. A clone on a branch is counted as before.
+  commit the thread's branch shares with a branch of origin's (its own branch, pushed or tracked under any name, and
+  `origin/HEAD` left out), a pull request may go into `dev` (when origin has one that holds that commit) as well as the
+  default branch, never another branch of origin's, and when no start can be told the changes say so and list no file.
+  With no branch of origin's at all the commit the worktree was made from stays the start. A clone on a branch is counted
+  as before.
   - New on the wire: a reason, `no-start`, in the changes, sent only once the server says it takes it; no path or branch
     name beyond what was sent.
 
