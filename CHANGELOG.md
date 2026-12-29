@@ -2,6 +2,14 @@
 
 What each `mima` release changes in what leaves the machine, and how it behaves.
 
+## 0.1.38
+
+- **`mima serve` no longer freezes when a page asks what waits for a turn (MIM-245, decision 0130).** In 0.1.37 the loop
+  that read the question handed its answer to a channel that only this same loop empties, and waited for good: the
+  machine showed offline and took no message, while a turn already running went on unseen. The answer is now written at
+  once. The server no longer asks a 0.1.37. A 0.1.37 that is already frozen must be restarted: `mima update`, then
+  `mima serve enable`.
+
 ## 0.1.37 (2026-12-29)
 
 - **A thread made from a clone on a detached commit no longer shows other people's files (MIM-244, decision 0088).** When

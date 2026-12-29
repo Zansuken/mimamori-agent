@@ -2,6 +2,7 @@ package serve
 
 import (
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -63,5 +64,32 @@ func TestWhatWaitsAnswerMatchesTheContract(t *testing.T) {
 		if json.Unmarshal(got, &a) != nil || json.Unmarshal(raw, &b) != nil || !reflect.DeepEqual(a, b) {
 			t.Errorf("%s: %s", name, got)
 		}
+	}
+}
+
+// The answer is written by the loop that reads the question: handed to a channel only that loop empties, it froze the
+// daemon for good, its pings and its commands with it (0.1.37).
+func TestWhatWaitsIsToldAndTheChannelGoesOn(t *testing.T) {
+	h := newHarness(t, "mimr_one")
+	h.stopAfter = 1
+	conn := newFakeConn()
+	told := `{"type":"queue","command":"` + queueCommand + `","waiting":[],"unsent":[]}`
+	h.next = func(n int) (Conn, int, error) {
+		if n != 1 {
+			return nil, 0, errors.New("down")
+		}
+		go func() {
+			for asked := 1; asked <= 2; asked++ {
+				conn.reads <- readResult{text: `{"type":"thread-queue","command":"` + queueCommand + `","thread":"` + queueThread + `"}`}
+				h.waitFor(func() bool { return countPrefix(conn.wrote(), told) == asked })
+			}
+			pings := countPrefix(conn.wrote(), ping)
+			h.waitFor(func() bool { return countPrefix(conn.wrote(), ping) > pings })
+			conn.reads <- readResult{err: errors.New("network gone")}
+		}()
+		return conn, 0, nil
+	}
+	if err := h.run(); err != nil {
+		t.Fatal(err)
 	}
 }

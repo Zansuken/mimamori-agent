@@ -695,10 +695,10 @@ func session(ctx context.Context, opts Options, api, token string, threads *driv
 				}()
 			case command.Type == "thread-queue":
 				// Answered by what waits, not confirmed: nothing of it is logged (decision 0130).
-				answer := answerQueue(threads, command)
-				select {
-				case issueAnswers <- answer:
-				case <-ctx.Done():
+				// Written here: only this loop empties issueAnswers, so it would wait on itself for good.
+				message, _ := json.Marshal(answerQueue(threads, command))
+				if err := conn.Write(ctx, string(message)); err != nil {
+					return err
 				}
 			case command.Type == "logo":
 				select {
