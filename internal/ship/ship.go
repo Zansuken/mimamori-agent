@@ -93,14 +93,20 @@ func runBy(run func(*exec.Cmd) error, cmd *exec.Cmd, stdin string) (stdout, said
 
 // shared takes both of a command's outputs, as they come.
 type shared struct {
-	mu sync.Mutex
-	bytes.Buffer
+	mu  sync.Mutex
+	buf bytes.Buffer
 }
 
 func (s *shared) Write(p []byte) (int, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return s.Buffer.Write(p)
+	return s.buf.Write(p)
+}
+
+func (s *shared) String() string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.buf.String()
 }
 
 func git(ctx context.Context, dir, stdin string, args ...string) (string, string, error) {
