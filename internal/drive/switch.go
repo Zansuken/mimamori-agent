@@ -3,6 +3,7 @@ package drive
 import (
 	"context"
 	"fmt"
+	"time"
 
 	"github.com/Zansuken/mimamori-agent/internal/changes"
 )
@@ -19,10 +20,17 @@ import (
 // never says that a limit was reached.
 const switchCant = "That agent can't take this thread over now, so the agent didn't change."
 
-// atItsLimit says another thread of this machine stopped on agent's own limit, and its reset is still ahead. Called with
-// the lock held.
+// withholdMost is how long a helper's report waits, once the room said a switch or a wait follows, for a turn to start or
+// a resume to be planned: a switch never sent, or a wait never ordered, never keeps its lead waiting for good.
+const withholdMost = 5 * time.Minute
+
+// atItsLimit says agent is at its own limit on this machine, its reset still ahead: this thread left it there, or another
+// thread stopped on it. Called with the lock held.
 func (m *Manager) atItsLimit(agent string, t *thread) bool {
 	now := m.opts.Now().UnixMilli()
+	if t.state.Left[agent] > now {
+		return true
+	}
 	for _, o := range m.threads {
 		if l := o.state.Limit; o != t && l != nil && agentOf(o) == agent && l.Resets > now {
 			return true
@@ -72,6 +80,60 @@ func (m *Manager) saveWork(t *thread) {
 		return
 	}
 	m.commitWork(ctx, id, dir, message, true)
+}
+
+// leftAt notes when the agent of t resets, that the thread's turn just stopped on: a switch never goes back to it before.
+// Called with the lock held.
+func (m *Manager) leftAt(t *thread, resets time.Time) {
+	now := m.opts.Now().UnixMilli()
+	for agent, at := range t.state.Left {
+		if at <= now {
+			delete(t.state.Left, agent)
+		}
+	}
+	if resets.IsZero() {
+		return
+	}
+	if t.state.Left == nil {
+		t.state.Left = map[string]int64{}
+	}
+	t.state.Left[agentOf(t)] = resets.UnixMilli()
+}
+
+// withhold keeps a helper's result from its lead until the room says what follows the limit, while the member keeps an
+// order of agents on; otherwise it is the lead's at once, as before. It says whether it kept it. Called with the lock held.
+func (m *Manager) withhold(t *thread, last helperResult) bool {
+	if !m.ordered {
+		return false
+	}
+	t.state.Withheld, t.state.WithheldAt = &last, m.opts.Now().UnixMilli()
+	m.save(t)
+	return true
+}
+
+// lookWithheld lets go of a report that waited too long for the turn or the resume the room said would follow. Called
+// with the lock held.
+func (m *Manager) lookWithheld(t *thread) {
+	if t.state.Withheld == nil || t.busy || t.state.Limit != nil && t.state.Limit.Order != "" {
+		return
+	}
+	if m.opts.Now().Sub(time.UnixMilli(t.state.WithheldAt)) >= withholdMost {
+		m.release(t)
+	}
+}
+
+// dropSwitches drops the switches that came while a turn ran which ended well: nothing to go on from. Called with the
+// lock held.
+func (m *Manager) dropSwitches(t *thread) {
+	kept := t.queue[:0:0]
+	for _, msg := range t.queue {
+		if msg.switching {
+			m.opts.Log("thread %s: a change of agent was dropped", t.id)
+			continue
+		}
+		kept = append(kept, msg)
+	}
+	t.queue = kept
 }
 
 // release gives a helper's lead the result the room had it wait for: nothing follows the limit after all. Called with

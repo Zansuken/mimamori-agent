@@ -173,9 +173,12 @@ type state struct {
 	// SaveWork names the agent a switch at a usage limit left, until what it changed is committed before the new agent's
 	// first turn; Switched says a helper's next report tells its lead it changed agent; Withheld is the result of the
 	// turn that met the limit, until the room says whether anything follows (switch.go).
-	SaveWork string        `json:"saveWork,omitempty"`
-	Switched bool          `json:"switched,omitempty"`
-	Withheld *helperResult `json:"withheld,omitempty"`
+	SaveWork   string        `json:"saveWork,omitempty"`
+	Switched   bool          `json:"switched,omitempty"`
+	Withheld   *helperResult `json:"withheld,omitempty"`
+	WithheldAt int64         `json:"withheldAt,omitempty"`
+	// Left is when each agent this thread stopped on resets, in milliseconds: a switch never goes back to one before.
+	Left map[string]int64 `json:"left,omitempty"`
 	// Mode is the thread's mode as its owner last set it, the measure of a change of agent (decision 0131).
 	Mode string `json:"mode,omitempty"`
 	// Waiting is the queue as the file last held it (waiting.go, decision 0130): a daemon that starts moves it to Unsent,
@@ -668,6 +671,8 @@ func (at Turns) sendLocked(command, id string, msg message) {
 			t.take(command)
 			m.emit(t, m.promptEntry(t, msg))
 			m.emit(t, turnEntry(m.opts.Now(), StatusFailed, why))
+			// No turn follows: a helper's lead hears of the limit now (switch.go).
+			m.release(t)
 			m.save(t)
 			return
 		}
@@ -974,6 +979,9 @@ func (m *Manager) run(t *thread, msg message) {
 		m.report(t)
 		// Stop emptied the queue: what is there came after it, and runs.
 		t.stopping = false
+		if status == StatusDone {
+			m.dropSwitches(t)
+		}
 		if len(t.queue) == 0 {
 			t.busy, t.queue, t.resuming = false, nil, false
 			t.state.Running = false

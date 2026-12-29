@@ -280,6 +280,7 @@ func (m *Manager) changeAt(t *thread, msg message) string {
 	}
 	if why := m.switchRefusal(t, msg.agent, t.mode, msg.text, true, msg.switching); why != "" {
 		m.opts.Log("thread %s: the agent didn't change", t.id)
+		m.release(t)
 		return why
 	}
 	m.opts.Log("thread %s: changes agent", t.id)

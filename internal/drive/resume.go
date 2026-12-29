@@ -117,6 +117,7 @@ func (m *Manager) hitLimit(t *thread, resets time.Time) {
 // the lock held.
 func (m *Manager) limited(t *thread, turn int, resets time.Time, from string) {
 	now := m.opts.Now()
+	m.leftAt(t, resets)
 	t.state.Limit = &limitState{Turn: turn, At: now.UnixMilli(), From: from}
 	if !resets.IsZero() {
 		t.state.Limit.Resets = resets.UnixMilli()
@@ -330,9 +331,12 @@ func (m *Manager) AckLimit(id string, rev int, next string) {
 	if t, ok := m.threads[id]; ok && rev >= t.state.LimitRev && t.state.LimitOut != nil {
 		t.state.LimitOut = nil
 		m.save(t)
-		// Nothing follows the limit: a helper's lead hears of it now (switch.go).
+		// Nothing follows the limit: a helper's lead hears of it now (switch.go). Else what follows has a while to start.
 		if next == "" {
 			m.release(t)
+		} else if t.state.Withheld != nil {
+			t.state.WithheldAt = m.opts.Now().UnixMilli()
+			m.save(t)
 		}
 	}
 }

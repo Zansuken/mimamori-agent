@@ -736,9 +736,7 @@ func (m *Manager) ended(t *thread, status, failure string, loose, left, back, li
 	if quiet || lead.state.Rest == restGone {
 		return
 	}
-	if limited {
-		t.state.Withheld = &last
-		m.save(t)
+	if limited && m.withhold(t, last) {
 		return
 	}
 	m.drop(lead, last.Number)
@@ -880,6 +878,7 @@ func (m *Manager) LookHelpers() {
 		if c := t.wakeClaim; c != nil && m.opts.Now().Sub(c.at) > claimLost {
 			t.wakeClaim = nil
 		}
+		m.lookWithheld(t)
 		m.wake(t)
 	}
 }

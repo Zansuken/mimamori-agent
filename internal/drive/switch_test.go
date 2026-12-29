@@ -4,6 +4,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
 
 // The switch at a usage limit (MIM-246, decision 0115 as amended): MIM-148's change of agent, which the room sends with
@@ -132,6 +133,7 @@ func TestASwitchRefusesAnAgentAtItsOwnLimit(t *testing.T) {
 // switched turn's, which says it changed agent and never why.
 func TestASwitchedHelperTellsItsLeadOnce(t *testing.T) {
 	l := newLed(t)
+	l.m.Orders(true)
 	withCodex(t, l.setup)
 	key := l.works("accept-all")
 	l.starts(key, otherID, 1, "claude-code", "limit", "accept-all")
@@ -169,6 +171,7 @@ func TestALimitedHelperIsToldOnceNothingFollows(t *testing.T) {
 	for _, next := range []string{"", "wait"} {
 		t.Run("next "+next, func(t *testing.T) {
 			l := newLed(t)
+			l.m.Orders(true)
 			key := l.works("accept-all")
 			l.starts(key, otherID, 1, "claude-code", "limit", "accept-all")
 			l.waitTurns(otherID, 1)
@@ -187,5 +190,135 @@ func TestALimitedHelperIsToldOnceNothingFollows(t *testing.T) {
 			}
 			l.m.Stop(id)
 		})
+	}
+}
+
+// limitedHelper is a lead whose helper met Claude Code's limit, with the member's order of agents on as the room said,
+// and the room's ack said.
+func limitedHelper(t *testing.T, next string) *led {
+	t.Helper()
+	l := newLed(t)
+	l.m.Orders(true)
+	key := l.works("accept-all")
+	l.starts(key, otherID, 1, "claude-code", "limit", "accept-all")
+	l.waitTurns(otherID, 1)
+	l.quiet(otherID)
+	l.m.AckLimit(otherID, l.m.Limits()[0].Rev, next)
+	if r := l.state(id).Results; len(r) != 0 {
+		t.Fatalf("the lead was told before what follows: %+v", r)
+	}
+	return l
+}
+
+func toldOnce(t *testing.T, l *led) {
+	t.Helper()
+	l.until("one result", func() bool { return len(l.state(id).Results) == 1 })
+	if r := l.state(id).Results[0]; r.Status != StatusFailed || r.Changed {
+		t.Errorf("result %+v", r)
+	}
+	if l.state(otherID).Withheld != nil {
+		t.Error("still withheld")
+	}
+}
+
+// A switch the machine refuses (here, the agent is at its own limit by now) gives the lead the result it held back.
+func TestARefusedSwitchTellsTheLead(t *testing.T) {
+	l := limitedHelper(t, "switch")
+	withCodex(t, l.setup)
+	l.m.StartAgent(AgentCodex, thirdID, "~/code/api", false, "limit", "default", "ask")
+	l.waitTurns(thirdID, 1)
+	l.quiet(thirdID)
+	l.switchTo(otherID, AgentCodex, "accept-all")
+	toldOnce(t, l)
+	l.m.Stop(id)
+}
+
+// A wait the room never ordered (it could not plan the resume, or the machine was away), or a switch it never sent:
+// after a while with no turn and no resume planned, the lead is told. A planned resume keeps it waiting.
+func TestAWaitNeverOrderedTellsTheLeadInTheEnd(t *testing.T) {
+	l := limitedHelper(t, "wait")
+	l.later(withholdMost - time.Second)
+	l.m.LookHelpers()
+	if r := l.state(id).Results; len(r) != 0 {
+		t.Fatalf("told too soon: %+v", r)
+	}
+	l.plan(otherID, orderID)
+	l.later(2 * time.Second)
+	l.m.LookHelpers()
+	if r := l.state(id).Results; len(r) != 0 {
+		t.Fatalf("told while a resume is planned: %+v", r)
+	}
+	l.m.ResumeOnce("", otherID, ResumeOrder{Order: orderID, On: false})
+	toldOnce(t, l)
+	l.m.Stop(id)
+
+	never := limitedHelper(t, "switch")
+	never.later(withholdMost + time.Second)
+	never.m.LookHelpers()
+	toldOnce(t, never)
+	never.m.Stop(id)
+}
+
+// With no order of agents, or before the room said (offline after a restart), the lead hears of the limit at once, as
+// before MIM-246.
+func TestWithNoOrderTheLeadIsToldAtOnce(t *testing.T) {
+	l := newLed(t)
+	key := l.works("accept-all")
+	l.starts(key, otherID, 1, "claude-code", "limit", "accept-all")
+	l.waitTurns(otherID, 1)
+	l.quiet(otherID)
+	toldOnce(t, l)
+	l.m.Stop(id)
+}
+
+// A switch never goes back to an agent this very thread left at its limit while that limit holds: Claude Code out for
+// hours, Codex takes over and ends a turn well, then a switch back to Claude Code is refused.
+func TestASwitchNeverGoesBackToAnAgentThisThreadLeftAtItsLimit(t *testing.T) {
+	s := newSetup(t)
+	withCodex(t, s)
+	s.m.Start(id, "~/code/api", false, "limit", "default", "ask")
+	s.waitTurns(id, 1)
+	s.quiet(id)
+	s.switchTo(id, AgentCodex, "ask")
+	if entries := s.waitTurns(id, 2); lastTurn(entries).Status != StatusDone {
+		t.Fatalf("entries %+v", entries)
+	}
+	s.quiet(id)
+	s.m.At("").To(AgentClaude).Switching(true).SendOnce(msgB, id, "reply", "default", "ask")
+	entries := s.waitTurns(id, 3)
+	s.quiet(id)
+	if changes := agentEntries(entries); len(changes) != 1 {
+		t.Fatalf("changed back: %+v", changes)
+	}
+	failedWith(t, entries, switchCant)
+	// Once its reset passed, it may.
+	s.at(resetsAt.Add(time.Minute))
+	s.m.At("").To(AgentClaude).Switching(true).SendOnce(msgA, id, "reply", "default", "ask")
+	if entries := s.waitTurns(id, 4); len(agentEntries(entries)) != 2 {
+		t.Errorf("entries %+v", entries)
+	}
+}
+
+// A switch that came while the owner's own turn ran is dropped when that turn ends well: nothing to go on from.
+func TestASwitchQueuedBehindATurnThatEndsWellIsDropped(t *testing.T) {
+	s := newSetup(t)
+	withCodex(t, s)
+	s.m.Start(id, "~/code/api", false, "slow", "default", "ask")
+	s.until("busy", func() bool {
+		s.m.mu.Lock()
+		defer s.m.mu.Unlock()
+		return s.m.threads[id] != nil && s.m.threads[id].busy
+	})
+	s.switchTo(id, AgentCodex, "ask")
+	entries := s.waitTurns(id, 1)
+	s.quiet(id)
+	if len(agentEntries(entries)) != 0 || kinds(entries) != "prompt,turn" {
+		t.Errorf("entries %+v", entries)
+	}
+	s.m.mu.Lock()
+	queued := len(s.m.threads[id].queue)
+	s.m.mu.Unlock()
+	if queued != 0 {
+		t.Errorf("still queued: %d", queued)
 	}
 }
