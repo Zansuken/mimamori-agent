@@ -290,3 +290,35 @@ func TestEachAgentMayReadTheFilesAfterAChange(t *testing.T) {
 		t.Errorf("files %q", names)
 	}
 }
+
+// What waited at the limit was written for the other agent: in the new one it runs in the model and level the change came
+// with, and never in a looser mode than its own (review of #367).
+func TestWhatWaitedAtTheLimitFitsTheNewAgent(t *testing.T) {
+	s := newSetup(t)
+	told := withCodex(t, s)
+	s.m.Start(id, "~/code/api", false, "slow", "default", "accept-all")
+	s.waitTurns(id, 1)
+	s.quiet(id)
+	s.m.mu.Lock()
+	s.m.threads[id].state.Parked = []parked{{Command: msgA, Text: "reply first", Model: "sonnet", Level: "max", Mode: "accept-edits"}}
+	s.m.threads[id].state.Unsent = []parked{{Command: msgB, Text: "left by a restart", Model: "sonnet", Mode: "accept-edits"}}
+	s.m.mu.Unlock()
+	s.m.At("").To(AgentCodex).SendOnce(cmdN, id, "reply second", "gpt-6.2-sol", "accept-all")
+	entries := s.waitTurns(id, 3)
+	s.quiet(id)
+	inputs := codexInputs(told())
+	if len(inputs) != 2 || strings.Contains(strings.Join(inputs, ""), "sonnet") {
+		t.Errorf("codex was told %q", inputs)
+	}
+	for _, e := range entries {
+		// Accept edits lets Codex run commands, which Claude Code would have asked for.
+		if e.Kind == KindPrompt && e.Text == "reply first" && (e.Model != "gpt-6.2-sol" || e.Mode != "ask") {
+			t.Errorf("the message that waited ran as %q, %q", e.Model, e.Mode)
+		}
+	}
+	s.m.mu.Lock()
+	defer s.m.mu.Unlock()
+	if left := s.m.threads[id].state.Unsent; len(left) != 1 || left[0].Model != "gpt-6.2-sol" || left[0].Mode != "ask" {
+		t.Errorf("unsent %+v", left)
+	}
+}

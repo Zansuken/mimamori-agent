@@ -408,6 +408,27 @@ func (m *Manager) changeAgent(t *thread, to, mode string) {
 	m.save(t)
 }
 
+// refit makes the messages kept for later, at a limit or by a restart, ones the new agent can take: in the model and the
+// thinking level of msg, the one that changed agent from was, as theirs are the other agent's, and in the loosest mode
+// that lets nothing more happen than their own. One in a mode the new agent has nothing for is refused as its turn
+// comes. Called with the lock held.
+func (m *Manager) refit(t *thread, was string, msg message) {
+	fit := func(kept []parked) {
+		for i := range kept {
+			p := &kept[i]
+			if p.Agent != "" {
+				// It brings its own change of agent.
+				continue
+			}
+			p.Model, p.Level = msg.model, msg.level
+			p.Mode = cmp.Or(TakeoverMode(was, p.Mode, agentOf(t)), p.Mode)
+		}
+	}
+	fit(t.state.Parked)
+	fit(t.state.Unsent)
+	m.save(t)
+}
+
 // changeAt hands t over as msg's turn starts, when msg waited with a change of agent: the turn before it has ended.
 // It says why not, "" once handed over or for no change. Called with the lock held.
 func (m *Manager) changeAt(t *thread, msg message) string {
@@ -422,6 +443,7 @@ func (m *Manager) changeAt(t *thread, msg message) string {
 	m.opts.Log("thread %s: changes agent", t.id)
 	was := agentOf(t)
 	m.changeAgent(t, msg.agent, t.mode)
+	m.refit(t, was, msg)
 	if msg.switching {
 		m.switched(t, was)
 	}

@@ -185,3 +185,21 @@ func TestWhatIsTrimmedIsStillTaken(t *testing.T) {
 		t.Error("an unsent message counts as taken")
 	}
 }
+
+// A message a restart left unsent runs as it was written: at its thinking level (review of #367).
+func TestAnUnsentMessageKeepsItsLevel(t *testing.T) {
+	s := newSetup(t)
+	s.m.Start(id, "~/code/api", false, "reply please", "default", "ask")
+	s.waitTurns(id, 1)
+	s.quiet(id)
+	s.m.mu.Lock()
+	s.m.threads[id].state.Unsent = []parked{{Command: msgA, Text: "reply again", Model: "default", Mode: "ask", Level: "high", Helpers: true}}
+	s.m.mu.Unlock()
+	s.m.At("").UnsentOnce(cmdUnsentSend, id, msgA, true)
+	s.waitTurns(id, 2)
+	s.quiet(id)
+	runs := s.calls()
+	if len(runs) != 2 || effortOf(runs[1].Args) != "high" {
+		t.Errorf("runs %+v", runs)
+	}
+}

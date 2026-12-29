@@ -141,8 +141,10 @@ func (at Turns) UnsentOnce(command, id, which string, send bool) {
 		m.save(t)
 		return
 	}
+	// Its own settings, which sendLocked takes from at.
+	at.level, at.helpers, at.switching = p.Level, p.Helpers, p.Switch
 	// The team's rules as they come with the order: the message is judged as any other as its turn starts.
 	m.rule(t, at.rules)
 	at.sendLocked(p.Command, id, message{text: p.Text, model: p.Model, mode: t.state.Rules.lowered(t.state.Agent, p.Mode),
-		level: p.Level, images: p.Images, files: p.Files, helpers: p.Helpers, agent: p.Agent, switching: p.Switch})
+		images: p.Images, files: p.Files, agent: p.Agent})
 }

@@ -686,6 +686,7 @@ func (at Turns) sendLocked(command, id string, msg message) {
 		m.opts.Log("thread %s: changes agent", id)
 		was := agentOf(t)
 		m.changeAgent(t, to, msg.mode)
+		m.refit(t, was, msg)
 		if msg.switching {
 			m.switched(t, was)
 		}
