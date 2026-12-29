@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -155,6 +156,57 @@ func TestAnOlderThreadsRequestIsNotGuessed(t *testing.T) {
 	th.state.Task, th.state.Lead = "the task's line", otherID
 	if h := m.handover(th); h.Request != "the task's line" || !h.ByLead {
 		t.Errorf("a helper's handover %+v", h)
+	}
+}
+
+// A thread stopped before mima 0.1.37, which was the first to keep a thread's mode: the room stored its messages, so
+// nothing here says its mode. The change the server sent is taken, not refused as if the thread had been in Plan.
+func TestAnOlderThreadCanStillChangeAgent(t *testing.T) {
+	s := newSetup(t)
+	s.m.Start(id, "~/code/api", false, "reply please", "default", "accept-all")
+	s.waitTurns(id, 1)
+	s.quiet(id)
+	s.ackAll(id)
+	s.m.Close()
+	if err := os.Remove(s.m.knownPath(id)); err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(s.home, ".mimamori", "threads", id+".json")
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var older map[string]any
+	if err := json.Unmarshal(raw, &older); err != nil {
+		t.Fatal(err)
+	}
+	delete(older, "mode")
+	if raw, err = json.Marshal(older); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, raw, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	s.open()
+	withCodex(t, s)
+	s.m.mu.Lock()
+	if why := s.m.changeRefusal(s.m.threads[id], AgentCodex, "plan", "go on", false, false); why != changeLooser {
+		t.Errorf("a mode Codex lacks: %q", why)
+	}
+	s.m.mu.Unlock()
+	s.switchTo(id, AgentCodex, "accept-all")
+	entries := s.waitTurns(id, 1)
+	s.quiet(id)
+	changed := agentEntries(entries)
+	if len(changed) != 1 || changed[0].Mode != "accept-all" || changed[0].Stricter || lastTurn(entries).Status != StatusDone {
+		t.Errorf("changes %+v, turn %+v", changed, lastTurn(entries))
+	}
+	// From here on the mode is known, and a looser one is refused as ever.
+	s.m.Mode(id, "ask")
+	s.m.mu.Lock()
+	defer s.m.mu.Unlock()
+	if why := s.m.changeRefusal(s.m.threads[id], AgentOpenCode, "accept-all", "go on", false, false); why != changeLooser {
+		t.Errorf("a looser mode: %q", why)
 	}
 }
 

@@ -365,9 +365,9 @@ func (m *Manager) changeRefusal(t *thread, to, mode, text string, between, switc
 		return m.agentGone(to)
 	case t.state.Lead != "" && !switching && m.leadBusy(t):
 		return changeAsHelper
-	case TakeoverMode(from, was, to) == "":
+	case was != "" && TakeoverMode(from, was, to) == "":
 		return changeNoMode
-	case !slices.Contains(agentModes[to], mode) || !NoLooser(from, was, to, mode):
+	case !slices.Contains(agentModes[to], mode) || was != "" && !NoLooser(from, was, to, mode):
 		return changeLooser
 	case t.state.Rules != nil && !t.state.Rules.allows(to):
 		return changeTeam
@@ -381,7 +381,7 @@ func (m *Manager) changeRefusal(t *thread, to, mode, text string, between, switc
 // given the handover first. The thread notes the change, with what the new agent receives. Called with the lock held,
 // once changeRefusal said yes.
 func (m *Manager) changeAgent(t *thread, to, mode string) {
-	from := agentOf(t)
+	from, was := agentOf(t), t.measure()
 	h := m.handover(t)
 	// Two texts: the agent's names files of this computer and the helpers, which the thread's entry never does.
 	text := t.masker.Text(h.Text(from))
@@ -400,7 +400,7 @@ func (m *Manager) changeAgent(t *thread, to, mode string) {
 	t.points = points{Repo: t.points.Repo}
 	m.savePoints(t)
 	m.emit(t, Entry{Kind: KindAgent, At: stamp(m.opts.Now()), Was: from, Agent: to, Mode: mode,
-		Stricter: mode != t.measure(), Text: cut(text, MaxText), Hand: &HandParts{Request: cut(t.masker.Text(h.Request), MaxHandRequest),
+		Stricter: was != "" && mode != was, Text: cut(text, MaxText), Hand: &HandParts{Request: cut(t.masker.Text(h.Request), MaxHandRequest),
 			Plan: cut(t.masker.Text(h.Plan), MaxHandPlan), Reply: cut(t.masker.Text(h.Reply), MaxHandReply), Branch: h.Branch,
 			Latest: cut(t.masker.Text(h.Latest), MaxHandLatest), ByLead: h.ByLead, LatestByLead: h.LatestByLead,
 			Images: h.Images, Files: h.Files, Passed: len(h.Passed), Helpers: len(h.Helpers)}})
@@ -428,8 +428,10 @@ func (m *Manager) changeAt(t *thread, msg message) string {
 	return ""
 }
 
-// measure is the mode a change of agent is measured against: the thread's as last known, else its last message's, else
-// the strictest. Called with the lock held.
+// measure is the mode a change of agent is measured against: the thread's as last known, else its last message's. "" when
+// neither is there: a thread with no turn since mima 0.1.37, which was the first to keep its mode, and whose messages the
+// room stored. The server knows its mode and refused a looser one before it sent the change, so its word is taken, as for
+// any message. Called with the lock held.
 func (t *thread) measure() string {
 	if t.state.Mode != "" {
 		return t.state.Mode
@@ -439,7 +441,7 @@ func (t *thread) measure() string {
 			return e.Mode
 		}
 	}
-	return cmp.Or(t.mode, "plan")
+	return t.mode
 }
 
 // SawAgents keeps what the machine last said of its agents (decision 0079): a change of agent is refused to one it
