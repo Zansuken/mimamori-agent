@@ -60,14 +60,22 @@ func partsOf(text string) (parted, bool) {
 	if cut.broken || len(cut.inner) > 0 {
 		return p, false
 	}
+	var bodies []span
 	for _, one := range cut.steps {
+		named := slices.ContainsFunc(one.words, func(w word) bool { return !w.target && p.raw(w) != "{" && p.raw(w) != "}" })
 		for _, body := range one.bodies {
 			// Bash and the cutter must agree on where each text ends: a plain end word, and the text on the next line.
-			if !plainMark.MatchString(string(p.runes[body.mark[0]:body.mark[1]])) ||
+			// A text given to no program may be no text at all: `((1<<2))` shifts a number.
+			if !named || !plainMark.MatchString(string(p.runes[body.mark[0]:body.mark[1]])) ||
 				strings.Count(string(p.runes[body.mark[1]:body.from]), "\n") != 1 {
 				return p, false
 			}
+			bodies = append(bodies, body)
 		}
+	}
+	if outside := p.blank(bodies); strings.Contains(outside, "((") || strings.Contains(outside, "$[") {
+		// Arithmetic, where `<<` is a shift and starts no text.
+		return p, false
 	}
 	for _, one := range cut.steps {
 		var words []word

@@ -155,6 +155,19 @@ func TestDataThatMayRunIsStillJudged(t *testing.T) {
 		"cat > x <<'EO'F\nx\nEOF\ncat " + creds,
 		"cat > x <<'EOF'\nx\nEOF\ncat \"" + creds + "\" <<'EOF'\nEOF",
 		"echo '<<EOF' && cat " + creds + "\nEOF",
+		// A `<<` that is no here-document: a shift, in arithmetic.
+		"((1<<2 )) ; echo ok\ncat " + creds + "\n2",
+		"((x=1<<2))\ncat " + creds + "\n2",
+		"echo $[1<<2]\ncat " + creds + "\n2]",
+		"echo $((1<<2))\ncat " + creds + "\n2",
+		"true; ((1<<2)) && echo ok\ncat " + creds + "\n2",
+		"for ((i=1<<2; i<0; i++)); do :; done\ncat " + creds + "\n2",
+		"let 'x=1<<2'\ncat " + creds,
+		"declare -i x=1<<2\ncat " + creds + "\n2",
+		"[[ 1<<2 ]]\ncat " + creds + "\n2",
+		"0<<EOF\ncat " + creds + "\nEOF",
+		"<<EOF\ncat " + creds + "\nEOF",
+		"{ <<EOF\ncat " + creds + "\nEOF\n}",
 		// An end word Bash reads otherwise than as it is written.
 		"cat > x <<\"A\\\"B\"\nx\nA\"B\ncat " + creds + " # \"\n",
 		"cat > x <<'A'\"B\"\nx\nAB\ncat " + creds + "\n",
@@ -229,6 +242,7 @@ func TestDataThatMayRunIsStillJudged(t *testing.T) {
 	// From the worktree, two folders up is the closed one.
 	for _, text := range []string{
 		"cat >> ../../credentials.json <<'EOF'\nx\nEOF",
+		"((1<<2 ))\ncat ../../credentials.json\n2",
 		"cat > x <<'EOF'\nx\nEOF\ncd ../.. && cat credentials.json",
 		"cat > x <<'EOF'\nx\nEOF\ncat ../bbbbbbbb/secret.txt",
 		"cd web && cat > x <<'EOF'\nx\nEOF\ncat ../../../credentials.json",
