@@ -2,7 +2,7 @@
 
 What each `mima` release changes in what leaves the machine, and how it behaves.
 
-## 0.1.36
+## 0.1.36 (2026-12-29)
 
 - **The closed-folder guard no longer refuses text that nothing runs (MIM-222, decision 0121).** On Linux and macOS, a
   driven agent may write a file with a here-document (`cat > a.ts <<'EOF'`) whose text names `~/.mimamori`, the home
