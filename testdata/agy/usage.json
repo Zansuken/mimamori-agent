@@ -1,0 +1,35 @@
+{
+  "conversation_id": "",
+  "status": "SUCCESS",
+  "response": "Account quota usage (recorded copy, values made up)",
+  "duration_seconds": 0,
+  "num_turns": 0,
+  "usage": {
+    "input_tokens": 0,
+    "output_tokens": 0,
+    "thinking_tokens": 0,
+    "cache_read_tokens": 0,
+    "total_tokens": 0
+  },
+  "command": {
+    "name": "usage",
+    "data": {
+      "description": "Account quota usage",
+      "groups": [
+        {
+          "name": "Gemini Models",
+          "description": "Limits shared by these models",
+          "buckets": [
+            {
+              "id": "gemini-weekly",
+              "name": "Weekly Limit Remaining",
+              "window": "weekly",
+              "remaining_fraction": 0.75,
+              "reset_time": "2026-12-31T09:00:00Z"
+            }
+          ]
+        }
+      ]
+    }
+  }
+}
