@@ -227,6 +227,10 @@ func (m *Manager) Mode(id, mode string) {
 		m.unwatch(t)
 	}
 	if !t.busy {
+		if ValidMode(mode) && t.state.Mode != mode {
+			t.state.Mode = mode
+			m.save(t)
+		}
 		return
 	}
 	if t.state.Rules.refusal(t.state.Agent, mode) != "" {

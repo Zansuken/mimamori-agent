@@ -1,0 +1,604 @@
+{
+	"cases": [
+		{
+			"from": "claude-code",
+			"mode": "plan",
+			"to": "codex",
+			"takeover": null
+		},
+		{
+			"from": "claude-code",
+			"mode": "plan",
+			"to": "antigravity",
+			"takeover": null
+		},
+		{
+			"from": "claude-code",
+			"mode": "plan",
+			"to": "pi",
+			"takeover": null
+		},
+		{
+			"from": "claude-code",
+			"mode": "plan",
+			"to": "opencode",
+			"takeover": "plan"
+		},
+		{
+			"from": "claude-code",
+			"mode": "plan",
+			"to": "grok",
+			"takeover": "plan"
+		},
+		{
+			"from": "claude-code",
+			"mode": "ask",
+			"to": "codex",
+			"takeover": "ask"
+		},
+		{
+			"from": "claude-code",
+			"mode": "ask",
+			"to": "antigravity",
+			"takeover": null
+		},
+		{
+			"from": "claude-code",
+			"mode": "ask",
+			"to": "pi",
+			"takeover": "ask"
+		},
+		{
+			"from": "claude-code",
+			"mode": "ask",
+			"to": "opencode",
+			"takeover": "ask"
+		},
+		{
+			"from": "claude-code",
+			"mode": "ask",
+			"to": "grok",
+			"takeover": "ask"
+		},
+		{
+			"from": "claude-code",
+			"mode": "accept-edits",
+			"to": "codex",
+			"takeover": "ask"
+		},
+		{
+			"from": "claude-code",
+			"mode": "accept-edits",
+			"to": "antigravity",
+			"takeover": "accept-edits"
+		},
+		{
+			"from": "claude-code",
+			"mode": "accept-edits",
+			"to": "pi",
+			"takeover": "accept-edits"
+		},
+		{
+			"from": "claude-code",
+			"mode": "accept-edits",
+			"to": "opencode",
+			"takeover": "accept-edits"
+		},
+		{
+			"from": "claude-code",
+			"mode": "accept-edits",
+			"to": "grok",
+			"takeover": "accept-edits"
+		},
+		{
+			"from": "claude-code",
+			"mode": "accept-all",
+			"to": "codex",
+			"takeover": "accept-all"
+		},
+		{
+			"from": "claude-code",
+			"mode": "accept-all",
+			"to": "antigravity",
+			"takeover": "accept-edits"
+		},
+		{
+			"from": "claude-code",
+			"mode": "accept-all",
+			"to": "pi",
+			"takeover": "accept-all"
+		},
+		{
+			"from": "claude-code",
+			"mode": "accept-all",
+			"to": "opencode",
+			"takeover": "accept-all"
+		},
+		{
+			"from": "claude-code",
+			"mode": "accept-all",
+			"to": "grok",
+			"takeover": "accept-all"
+		},
+		{
+			"from": "codex",
+			"mode": "ask",
+			"to": "claude-code",
+			"takeover": "ask"
+		},
+		{
+			"from": "codex",
+			"mode": "ask",
+			"to": "antigravity",
+			"takeover": null
+		},
+		{
+			"from": "codex",
+			"mode": "ask",
+			"to": "pi",
+			"takeover": "ask"
+		},
+		{
+			"from": "codex",
+			"mode": "ask",
+			"to": "opencode",
+			"takeover": "ask"
+		},
+		{
+			"from": "codex",
+			"mode": "ask",
+			"to": "grok",
+			"takeover": "ask"
+		},
+		{
+			"from": "codex",
+			"mode": "accept-edits",
+			"to": "claude-code",
+			"takeover": "accept-all"
+		},
+		{
+			"from": "codex",
+			"mode": "accept-edits",
+			"to": "antigravity",
+			"takeover": "accept-edits"
+		},
+		{
+			"from": "codex",
+			"mode": "accept-edits",
+			"to": "pi",
+			"takeover": "accept-all"
+		},
+		{
+			"from": "codex",
+			"mode": "accept-edits",
+			"to": "opencode",
+			"takeover": "accept-all"
+		},
+		{
+			"from": "codex",
+			"mode": "accept-edits",
+			"to": "grok",
+			"takeover": "accept-all"
+		},
+		{
+			"from": "codex",
+			"mode": "accept-all",
+			"to": "claude-code",
+			"takeover": "accept-all"
+		},
+		{
+			"from": "codex",
+			"mode": "accept-all",
+			"to": "antigravity",
+			"takeover": "accept-edits"
+		},
+		{
+			"from": "codex",
+			"mode": "accept-all",
+			"to": "pi",
+			"takeover": "accept-all"
+		},
+		{
+			"from": "codex",
+			"mode": "accept-all",
+			"to": "opencode",
+			"takeover": "accept-all"
+		},
+		{
+			"from": "codex",
+			"mode": "accept-all",
+			"to": "grok",
+			"takeover": "accept-all"
+		},
+		{
+			"from": "antigravity",
+			"mode": "plan",
+			"to": "claude-code",
+			"takeover": "accept-edits"
+		},
+		{
+			"from": "antigravity",
+			"mode": "plan",
+			"to": "codex",
+			"takeover": "ask"
+		},
+		{
+			"from": "antigravity",
+			"mode": "plan",
+			"to": "pi",
+			"takeover": "accept-edits"
+		},
+		{
+			"from": "antigravity",
+			"mode": "plan",
+			"to": "opencode",
+			"takeover": "accept-edits"
+		},
+		{
+			"from": "antigravity",
+			"mode": "plan",
+			"to": "grok",
+			"takeover": "accept-edits"
+		},
+		{
+			"from": "antigravity",
+			"mode": "accept-edits",
+			"to": "claude-code",
+			"takeover": "accept-edits"
+		},
+		{
+			"from": "antigravity",
+			"mode": "accept-edits",
+			"to": "codex",
+			"takeover": "ask"
+		},
+		{
+			"from": "antigravity",
+			"mode": "accept-edits",
+			"to": "pi",
+			"takeover": "accept-edits"
+		},
+		{
+			"from": "antigravity",
+			"mode": "accept-edits",
+			"to": "opencode",
+			"takeover": "accept-edits"
+		},
+		{
+			"from": "antigravity",
+			"mode": "accept-edits",
+			"to": "grok",
+			"takeover": "accept-edits"
+		},
+		{
+			"from": "pi",
+			"mode": "ask",
+			"to": "claude-code",
+			"takeover": "ask"
+		},
+		{
+			"from": "pi",
+			"mode": "ask",
+			"to": "codex",
+			"takeover": "ask"
+		},
+		{
+			"from": "pi",
+			"mode": "ask",
+			"to": "antigravity",
+			"takeover": null
+		},
+		{
+			"from": "pi",
+			"mode": "ask",
+			"to": "opencode",
+			"takeover": "ask"
+		},
+		{
+			"from": "pi",
+			"mode": "ask",
+			"to": "grok",
+			"takeover": "ask"
+		},
+		{
+			"from": "pi",
+			"mode": "accept-edits",
+			"to": "claude-code",
+			"takeover": "accept-edits"
+		},
+		{
+			"from": "pi",
+			"mode": "accept-edits",
+			"to": "codex",
+			"takeover": "ask"
+		},
+		{
+			"from": "pi",
+			"mode": "accept-edits",
+			"to": "antigravity",
+			"takeover": "accept-edits"
+		},
+		{
+			"from": "pi",
+			"mode": "accept-edits",
+			"to": "opencode",
+			"takeover": "accept-edits"
+		},
+		{
+			"from": "pi",
+			"mode": "accept-edits",
+			"to": "grok",
+			"takeover": "accept-edits"
+		},
+		{
+			"from": "pi",
+			"mode": "accept-all",
+			"to": "claude-code",
+			"takeover": "accept-all"
+		},
+		{
+			"from": "pi",
+			"mode": "accept-all",
+			"to": "codex",
+			"takeover": "accept-all"
+		},
+		{
+			"from": "pi",
+			"mode": "accept-all",
+			"to": "antigravity",
+			"takeover": "accept-edits"
+		},
+		{
+			"from": "pi",
+			"mode": "accept-all",
+			"to": "opencode",
+			"takeover": "accept-all"
+		},
+		{
+			"from": "pi",
+			"mode": "accept-all",
+			"to": "grok",
+			"takeover": "accept-all"
+		},
+		{
+			"from": "opencode",
+			"mode": "plan",
+			"to": "claude-code",
+			"takeover": "plan"
+		},
+		{
+			"from": "opencode",
+			"mode": "plan",
+			"to": "codex",
+			"takeover": null
+		},
+		{
+			"from": "opencode",
+			"mode": "plan",
+			"to": "antigravity",
+			"takeover": null
+		},
+		{
+			"from": "opencode",
+			"mode": "plan",
+			"to": "pi",
+			"takeover": null
+		},
+		{
+			"from": "opencode",
+			"mode": "plan",
+			"to": "grok",
+			"takeover": "plan"
+		},
+		{
+			"from": "opencode",
+			"mode": "ask",
+			"to": "claude-code",
+			"takeover": "ask"
+		},
+		{
+			"from": "opencode",
+			"mode": "ask",
+			"to": "codex",
+			"takeover": "ask"
+		},
+		{
+			"from": "opencode",
+			"mode": "ask",
+			"to": "antigravity",
+			"takeover": null
+		},
+		{
+			"from": "opencode",
+			"mode": "ask",
+			"to": "pi",
+			"takeover": "ask"
+		},
+		{
+			"from": "opencode",
+			"mode": "ask",
+			"to": "grok",
+			"takeover": "ask"
+		},
+		{
+			"from": "opencode",
+			"mode": "accept-edits",
+			"to": "claude-code",
+			"takeover": "accept-edits"
+		},
+		{
+			"from": "opencode",
+			"mode": "accept-edits",
+			"to": "codex",
+			"takeover": "ask"
+		},
+		{
+			"from": "opencode",
+			"mode": "accept-edits",
+			"to": "antigravity",
+			"takeover": "accept-edits"
+		},
+		{
+			"from": "opencode",
+			"mode": "accept-edits",
+			"to": "pi",
+			"takeover": "accept-edits"
+		},
+		{
+			"from": "opencode",
+			"mode": "accept-edits",
+			"to": "grok",
+			"takeover": "accept-edits"
+		},
+		{
+			"from": "opencode",
+			"mode": "accept-all",
+			"to": "claude-code",
+			"takeover": "accept-all"
+		},
+		{
+			"from": "opencode",
+			"mode": "accept-all",
+			"to": "codex",
+			"takeover": "accept-all"
+		},
+		{
+			"from": "opencode",
+			"mode": "accept-all",
+			"to": "antigravity",
+			"takeover": "accept-edits"
+		},
+		{
+			"from": "opencode",
+			"mode": "accept-all",
+			"to": "pi",
+			"takeover": "accept-all"
+		},
+		{
+			"from": "opencode",
+			"mode": "accept-all",
+			"to": "grok",
+			"takeover": "accept-all"
+		},
+		{
+			"from": "grok",
+			"mode": "plan",
+			"to": "claude-code",
+			"takeover": "plan"
+		},
+		{
+			"from": "grok",
+			"mode": "plan",
+			"to": "codex",
+			"takeover": null
+		},
+		{
+			"from": "grok",
+			"mode": "plan",
+			"to": "antigravity",
+			"takeover": null
+		},
+		{
+			"from": "grok",
+			"mode": "plan",
+			"to": "pi",
+			"takeover": null
+		},
+		{
+			"from": "grok",
+			"mode": "plan",
+			"to": "opencode",
+			"takeover": "plan"
+		},
+		{
+			"from": "grok",
+			"mode": "ask",
+			"to": "claude-code",
+			"takeover": "ask"
+		},
+		{
+			"from": "grok",
+			"mode": "ask",
+			"to": "codex",
+			"takeover": "ask"
+		},
+		{
+			"from": "grok",
+			"mode": "ask",
+			"to": "antigravity",
+			"takeover": null
+		},
+		{
+			"from": "grok",
+			"mode": "ask",
+			"to": "pi",
+			"takeover": "ask"
+		},
+		{
+			"from": "grok",
+			"mode": "ask",
+			"to": "opencode",
+			"takeover": "ask"
+		},
+		{
+			"from": "grok",
+			"mode": "accept-edits",
+			"to": "claude-code",
+			"takeover": "accept-edits"
+		},
+		{
+			"from": "grok",
+			"mode": "accept-edits",
+			"to": "codex",
+			"takeover": "ask"
+		},
+		{
+			"from": "grok",
+			"mode": "accept-edits",
+			"to": "antigravity",
+			"takeover": "accept-edits"
+		},
+		{
+			"from": "grok",
+			"mode": "accept-edits",
+			"to": "pi",
+			"takeover": "accept-edits"
+		},
+		{
+			"from": "grok",
+			"mode": "accept-edits",
+			"to": "opencode",
+			"takeover": "accept-edits"
+		},
+		{
+			"from": "grok",
+			"mode": "accept-all",
+			"to": "claude-code",
+			"takeover": "accept-all"
+		},
+		{
+			"from": "grok",
+			"mode": "accept-all",
+			"to": "codex",
+			"takeover": "accept-all"
+		},
+		{
+			"from": "grok",
+			"mode": "accept-all",
+			"to": "antigravity",
+			"takeover": "accept-edits"
+		},
+		{
+			"from": "grok",
+			"mode": "accept-all",
+			"to": "pi",
+			"takeover": "accept-all"
+		},
+		{
+			"from": "grok",
+			"mode": "accept-all",
+			"to": "opencode",
+			"takeover": "accept-all"
+		}
+	]
+}

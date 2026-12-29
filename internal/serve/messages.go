@@ -539,17 +539,17 @@ func parseThreadCommand(kind, text string) (Command, error) {
 		"watch": v.Watch != nil, "on": v.On != nil, "until": v.Until != nil, "step": v.Step != nil, "ok": v.OK != nil,
 		"order": v.Order != nil}
 	want := map[string][]string{
-		"thread-start":  {"path", "worktree", "prompt", "model", "mode"},
-		"thread-send":   {"text", "model", "mode"},
-		"thread-stop":   {},
-		"thread-now":    {"message"},
+		"thread-start": {"path", "worktree", "prompt", "model", "mode"},
+		"thread-send":  {"text", "model", "mode"},
+		"thread-stop":  {},
+		"thread-now":   {"message"},
 		// What a restart left unsent (decision 0130): the id of the message, as thread-now's.
 		"thread-unsent-send":   {"message"},
 		"thread-unsent-remove": {"message"},
-		"thread-answer": {"approval", "approve"},
-		"thread-reply":  {"question", "answers"},
-		"thread-mode":   {"mode"},
-		"thread-ack":    {"seq"},
+		"thread-answer":        {"approval", "approve"},
+		"thread-reply":         {"question", "answers"},
+		"thread-mode":          {"mode"},
+		"thread-ack":           {"seq"},
 
 		"thread-rewind":      {"to", "files", "text", "model", "mode"},
 		"thread-rewind-undo": {"to"},
@@ -629,7 +629,7 @@ func parseThreadCommand(kind, text string) (Command, error) {
 		}
 		cmd.Ask = *v.Ask
 	}
-	if (v.Agent != nil || v.Resume != nil || v.Helper != nil) && kind != "thread-start" {
+	if (v.Agent != nil && kind != "thread-send" || v.Resume != nil || v.Helper != nil) && kind != "thread-start" {
 		return Command{}, errors.New("a field of another command")
 	}
 	if v.Always != nil && kind != "thread-answer" {
@@ -717,6 +717,13 @@ func parseThreadCommand(kind, text string) (Command, error) {
 		}
 	case "thread-send":
 		cmd.Text = *v.Text
+		// To another agent, between two turns and from its owner only (decision 0131).
+		if v.Agent != nil {
+			if !drive.ValidAgent(*v.Agent) || v.Now != nil || v.Ask != nil {
+				return Command{}, errors.New("an unknown agent, or a change of agent sent into a turn or by a lead")
+			}
+			cmd.Agent = *v.Agent
+		}
 	case "thread-ack":
 		if *v.Seq < 0 || *v.Seq > drive.MaxEntries {
 			return Command{}, errors.New("seq out of bounds")

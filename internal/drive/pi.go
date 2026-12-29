@@ -220,7 +220,8 @@ func (d pi) turn(t *thread, msg message, dir string) (string, string) {
 	}
 	// The member's own extensions load too: only ours are added. --session-id opens the thread's session in its folder,
 	// or makes it.
-	args := []string{"--mode", "rpc", "--session-id", t.id}
+	// A thread that changed to Pi has a session of its own (decision 0131).
+	args := []string{"--mode", "rpc", "--session-id", m.piSession(t)}
 	for _, extension := range extensions {
 		args = append(args, "--extension", extension)
 	}

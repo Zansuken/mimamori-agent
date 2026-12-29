@@ -915,7 +915,7 @@ func runThreadCommand(opts Options, threads *drive.Manager, command Command) boo
 		if command.Ask != "" {
 			return turns.SendAsked(command.ID, command.Thread, command.Ask, command.Text, command.Model, command.Mode)
 		}
-		turns = turns.Helping(command.Helpers).With(command.Attached)
+		turns = turns.Helping(command.Helpers).With(command.Attached).To(command.Agent)
 		if command.Now {
 			turns.SteerOnce(command.ID, command.Thread, command.Text, command.Model, command.Mode, command.Images...)
 			break

@@ -36,10 +36,17 @@ type Turns struct {
 	rules   *Rules
 	helpers bool
 	files   []File
+	agent   string
 }
 
 // At is the manager's starts and messages at a level.
 func (m *Manager) At(level string) Turns { return Turns{m: m, level: level} }
+
+// To is the same, for a message its owner sends to another agent (decision 0131): "" keeps the thread's.
+func (t Turns) To(agent string) Turns {
+	t.agent = agent
+	return t
+}
 
 // With is the same, for a message that brings these files (decision 0119).
 func (t Turns) With(files []File) Turns {

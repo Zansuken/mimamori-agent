@@ -46,7 +46,8 @@ func TestMain(m *testing.M) {
 	}) {
 		holdHere(hold)
 	}
-	if record := os.Getenv("MIMA_FAKE_CODEX"); record != "" {
+	// Codex is started as its app server: the same run may play Claude Code otherwise (handover_test.go).
+	if record := os.Getenv("MIMA_FAKE_CODEX"); record != "" && (os.Getenv("MIMA_FAKE_CLAUDE") == "" || slices.Contains(os.Args[1:], "app-server")) {
 		os.Exit(playCodex(record))
 	}
 	if record := os.Getenv("MIMA_FAKE_PI"); record != "" {
@@ -164,6 +165,7 @@ func claudeModelsAnswer() int {
 }
 
 func playClaude(dir, prompt string, stdin *bufio.Reader) int {
+	prompt = afterHandover(prompt)
 	envPath := filepath.Join(dir, ".env")
 	say := func(v string) { fmt.Println(v) }
 	switch strings.Fields(prompt + " reply")[0] {
@@ -293,6 +295,14 @@ func newSetup(t *testing.T) *setup {
 	t.Setenv("CLAUDE_CONFIG_DIR", "")
 	s.open()
 	return s
+}
+
+// afterHandover is the owner's message in what an agent that took over reads (decision 0131): the stand-ins play it.
+func afterHandover(text string) string {
+	if at := strings.LastIndex(text, handoverEnd); at >= 0 {
+		return text[at+len(handoverEnd):]
+	}
+	return text
 }
 
 func (s *setup) open() {

@@ -26,6 +26,22 @@ What each `mima` release changes in what leaves the machine, and how it behaves.
     default project record, logs); it runs no model and starts no conversation.
   - Seen with `agy` 1.6.5 against the real account, once, with a full allowance: no real limit has been seen.
 
+- **A thread can change agent between two turns (MIM-148, decision 0131).** A `thread-send` may name another agent:
+  `mima` hands the thread over in one place (`changeAgent`, which MIM-246's switch at a usage limit will call), then runs
+  the message there. The new agent starts a conversation of its own, in the same folder and on the same branch (a new
+  Claude Code or Pi session gets a new id; going back to an earlier agent never resumes its old conversation), and reads
+  first a short handover put together with no AI from the thread's masked entries: the request, the last plan, the
+  previous agent's last reply and the state of the branch. Never a tool's input or output, nor what going back took
+  away; images and files are counted, never passed on. The thread gets an `agent` entry with what was received.
+  - Refused, with the reason under the message, and nothing changed: during a turn, an agent this `mima` can't drive,
+    one the team doesn't allow, a mode that lets the new agent do more without asking than the thread's did (Codex's
+    Accept edits runs commands, Antigravity's Plan edits), an agent with no mode as strict, and an agent that can't lead
+    for a lead with open helpers.
+  - Waiting messages go to the new agent in order, the handover before the first. Going back to a message from before
+    the change is refused: the places to go back to are forgotten at the change.
+  - The thread's mode is kept on the machine as its owner last set it, to measure the change by.
+  - Nothing new leaves the machine: the handover is thread content, kept as the thread (0065).
+
 - **OpenCode's usage limit is recognized, and the thread can resume at its reset (MIM-249, decision 0115).** When an
   OpenCode thread meets the limit of its own Go plan or its free tier, the turn now ends, and its owner sees that the
   limit is reached and, when OpenCode's provider said it, when it resets, as for Claude Code and Codex. "Resume at reset"

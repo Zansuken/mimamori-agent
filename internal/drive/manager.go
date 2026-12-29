@@ -167,6 +167,11 @@ type state struct {
 	Parked   []parked     `json:"parked,omitempty"`
 	LimitOut *limitReport `json:"limitOut,omitempty"`
 	LimitRev int          `json:"limitRev,omitempty"`
+	// Handover is what the agent it changed to is given before its first message, until a turn of it ended well
+	// (handover.go, decision 0131).
+	Handover string `json:"handover,omitempty"`
+	// Mode is the thread's mode as its owner last set it, the measure of a change of agent (decision 0131).
+	Mode string `json:"mode,omitempty"`
 	// Waiting is the queue as the file last held it (waiting.go, decision 0130): a daemon that starts moves it to Unsent,
 	// the owner's messages that were not run and are run by no one until their owner says so.
 	Waiting []parked `json:"waiting,omitempty"`
@@ -637,6 +642,21 @@ func (at Turns) sendLocked(command, id string, msg message) {
 		return
 	}
 	msg.command, msg.level, msg.helpers = command, at.level, at.helpers
+	// To another agent (decision 0131): handed over before anything else, or refused with its reason under the message.
+	if at.agent != "" && at.agent != agentOf(t) {
+		// Judged under the rules that came with it, the latest.
+		m.rule(t, at.rules)
+		if why := m.changeRefusal(t, at.agent, msg.mode); why != "" {
+			m.opts.Log("thread %s: the agent didn't change", id)
+			t.take(command)
+			m.emit(t, m.promptEntry(t, msg))
+			m.emit(t, turnEntry(m.opts.Now(), StatusFailed, why))
+			m.save(t)
+			return
+		}
+		m.opts.Log("thread %s: changes agent", id)
+		m.changeAgent(t, at.agent, msg.mode)
+	}
 	// Its owner writes: what its helpers did may start a turn again.
 	t.wakeAt, t.wakeWait, t.wakeClaim = time.Time{}, 0, nil
 	if t.state.Held {
@@ -845,6 +865,7 @@ func (m *Manager) Ack(id string, seq int) {
 func (m *Manager) begin(t *thread, msg message) {
 	t.busy = true
 	t.mode, t.picked, t.turnModel, t.turnLevel = msg.mode, "", msg.model, msg.level
+	t.state.Mode = msg.mode
 	t.rewinding = t.willRewind(msg)
 	t.stopping = false
 	t.state.Running = true
@@ -897,6 +918,10 @@ func (m *Manager) run(t *thread, msg message) {
 			status, failure = StatusFailed, m.barredWords(t)
 		}
 		m.settleSent(t)
+		// The agent it changed to has its conversation now: the handover was read (decision 0131).
+		if status == StatusDone {
+			t.state.Handover = ""
+		}
 		// Written already when the process went on past it and then ended well.
 		written := t.over && status == StatusDone
 		t.over = false
@@ -1002,6 +1027,10 @@ func (m *Manager) turn(t *thread, msg message) (string, string) {
 	msg.mode = t.mode
 	seq := t.state.Next
 	m.emit(t, m.promptEntry(t, msg))
+	// The agent it changed to reads the handover first (decision 0131): not in the prompt the thread shows.
+	if t.state.Handover != "" {
+		msg.text = t.state.Handover + handoverEnd + msg.text
+	}
 	st = t.state
 	m.mu.Unlock()
 	if st.Lost {

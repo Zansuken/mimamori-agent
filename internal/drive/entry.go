@@ -72,6 +72,8 @@ const (
 	KindContinued = "continued"
 	// The thread went back to an earlier point, or undid it (decision 0116).
 	KindRewind = "rewind"
+	// The thread moved to another agent, with what that agent received (decision 0131).
+	KindAgent = "agent"
 
 	AnswerApproved  = "approved"
 	AnswerDenied    = "denied"
@@ -189,6 +191,22 @@ type Entry struct {
 	To    int
 	Files string
 	Undo  bool
+	// Was and Agent are a change of agent's: from which, to which; Stricter says Mode is stricter than the thread's was,
+	// and Hand is what the handover held, Text its whole text (decision 0131).
+	Was      string
+	Agent    string
+	Stricter bool
+	Hand     *HandParts
+}
+
+// HandParts are the parts of a handover, each masked, as the thread shows them.
+type HandParts struct {
+	Request string `json:"request,omitempty"`
+	Plan    string `json:"plan,omitempty"`
+	Reply   string `json:"reply,omitempty"`
+	Branch  string `json:"branch,omitempty"`
+	Images  int    `json:"images,omitempty"`
+	Files   int    `json:"files,omitempty"`
 }
 
 // MarshalJSON writes the entry's own fields only.
@@ -292,6 +310,17 @@ func (e Entry) MarshalJSON() ([]byte, error) {
 			Undo  bool    `json:"undo,omitempty"`
 			Error *string `json:"error,omitempty"`
 		}{e.Kind, e.At, e.To, e.Files, e.Undo, e.Error})
+	case KindAgent:
+		return json.Marshal(struct {
+			Kind     string     `json:"kind"`
+			At       string     `json:"at"`
+			Was      string     `json:"was"`
+			Agent    string     `json:"agent"`
+			Mode     string     `json:"mode"`
+			Stricter bool       `json:"stricter,omitempty"`
+			Text     string     `json:"text"`
+			Hand     *HandParts `json:"handover"`
+		}{e.Kind, e.At, e.Was, e.Agent, e.Mode, e.Stricter, e.Text, e.Hand})
 	case KindContinued:
 		return json.Marshal(struct {
 			Kind string `json:"kind"`
@@ -334,6 +363,10 @@ func (e *Entry) UnmarshalJSON(raw []byte) error {
 		To        int             `json:"to"`
 		Files     string          `json:"files"`
 		Undo      bool            `json:"undo"`
+		Was       string          `json:"was"`
+		Agent     string          `json:"agent"`
+		Stricter  bool            `json:"stricter"`
+		Hand      *HandParts      `json:"handover"`
 	}
 	if err := json.Unmarshal(raw, &v); err != nil {
 		return err
@@ -342,7 +375,7 @@ func (e *Entry) UnmarshalJSON(raw []byte) error {
 		From: v.From, Sent: v.Sent, Message: v.Message, Resume: v.Resume, ID: v.ID, Name: v.Name,
 		Summary: v.Summary, Input: v.Input, Output: v.Output, Request: v.Request, Cut: v.Cut, Reason: v.Reason,
 		Always: v.Always, Answer: v.Answer, Questions: v.Questions, Answers: v.Answers, Status: v.Status,
-		Back: v.Back, To: v.To, Files: v.Files, Undo: v.Undo}
+		Back: v.Back, To: v.To, Files: v.Files, Undo: v.Undo, Was: v.Was, Agent: v.Agent, Stricter: v.Stricter, Hand: v.Hand}
 	switch {
 	case v.Kind == KindToolResult:
 		return json.Unmarshal(v.Error, &e.IsError)

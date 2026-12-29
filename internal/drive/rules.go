@@ -86,6 +86,11 @@ func (r *Rules) refusal(agent, mode string) string {
 }
 
 // lowered is mode under the rules: itself when nothing lower exists for the agent, which then runs no turn anyway.
+// allows says the team lets agent run at all (decision 0112).
+func (r *Rules) allows(agent string) bool {
+	return r == nil || len(r.Agents) == 0 || slices.Contains(r.Agents, agent)
+}
+
 func (r *Rules) lowered(agent, mode string) string {
 	if runs, allowed := r.Judge(agent, mode); allowed {
 		return runs
