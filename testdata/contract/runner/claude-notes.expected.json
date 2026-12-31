@@ -4,8 +4,7 @@
 	"notes": [
 		{
 			"project": "prj_8c1d2e3f4a5b",
-			"line": "Never touch the generated files in src/api.",
-			"text": "They are written over by the build.\n\nChange the schema."
+			"line": "Never touch the generated files in src/api."
 		},
 		{
 			"project": "prj_other",

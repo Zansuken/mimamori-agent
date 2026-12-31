@@ -36,7 +36,7 @@ func TestParseClaudeNotesCommands(t *testing.T) {
 func TestClaudeNotesAnswersMatchTheContract(t *testing.T) {
 	for name, message := range map[string]ClaudeNotesListed{
 		"claude-notes": {Type: "claude-notes", Command: commandUUID, Left: 2, Notes: []drive.ClaudeNote{
-			{Project: "prj_8c1d2e3f4a5b", Line: "Never touch the generated files in src/api.", Text: "They are written over by the build.\n\nChange the schema."},
+			{Project: "prj_8c1d2e3f4a5b", Line: "Never touch the generated files in src/api."},
 			{Project: "prj_other", Line: "Explain a bug before you fix it."},
 		}},
 		"claude-notes-none": {Type: "claude-notes", Command: commandUUID, Notes: []drive.ClaudeNote{}},
@@ -51,7 +51,7 @@ func TestClaudeNotesAnswersMatchTheContract(t *testing.T) {
 		}
 		var a, b any
 		if json.Unmarshal(got, &a) != nil || json.Unmarshal(raw, &b) != nil || !reflect.DeepEqual(a, b) {
-			t.Errorf("%s: %s", name, got)
+			t.Errorf("%s: contract mismatch", name)
 		}
 	}
 }
@@ -62,7 +62,7 @@ func TestALookOutOfTimeIsNoAnswer(t *testing.T) {
 	cancel()
 	home := t.TempDir()
 	if answer := answerClaudeNotes(ctx, Options{Home: home}, &drive.Manager{}, Command{ID: commandUUID}); answer != nil {
-		t.Errorf("%+v", answer)
+		t.Error("unexpected answer")
 	}
 }
 
@@ -92,7 +92,7 @@ func TestClaudeNotesAreListedOverTheChannel(t *testing.T) {
 				t.Fatal(err)
 			}
 		}
-		if err := os.WriteFile(path, []byte(words+"\n"), 0o600); err != nil {
+		if err := os.WriteFile(path, []byte(words+"\nBODY-MARKER\n"), 0o600); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -124,13 +124,16 @@ func TestClaudeNotesAreListedOverTheChannel(t *testing.T) {
 		t.Errorf("%d messages", len(conn.wrote()))
 	}
 	for _, line := range append(logs, conn.wrote()...) {
+		if strings.Contains(line, "BODY-MARKER") {
+			t.Error("a note body left the reader")
+		}
 		if strings.Contains(line, "UNLINKED") {
 			t.Error("a note of an unlinked project left")
 		}
 	}
 	for _, line := range logs {
 		if strings.Contains(line, "PRIVATE") || strings.Contains(line, "code/api") {
-			t.Errorf("logged %q", line)
+			t.Error("private content logged")
 		}
 	}
 }

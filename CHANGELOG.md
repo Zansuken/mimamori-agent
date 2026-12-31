@@ -24,8 +24,8 @@ What each `mima` release changes in what leaves the machine, and how it behaves.
   environment and settings: no file of the member or of the project changes, and an agent started in a terminal keeps its
   memory. A Claude Code too old to know the setting runs as before.
 - **A member can bring Claude Code's own notes into their memory (MIM-254, decision 0133).**
-  - New on the wire, only when the machine's owner opens the list: each note's line (500 characters at most), its text
-    (1,000) and its project, masked, 100 at most, and how many are not listed. For linked projects only. Never a path, a file
+  - New on the wire, only when the machine's owner opens the list: each note's masked line (500 characters at most)
+    and its project, up to 100 notes, and how many are not listed. For linked projects only. Never a path, a file
     name or a folder: a note that names a place on the machine is counted, not sent.
   - `mima` only reads those files: regular ones, of 64 kB at most, following no link. When it can't tell for sure which
     folder is a project's, it says that there are none. Nothing of a note is logged.

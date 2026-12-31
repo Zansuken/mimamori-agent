@@ -93,14 +93,13 @@ func TestClaudeCodesNotesAreListed(t *testing.T) {
 	before := filesUnder(t, n.home)
 	got, left := n.list()
 	want := []ClaudeNote{
-		{"p1", "Never touch the generated files in src/api.", "The files in src/api are generated.\n\nWhy: They are written over.\nHow to apply: Change the schema. See and the docs."},
-		{"p1", "Deploys go out on Mondays", ""},
-		{"p1", "Search — the search waits 300 ms", "The search uses a 300 ms delay since June."},
-		{"p1", "Staging was down on 12 December.", ""},
+		{"p1", "Never touch the generated files in src/api."},
+		{"p1", "Deploys go out on Mondays"},
+		{"p1", "Search — the search waits 300 ms"},
+		{"p1", "Staging was down on 12 December."},
 	}
 	if left != 0 || !slices.Equal(got, want) {
-		raw, _ := json.MarshalIndent(got, "", " ")
-		t.Errorf("left %d, listed %s", left, raw)
+		t.Errorf("unexpected list: %d listed, %d left", len(got), left)
 	}
 	after := filesUnder(t, n.home)
 	if len(after) != len(before) {
@@ -251,7 +250,7 @@ func TestTheFolderClaudeCodeKeepsNotesIn(t *testing.T) {
 				want = "p1:The one."
 			}
 			if noteLines(got) != want || left != 0 {
-				t.Errorf("listed %q, left %d", noteLines(got), left)
+				t.Errorf("listed %d, left %d", len(got), left)
 			}
 		})
 	}
@@ -268,7 +267,7 @@ func TestAProjectsOwnNotesFolder(t *testing.T) {
 	_ = os.MkdirAll(sub, 0o700)
 	for _, dir := range []string{n.folder, sub} {
 		if got, _ := n.list(dir); noteLines(got) != "p1:The one." {
-			t.Errorf("listed %q", noteLines(got))
+			t.Errorf("listed %d", len(got))
 		}
 	}
 	// Two projects that name one folder: whose a note is can't be told.
@@ -276,7 +275,7 @@ func TestAProjectsOwnNotesFolder(t *testing.T) {
 	repositoryAt(t, other)
 	n.write(filepath.Join(other, ".claude"), "settings.local.json", `{"autoMemoryDirectory":"~/notes/api"}`)
 	if got, _ := n.list(n.folder, other); len(got) != 0 {
-		t.Errorf("listed %q", noteLines(got))
+		t.Errorf("listed %d", len(got))
 	}
 }
 
@@ -311,7 +310,7 @@ func TestAProjectNeverChoosesTheFolder(t *testing.T) {
 			n.write(filepath.Join(n.home, "Private"), "diary.md", "Not a note.")
 			make(n)
 			if got, left := n.list(); len(got) != 0 || left != 0 {
-				t.Errorf("listed %q, left %d", noteLines(got), left)
+				t.Errorf("listed %d, left %d", len(got), left)
 			}
 		})
 	}
@@ -324,11 +323,11 @@ func TestTheConfigurationFolderIsTheOneOfTheEnvironment(t *testing.T) {
 	n.write(filepath.Join(elsewhere, "projects", claudeEncoded(resolve(n.folder)), "memory"), "one.md", "The one.")
 	t.Setenv("CLAUDE_CONFIG_DIR", elsewhere)
 	if got, _ := n.list(); noteLines(got) != "p1:The one." {
-		t.Errorf("listed %q", noteLines(got))
+		t.Errorf("listed %d", len(got))
 	}
 	t.Setenv("CLAUDE_CODE_PROJECT_DIR_NAME", "work")
 	if got, _ := n.list(); len(got) != 0 {
-		t.Errorf("one folder for all projects: listed %q", noteLines(got))
+		t.Errorf("one folder for all projects: listed %d", len(got))
 	}
 }
 
@@ -340,7 +339,7 @@ func TestTwoFoldersOfOneRepositoryListItsNotesOnce(t *testing.T) {
 	n.write(n.kept(n.folder), "one.md", "The one.")
 	n.write(n.kept(other), "two.md", "The other.")
 	if got, _ := n.list(sub, n.folder, other); noteLines(got) != "p2:The one.|p3:The other." {
-		t.Errorf("listed %q", noteLines(got))
+		t.Errorf("listed %d", len(got))
 	}
 }
 
@@ -374,7 +373,7 @@ func TestNoLinkIsFollowedOutOfTheNotes(t *testing.T) {
 	t.Cleanup(func() { afterLook = func(string) {} })
 	got, left := n.list()
 	if noteLines(got) != "p1:A real one." || left != 6 {
-		t.Errorf("listed %q, left %d", noteLines(got), left)
+		t.Errorf("listed %d, left %d", len(got), left)
 	}
 }
 
@@ -400,7 +399,7 @@ func TestAFolderSwappedForALinkHoldsNoNote(t *testing.T) {
 			}
 			t.Cleanup(func() { afterLook = func(string) {} })
 			if got, left := n.list(); !swapped || len(got) != 0 || left != 0 {
-				t.Errorf("swapped %v, listed %q, left %d", swapped, noteLines(got), left)
+				t.Errorf("swapped %v, listed %d, left %d", swapped, len(got), left)
 			}
 		})
 	}
@@ -419,7 +418,7 @@ func TestAFolderThatIsALinkHoldsNoNote(t *testing.T) {
 				link(t, filepath.Dir(other), filepath.Dir(folder))
 			}
 			if got, left := n.list(); len(got) != 0 || left != 0 {
-				t.Errorf("listed %q, left %d", noteLines(got), left)
+				t.Errorf("listed %d, left %d", len(got), left)
 			}
 		})
 	}
@@ -452,35 +451,30 @@ func TestWhatOfANoteLeaves(t *testing.T) {
 	l := leaving{private: []string{home}, files: []string{"feedback_tests.md"}}
 	token := strings.Repeat("a1B2", 9)
 	key := "sk-ant-api03-abcdefghijklmnopqrstuvwxyz0123456789"
-	for _, c := range []struct{ name, line, text, wantLine, wantText string }{
-		{"plain", "Small pull requests.", "Small pull requests.\n", "Small pull requests.", ""},
-		{"in the project", "Never edit src/api/v1.", "", "Never edit src/api/v1.", ""},
-		{"marks", "## **Always** [test](feedback_x.md) first [[x]]", "", "Always test first", ""},
-		{"a secret", "The key is " + key, "Use " + key + " there.", "The key is [masked]", "Use [masked] there."},
-		{"hidden", "Answer in French.\u200b\u202e\U000E0041", "Really\u2060.", "Answer in French.", "Really."},
-		{"emoji", "Tick ✔️ it.", "", "Tick ✔️ it.", ""},
-		{"a place in the line", "Notes are in /home/someone/notes.", "Fine.", "", ""},
-		{"a hidden place", "Notes are in /ho\u200bme/some\u200bone/notes.", "", "", ""},
-		{"this home", "Look in " + strings.ToUpper(filepath.ToSlash(home)) + " first.", "", "", ""},
-		{"a windows place", `Notes are in C:\Users\someone.`, "", "", ""},
-		{"a file of the folder", "See Feedback_Tests.md.", "", "", ""},
-		{"a place in the text", "Fine.", "One.\nIn ~/private/x.\nIn feedback_tests.md.\nTwo.", "Fine.", "One.\nTwo."},
-		{"long", strings.Repeat("é", 600), strings.Repeat("a\n", 700), strings.Repeat("é", 499) + "…", ""},
-		{"nothing", " \u200b ", "Text.", "", ""},
-		{"a secret in pieces", "Use g\u200bhp_" + token + ".", "It is gh**p_" + token + "**.\nOr [gh](x)p_" + token, "Use [masked].", "It is [masked].\nOr [masked]"},
-		{"a link in a link", "See [see [x] this](secret-folder/plan.txt).", "[a](b(c).txt) and [d [e [f]]](g/h.txt)", "See see [x] this.", "a and [d [e [f]]]"},
-		{"an address apart", "Fine.", "[ref]: other-folder/file.txt\nTwo.", "Fine.", "Two."},
-		{"a file's address", "It is at file:///data.", "", "", ""},
-		{"a file of the folder, without its end", "See feedback_tests first.", "", "", ""},
+	for _, c := range []struct{ name, line, wantLine string }{
+		{"plain", "Small pull requests.", "Small pull requests."},
+		{"in the project", "Never edit src/api/v1.", "Never edit src/api/v1."},
+		{"marks", "## **Always** [test](feedback_x.md) first [[x]]", "Always test first"},
+		{"a secret", "The key is " + key, "The key is [masked]"},
+		{"hidden", "Answer in French.\u200b\u202e\U000E0041", "Answer in French."},
+		{"emoji", "Tick ✔️ it.", "Tick ✔️ it."},
+		{"a place in the line", "Notes are in /home/someone/notes.", ""},
+		{"a hidden place", "Notes are in /ho\u200bme/some\u200bone/notes.", ""},
+		{"this home", "Look in " + strings.ToUpper(filepath.ToSlash(home)) + " first.", ""},
+		{"a windows place", `Notes are in C:\Users\someone.`, ""},
+		{"a file of the folder", "See Feedback_Tests.md.", ""},
+		{"long", strings.Repeat("é", 600), strings.Repeat("é", 499) + "…"},
+		{"nothing", " \u200b ", ""},
+		{"a secret in pieces", "Use g\u200bhp_" + token + ".", "Use [masked]."},
+		{"a link in a link", "See [see [x] this](secret-folder/plan.txt).", "See see [x] this."},
+		{"a file's address", "It is at file:///data.", ""},
+		{"a file of the folder, without its end", "See feedback_tests first.", ""},
 	} {
-		got, ok := l.note(c.line, c.text)
+		got, ok := l.note(c.line)
 		if ok != (c.wantLine != "") || got.Line != c.wantLine {
-			t.Errorf("%s: %t, line %q", c.name, ok, got.Line)
+			t.Errorf("%s: unexpected line or visibility", c.name)
 		}
-		if ok && c.name != "long" && got.Text != c.wantText {
-			t.Errorf("%s: text %q", c.name, got.Text)
-		}
-		if Length(got.Line) > maxClaudeNoteLine || Length(got.Text) > maxClaudeNoteText {
+		if Length(got.Line) > maxClaudeNoteLine {
 			t.Errorf("%s: too long", c.name)
 		}
 	}
@@ -498,7 +492,7 @@ func TestTheAnswerNamesNoPlace(t *testing.T) {
 			t.Error("the answer names a file or a folder")
 		}
 	}
-	if len(got) != 1 || got[0].Text != "Fine too." {
+	if len(got) != 1 || got[0].Line != "Fine." {
 		t.Errorf("%d notes", len(got))
 	}
 }
@@ -551,6 +545,6 @@ func TestAPipeIsNoNote(t *testing.T) {
 	}
 	t.Cleanup(func() { afterLook = func(string) {} })
 	if got, left := n.list(); noteLines(got) != "p1:The one." || left != 2 {
-		t.Errorf("listed %q, left %d", noteLines(got), left)
+		t.Errorf("listed %d, left %d", len(got), left)
 	}
 }

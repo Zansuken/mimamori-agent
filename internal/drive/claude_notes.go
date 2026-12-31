@@ -21,14 +21,13 @@ import (
 )
 
 // The notes Claude Code keeps for itself, read when their member opens the list in Settings, Memory (MIM-254, decision
-// 0133). For the linked projects only. What leaves is each note's line and its text, masked: never a path, a file's name
+// 0133). For the linked projects only. What leaves is each note's masked line and project: never a path, a file's name
 // or a folder. Nothing is ever written there, and no log or error says a word of a note.
 
 // The limits of a list (packages/protocol claude-notes.ts).
 const (
 	MaxClaudeNotes    = 100
 	maxClaudeNoteLine = 500
-	maxClaudeNoteText = 1000
 )
 
 // The bounds of what is read of a project's folder.
@@ -45,8 +44,6 @@ const claudeIndex = "MEMORY.md"
 type ClaudeNote struct {
 	Project string `json:"project"`
 	Line    string `json:"line"`
-	// Text is what the note says beyond its line, "" for nothing.
-	Text string `json:"text,omitempty"`
 }
 
 // LinkedProject is a folder linked on this machine.
@@ -195,8 +192,8 @@ func readClaudeNotes(ctx context.Context, place notesPlace, private []string) (f
 	}
 	var all []ranked
 	seen := map[string]bool{}
-	add := func(rank int, line, text string) {
-		note, ok := leaves.note(line, text)
+	add := func(rank int, line string) {
+		note, ok := leaves.note(line)
 		if !ok {
 			left++
 			return
@@ -211,7 +208,7 @@ func readClaudeNotes(ctx context.Context, place notesPlace, private []string) (f
 			left += len(files) - i
 			break
 		}
-		raw, err := readNoteFile(root, name)
+		line, rank, err := readNoteLine(root, name, words[strings.ToLower(name)])
 		if errors.Is(err, fs.ErrNotExist) {
 			continue
 		}
@@ -219,18 +216,12 @@ func readClaudeNotes(ctx context.Context, place notesPlace, private []string) (f
 			left++
 			continue
 		}
-		description, kind, body := noteParts(raw)
-		if strings.TrimSpace(description+body) == "" {
-			continue
+		if line != "" {
+			add(rank, line)
 		}
-		rank := 1
-		if kind == "user" || kind == "feedback" {
-			rank = 0
-		}
-		add(rank, cmp.Or(description, words[strings.ToLower(name)], firstWords(body)), body)
 	}
 	for _, line := range alone {
-		add(1, line, "")
+		add(1, line)
 	}
 	slices.SortStableFunc(all, func(a, b ranked) int { return cmp.Compare(a.rank, b.rank) })
 	for _, one := range all {
@@ -253,17 +244,26 @@ var (
 	lineMarks = regexp.MustCompile(`^(?:[ \t]*(?:#{1,6}|[-*+>])[ \t]+)+`)
 )
 
-// noteParts takes a note's file apart: what its head says of it, and what follows.
-func noteParts(raw string) (description, kind, body string) {
-	head, rest, ok := cutHead(raw)
-	if !ok {
-		return "", "", raw
+// readNoteLine keeps the rest of the file inside the reader.
+func readNoteLine(root *os.Root, name, indexed string) (string, int, error) {
+	raw, err := readNoteFile(root, name)
+	if err != nil {
+		return "", 0, err
 	}
-	_, description, _ = headSays(head)
-	if found := noteKind.FindStringSubmatch(head); found != nil {
-		kind = found[1]
+	head, body, _ := cutHead(raw)
+	_, description, _ := headSays(head)
+	rank := 1
+	if kind := noteKind.FindStringSubmatch(head); kind != nil && (kind[1] == "user" || kind[1] == "feedback") {
+		rank = 0
 	}
-	return description, kind, rest
+	if strings.TrimSpace(description) == "" && strings.TrimSpace(body) == "" {
+		return "", rank, nil
+	}
+	line := cmp.Or(description, indexed)
+	if line == "" {
+		line = firstWords(body)
+	}
+	return strings.Clone(line), rank, nil
 }
 
 // cutHead parts a file's front matter from what follows.
@@ -325,10 +325,8 @@ func firstWords(body string) string {
 type leaving struct{ private, files []string }
 
 // note is a note as it may leave; false when its line names a place of this machine.
-func (l leaving) note(line, text string) (ClaudeNote, bool) {
-	// One for both, so that what is masked in the text is in the line too.
+func (l leaving) note(line string) (ClaudeNote, bool) {
 	var secrets mask.Masker
-	text = secrets.Text(text)
 	shown, ok := l.line(secrets.Text(line))
 	if !ok || shown == "" {
 		return ClaudeNote{}, false
@@ -336,30 +334,15 @@ func (l leaving) note(line, text string) (ClaudeNote, bool) {
 	// Again: a mark or a character nobody sees may have stood in the middle of a secret.
 	shown = secrets.Text(shown)
 	note := ClaudeNote{Line: shortened(shown, maxClaudeNoteLine)}
-	var kept []string
-	for one := range strings.Lines(text) {
-		one, ok := l.line(one)
-		if !ok || one == "" && (len(kept) == 0 || kept[len(kept)-1] == "") {
-			continue
-		}
-		kept = append(kept, one)
-	}
-	text = shortened(secrets.Text(strings.Trim(strings.Join(kept, "\n"), "\n")), maxClaudeNoteText)
-	if plainWords(text) != plainWords(shown) {
-		note.Text = text
-	}
 	// The server closes the channel on an answer it would not take.
 	return note, note.valid()
 }
 
 // valid is packages/protocol's ClaudeNote, its project aside.
 func (n ClaudeNote) valid() bool {
-	seen := func(text string, max int, control func(rune) bool) bool {
-		return Length(text) <= max && strings.TrimSpace(text) == text && notes.Seen(text) == text && !strings.ContainsFunc(text, control)
-	}
 	breaks := func(r rune) bool { return unicode.IsControl(r) || unicode.In(r, unicode.Zl, unicode.Zp) }
-	return n.Line != "" && seen(n.Line, maxClaudeNoteLine, breaks) &&
-		seen(n.Text, maxClaudeNoteText, func(r rune) bool { return r != '\n' && breaks(r) })
+	return n.Line != "" && Length(n.Line) <= maxClaudeNoteLine && strings.TrimSpace(n.Line) == n.Line &&
+		notes.Seen(n.Line) == n.Line && !strings.ContainsFunc(n.Line, breaks)
 }
 
 // line is one line without its marks, its links' addresses and what nobody sees; false when it names a place.
@@ -403,8 +386,4 @@ func shortened(text string, max int) string {
 		return text
 	}
 	return strings.TrimSpace(notes.Seen(cut(text, max-1))) + "…"
-}
-
-func plainWords(text string) string {
-	return strings.ToLower(strings.TrimRight(strings.Join(strings.Fields(text), " "), "."))
 }
