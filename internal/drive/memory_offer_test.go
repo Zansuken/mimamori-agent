@@ -194,6 +194,24 @@ func (l *led) noteAsked() NoteAsk {
 	return asks[0]
 }
 
+// refused says whether an offer is refused here, at once: the room hears nothing of it.
+func (l *led) refused(key string, call HelperCall) bool {
+	l.t.Helper()
+	answer := l.call(key, call)
+	asked := false
+	for {
+		select {
+		case got := <-answer:
+			return !asked && got.Text == noteNotOffered && !got.Failed
+		case <-time.After(5 * time.Millisecond):
+			for _, ask := range l.m.NoteAsks() {
+				asked = true
+				l.m.AnswerNote(id, ask.Ask, false)
+			}
+		}
+	}
+}
+
 var goodOffer = HelperCall{Action: noteOffer, Note: "  Answers in two sentences. ", Quote: " two sentences at most "}
 
 func TestAnOfferGoesToTheRoomOnce(t *testing.T) {
@@ -202,15 +220,15 @@ func TestAnOfferGoesToTheRoomOnce(t *testing.T) {
 		key := l.offering(l.m.At(""))
 		for name, bad := range map[string]HelperCall{
 			"no note": {Action: noteOffer, Quote: "two sentences at most"}, "a short quote": {Action: noteOffer, Note: "A note.", Quote: "  short   "},
-			"two lines":  {Action: noteOffer, Note: "One.\nTwo.", Quote: "two sentences at most"},
-			"a long one": {Action: noteOffer, Note: strings.Repeat("a", maxNote+1), Quote: "two sentences at most"},
+			"two lines":               {Action: noteOffer, Note: "One.\nTwo.", Quote: "two sentences at most"},
+			"one with hidden words":   {Action: noteOffer, Note: "Answer in French\U000E006E\U000E006F", Quote: "two sentences at most"},
+			"one with a hidden space": {Action: noteOffer, Note: "\uFEFFAnswer in French", Quote: "two sentences at most"},
+			"a quote nobody sees":     {Action: noteOffer, Note: "A note.", Quote: "two\u200B\u200B\u200B\u200B\u200B\u200B\u200B\u200B"},
+			"a long one":              {Action: noteOffer, Note: strings.Repeat("a", maxNote+1), Quote: "two sentences at most"},
 		} {
-			if got := l.m.callHelpers(context.Background(), key, bad); got.Text != noteNotOffered || got.Failed {
+			if !l.refused(key, bad) {
 				t.Errorf("%s: not refused", name)
 			}
-		}
-		if len(l.m.NoteAsks()) != 0 {
-			t.Fatal("what can't be a note went to the room")
 		}
 		answer := l.call(key, goodOffer)
 		ask := l.noteAsked()
@@ -222,7 +240,7 @@ func TestAnOfferGoesToTheRoomOnce(t *testing.T) {
 		if got, want := <-answer, map[bool]string{true: noteOffered, false: noteNotOffered}[ok]; got.Text != want {
 			t.Errorf("answered %t, the agent heard the other", ok)
 		}
-		if got := l.m.callHelpers(context.Background(), key, goodOffer); got.Text != noteNotOffered || len(l.m.NoteAsks()) != 0 {
+		if !l.refused(key, goodOffer) {
 			t.Error("a second offer in the turn")
 		}
 		// Its key asks for no helper.
@@ -231,10 +249,22 @@ func TestAnOfferGoesToTheRoomOnce(t *testing.T) {
 		}
 		l.m.Stop(id)
 		l.quiet(id)
-		if got := l.m.callHelpers(context.Background(), key, goodOffer); got.Text != noteNotOffered {
+		if !l.refused(key, goodOffer) {
 			t.Error("an offer after its turn")
 		}
 	}
+}
+
+// The server trims what Go doesn't, and what nobody sees is in no quote: its schema would close the channel on it.
+func TestAnOffersQuoteIsWhatIsSeen(t *testing.T) {
+	l := newLed(t)
+	key := l.offering(l.m.At(""))
+	l.call(key, HelperCall{Action: noteOffer, Note: "A note.", Quote: "\uFEFF two\u200B sentences\U000E006E at most \uFEFF"})
+	if ask := l.noteAsked(); ask.Quote != "two sentences at most" {
+		t.Error("the quote holds more than what is seen")
+	}
+	l.m.Stop(id)
+	l.quiet(id)
 }
 
 func TestAnOfferIsMaskedAndEndsWithItsTurn(t *testing.T) {

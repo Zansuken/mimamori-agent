@@ -4,6 +4,8 @@ import (
 	"slices"
 	"strings"
 	"unicode"
+
+	"github.com/Zansuken/mimamori-agent/internal/notes"
 )
 
 // A member's memory (MIM-253, decision 0132, packages/protocol notes.ts): short notes about how they like to work, which
@@ -23,9 +25,10 @@ const (
 // (testdata/contract/note-agents.json). The others only read them.
 var offerAgents = []string{AgentClaude, AgentCodex, AgentAntigravity, AgentOpenCode}
 
-// ValidNote is packages/protocol's NoteText: one line, of 1 to 200 characters, with no space around it.
+// ValidNote is packages/protocol's NoteText: one line, of 1 to 200 characters, with no space around it and nothing nobody
+// sees.
 func ValidNote(note string) bool {
-	return note != "" && Length(note) <= maxNote && strings.TrimSpace(note) == note && !strings.ContainsFunc(note, func(r rune) bool {
+	return note != "" && Length(note) <= maxNote && strings.TrimSpace(note) == note && notes.Seen(note) == note && !strings.ContainsFunc(note, func(r rune) bool {
 		return unicode.IsControl(r) || unicode.In(r, unicode.Zl, unicode.Zp)
 	})
 }

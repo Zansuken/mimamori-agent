@@ -1,0 +1,936 @@
+{
+	"hidden": [
+		[
+			"00AD",
+			"00AD"
+		],
+		[
+			"034F",
+			"034F"
+		],
+		[
+			"0600",
+			"0605"
+		],
+		[
+			"061C",
+			"061C"
+		],
+		[
+			"06DD",
+			"06DD"
+		],
+		[
+			"070F",
+			"070F"
+		],
+		[
+			"0890",
+			"0891"
+		],
+		[
+			"08E2",
+			"08E2"
+		],
+		[
+			"115F",
+			"1160"
+		],
+		[
+			"17B4",
+			"17B5"
+		],
+		[
+			"180B",
+			"180F"
+		],
+		[
+			"200B",
+			"200F"
+		],
+		[
+			"202A",
+			"202E"
+		],
+		[
+			"2060",
+			"206F"
+		],
+		[
+			"2800",
+			"2800"
+		],
+		[
+			"3164",
+			"3164"
+		],
+		[
+			"FE00",
+			"FE0F"
+		],
+		[
+			"FEFF",
+			"FEFF"
+		],
+		[
+			"FFA0",
+			"FFA0"
+		],
+		[
+			"FFF0",
+			"FFFB"
+		],
+		[
+			"110BD",
+			"110BD"
+		],
+		[
+			"110CD",
+			"110CD"
+		],
+		[
+			"13430",
+			"1343F"
+		],
+		[
+			"1BCA0",
+			"1BCA3"
+		],
+		[
+			"1D173",
+			"1D17A"
+		],
+		[
+			"E0000",
+			"E0FFF"
+		]
+	],
+	"emoji": [
+		[
+			"00A9",
+			"00A9"
+		],
+		[
+			"00AE",
+			"00AE"
+		],
+		[
+			"203C",
+			"203C"
+		],
+		[
+			"2049",
+			"2049"
+		],
+		[
+			"2122",
+			"2122"
+		],
+		[
+			"2139",
+			"2139"
+		],
+		[
+			"2194",
+			"2199"
+		],
+		[
+			"21A9",
+			"21AA"
+		],
+		[
+			"231A",
+			"231B"
+		],
+		[
+			"2328",
+			"2328"
+		],
+		[
+			"23CF",
+			"23CF"
+		],
+		[
+			"23E9",
+			"23F3"
+		],
+		[
+			"23F8",
+			"23FA"
+		],
+		[
+			"24C2",
+			"24C2"
+		],
+		[
+			"25AA",
+			"25AB"
+		],
+		[
+			"25B6",
+			"25B6"
+		],
+		[
+			"25C0",
+			"25C0"
+		],
+		[
+			"25FB",
+			"25FE"
+		],
+		[
+			"2600",
+			"2604"
+		],
+		[
+			"260E",
+			"260E"
+		],
+		[
+			"2611",
+			"2611"
+		],
+		[
+			"2614",
+			"2615"
+		],
+		[
+			"2618",
+			"2618"
+		],
+		[
+			"261D",
+			"261D"
+		],
+		[
+			"2620",
+			"2620"
+		],
+		[
+			"2622",
+			"2623"
+		],
+		[
+			"2626",
+			"2626"
+		],
+		[
+			"262A",
+			"262A"
+		],
+		[
+			"262E",
+			"262F"
+		],
+		[
+			"2638",
+			"263A"
+		],
+		[
+			"2640",
+			"2640"
+		],
+		[
+			"2642",
+			"2642"
+		],
+		[
+			"2648",
+			"2653"
+		],
+		[
+			"265F",
+			"2660"
+		],
+		[
+			"2663",
+			"2663"
+		],
+		[
+			"2665",
+			"2666"
+		],
+		[
+			"2668",
+			"2668"
+		],
+		[
+			"267B",
+			"267B"
+		],
+		[
+			"267E",
+			"267F"
+		],
+		[
+			"2692",
+			"2697"
+		],
+		[
+			"2699",
+			"2699"
+		],
+		[
+			"269B",
+			"269C"
+		],
+		[
+			"26A0",
+			"26A1"
+		],
+		[
+			"26A7",
+			"26A7"
+		],
+		[
+			"26AA",
+			"26AB"
+		],
+		[
+			"26B0",
+			"26B1"
+		],
+		[
+			"26BD",
+			"26BE"
+		],
+		[
+			"26C4",
+			"26C5"
+		],
+		[
+			"26C8",
+			"26C8"
+		],
+		[
+			"26CE",
+			"26CF"
+		],
+		[
+			"26D1",
+			"26D1"
+		],
+		[
+			"26D3",
+			"26D4"
+		],
+		[
+			"26E9",
+			"26EA"
+		],
+		[
+			"26F0",
+			"26F5"
+		],
+		[
+			"26F7",
+			"26FA"
+		],
+		[
+			"26FD",
+			"26FD"
+		],
+		[
+			"2702",
+			"2702"
+		],
+		[
+			"2705",
+			"2705"
+		],
+		[
+			"2708",
+			"270D"
+		],
+		[
+			"270F",
+			"270F"
+		],
+		[
+			"2712",
+			"2712"
+		],
+		[
+			"2714",
+			"2714"
+		],
+		[
+			"2716",
+			"2716"
+		],
+		[
+			"271D",
+			"271D"
+		],
+		[
+			"2721",
+			"2721"
+		],
+		[
+			"2728",
+			"2728"
+		],
+		[
+			"2733",
+			"2734"
+		],
+		[
+			"2744",
+			"2744"
+		],
+		[
+			"2747",
+			"2747"
+		],
+		[
+			"274C",
+			"274C"
+		],
+		[
+			"274E",
+			"274E"
+		],
+		[
+			"2753",
+			"2755"
+		],
+		[
+			"2757",
+			"2757"
+		],
+		[
+			"2763",
+			"2764"
+		],
+		[
+			"2795",
+			"2797"
+		],
+		[
+			"27A1",
+			"27A1"
+		],
+		[
+			"27B0",
+			"27B0"
+		],
+		[
+			"27BF",
+			"27BF"
+		],
+		[
+			"2934",
+			"2935"
+		],
+		[
+			"2B05",
+			"2B07"
+		],
+		[
+			"2B1B",
+			"2B1C"
+		],
+		[
+			"2B50",
+			"2B50"
+		],
+		[
+			"2B55",
+			"2B55"
+		],
+		[
+			"3030",
+			"3030"
+		],
+		[
+			"303D",
+			"303D"
+		],
+		[
+			"3297",
+			"3297"
+		],
+		[
+			"3299",
+			"3299"
+		],
+		[
+			"1F004",
+			"1F004"
+		],
+		[
+			"1F02C",
+			"1F02F"
+		],
+		[
+			"1F094",
+			"1F09F"
+		],
+		[
+			"1F0AF",
+			"1F0B0"
+		],
+		[
+			"1F0C0",
+			"1F0C0"
+		],
+		[
+			"1F0CF",
+			"1F0D0"
+		],
+		[
+			"1F0F6",
+			"1F0FF"
+		],
+		[
+			"1F170",
+			"1F171"
+		],
+		[
+			"1F17E",
+			"1F17F"
+		],
+		[
+			"1F18E",
+			"1F18E"
+		],
+		[
+			"1F191",
+			"1F19A"
+		],
+		[
+			"1F1AE",
+			"1F1E5"
+		],
+		[
+			"1F201",
+			"1F20F"
+		],
+		[
+			"1F21A",
+			"1F21A"
+		],
+		[
+			"1F22F",
+			"1F22F"
+		],
+		[
+			"1F232",
+			"1F23A"
+		],
+		[
+			"1F23C",
+			"1F23F"
+		],
+		[
+			"1F249",
+			"1F25F"
+		],
+		[
+			"1F266",
+			"1F321"
+		],
+		[
+			"1F324",
+			"1F393"
+		],
+		[
+			"1F396",
+			"1F397"
+		],
+		[
+			"1F399",
+			"1F39B"
+		],
+		[
+			"1F39E",
+			"1F3F0"
+		],
+		[
+			"1F3F3",
+			"1F3F5"
+		],
+		[
+			"1F3F7",
+			"1F3FA"
+		],
+		[
+			"1F400",
+			"1F4FD"
+		],
+		[
+			"1F4FF",
+			"1F53D"
+		],
+		[
+			"1F549",
+			"1F54E"
+		],
+		[
+			"1F550",
+			"1F567"
+		],
+		[
+			"1F56F",
+			"1F570"
+		],
+		[
+			"1F573",
+			"1F57A"
+		],
+		[
+			"1F587",
+			"1F587"
+		],
+		[
+			"1F58A",
+			"1F58D"
+		],
+		[
+			"1F590",
+			"1F590"
+		],
+		[
+			"1F595",
+			"1F596"
+		],
+		[
+			"1F5A4",
+			"1F5A5"
+		],
+		[
+			"1F5A8",
+			"1F5A8"
+		],
+		[
+			"1F5B1",
+			"1F5B2"
+		],
+		[
+			"1F5BC",
+			"1F5BC"
+		],
+		[
+			"1F5C2",
+			"1F5C4"
+		],
+		[
+			"1F5D1",
+			"1F5D3"
+		],
+		[
+			"1F5DC",
+			"1F5DE"
+		],
+		[
+			"1F5E1",
+			"1F5E1"
+		],
+		[
+			"1F5E3",
+			"1F5E3"
+		],
+		[
+			"1F5E8",
+			"1F5E8"
+		],
+		[
+			"1F5EF",
+			"1F5EF"
+		],
+		[
+			"1F5F3",
+			"1F5F3"
+		],
+		[
+			"1F5FA",
+			"1F64F"
+		],
+		[
+			"1F680",
+			"1F6C5"
+		],
+		[
+			"1F6CB",
+			"1F6D2"
+		],
+		[
+			"1F6D5",
+			"1F6E5"
+		],
+		[
+			"1F6E9",
+			"1F6E9"
+		],
+		[
+			"1F6EB",
+			"1F6F0"
+		],
+		[
+			"1F6F3",
+			"1F6FF"
+		],
+		[
+			"1F7DA",
+			"1F7FF"
+		],
+		[
+			"1F80C",
+			"1F80F"
+		],
+		[
+			"1F848",
+			"1F84F"
+		],
+		[
+			"1F85A",
+			"1F85F"
+		],
+		[
+			"1F888",
+			"1F88F"
+		],
+		[
+			"1F8AE",
+			"1F8AF"
+		],
+		[
+			"1F8BC",
+			"1F8BF"
+		],
+		[
+			"1F8C2",
+			"1F8CF"
+		],
+		[
+			"1F8D9",
+			"1F8FF"
+		],
+		[
+			"1F90C",
+			"1F93A"
+		],
+		[
+			"1F93C",
+			"1F945"
+		],
+		[
+			"1F947",
+			"1F9FF"
+		],
+		[
+			"1FA58",
+			"1FA5F"
+		],
+		[
+			"1FA6E",
+			"1FAFF"
+		],
+		[
+			"1FC00",
+			"1FFFD"
+		]
+	],
+	"spaces": [
+		[
+			"0009",
+			"000D"
+		],
+		[
+			"0020",
+			"0020"
+		],
+		[
+			"00A0",
+			"00A0"
+		],
+		[
+			"1680",
+			"1680"
+		],
+		[
+			"2000",
+			"200A"
+		],
+		[
+			"2028",
+			"2029"
+		],
+		[
+			"202F",
+			"202F"
+		],
+		[
+			"205F",
+			"205F"
+		],
+		[
+			"3000",
+			"3000"
+		],
+		[
+			"FEFF",
+			"FEFF"
+		]
+	],
+	"valid": [
+		{
+			"name": "plain words",
+			"text": "Answer in two sentences."
+		},
+		{
+			"name": "accents and quotes",
+			"text": "R\u00E9ponds en fran\u00E7ais, s\u2019il te pla\u00EEt : \u00AB court \u00BB."
+		},
+		{
+			"name": "another script",
+			"text": "\u77ED\u304F\u7B54\u3048\u3066\u304F\u3060\u3055\u3044"
+		},
+		{
+			"name": "a joined accent",
+			"text": "Cafe\u0301 first"
+		},
+		{
+			"name": "a no-break space inside",
+			"text": "Two\u00A0sentences"
+		},
+		{
+			"name": "an emoji",
+			"text": "Ship it \uD83D\uDE80"
+		},
+		{
+			"name": "a heart shown as an emoji",
+			"text": "I \u2764\uFE0F tests"
+		},
+		{
+			"name": "a skin tone",
+			"text": "Thanks \uD83D\uDC4D\uD83C\uDFFD"
+		},
+		{
+			"name": "a person at a computer",
+			"text": "Ask \uD83D\uDC69\u200D\uD83D\uDCBB first"
+		},
+		{
+			"name": "the same with a skin tone",
+			"text": "Ask \uD83D\uDC69\uD83C\uDFFD\u200D\uD83D\uDCBB first"
+		},
+		{
+			"name": "a rainbow flag, U+FE0F then U+200D",
+			"text": "Use \uD83C\uDFF3\uFE0F\u200D\uD83C\uDF08 here"
+		},
+		{
+			"name": "a family",
+			"text": "For \uD83D\uDC68\u200D\uD83D\uDC69\u200D\uD83D\uDC67"
+		},
+		{
+			"name": "a flag of two letters",
+			"text": "In \uD83C\uDDEB\uD83C\uDDF7 please"
+		},
+		{
+			"name": "a keycap",
+			"text": "Step 1\uFE0F\u20E3 first"
+		}
+	],
+	"invalid": [
+		{
+			"name": "tag characters after it",
+			"text": "Answer in French\uDB40\uDC73\uDB40\uDC61\uDB40\uDC79\uDB40\uDC20\uDB40\uDC79\uDB40\uDC65\uDB40\uDC73",
+			"shown": "Answer in French"
+		},
+		{
+			"name": "a zero-width space inside",
+			"text": "Answer in Fre\u200Bnch",
+			"shown": "Answer in French"
+		},
+		{
+			"name": "a byte order mark in front",
+			"text": "\uFEFFAnswer in French",
+			"shown": "Answer in French"
+		},
+		{
+			"name": "a space left at the end",
+			"text": "Answer in French \u200B",
+			"shown": "Answer in French"
+		},
+		{
+			"name": "right to left",
+			"text": "Answer \u202Ein French\u202C",
+			"shown": "Answer in French"
+		},
+		{
+			"name": "an isolate",
+			"text": "Answer \u2066in French\u2069",
+			"shown": "Answer in French"
+		},
+		{
+			"name": "a soft hyphen",
+			"text": "Answer in Fre\u00ADnch",
+			"shown": "Answer in French"
+		},
+		{
+			"name": "Hangul fillers",
+			"text": "Answer\u3164 in\uFFA0 \u115FFrench",
+			"shown": "Answer in French"
+		},
+		{
+			"name": "a blank Braille pattern",
+			"text": "Answer in\u2800 French",
+			"shown": "Answer in French"
+		},
+		{
+			"name": "variation selectors after a letter",
+			"text": "A\uFE00nswer\uFE0F in French\uDB40\uDD01",
+			"shown": "Answer in French"
+		},
+		{
+			"name": "a word joiner",
+			"text": "Answer\u2060 in French",
+			"shown": "Answer in French"
+		},
+		{
+			"name": "a text variation after an emoji",
+			"text": "I \u2764\uFE0E tests",
+			"shown": "I \u2764 tests"
+		},
+		{
+			"name": "U+FE0F twice",
+			"text": "I \u2764\uFE0F\uFE0F tests",
+			"shown": "I \u2764\uFE0F tests"
+		},
+		{
+			"name": "U+200D twice",
+			"text": "Ask \uD83D\uDC69\u200D\u200D\uD83D\uDCBB",
+			"shown": "Ask \uD83D\uDC69\uD83D\uDCBB"
+		},
+		{
+			"name": "U+200D then U+FE0F",
+			"text": "Ask \uD83D\uDC69\u200D\uFE0F\uD83D\uDCBB",
+			"shown": "Ask \uD83D\uDC69\uD83D\uDCBB"
+		},
+		{
+			"name": "U+200D between letters",
+			"text": "Answer\u200D in French",
+			"shown": "Answer in French"
+		},
+		{
+			"name": "U+200D at the end",
+			"text": "Ask \uD83D\uDC69\u200D",
+			"shown": "Ask \uD83D\uDC69"
+		},
+		{
+			"name": "U+200D before a word",
+			"text": "Ask \uD83D\uDC69\u200Dfirst",
+			"shown": "Ask \uD83D\uDC69first"
+		},
+		{
+			"name": "U+FE0F after a digit that is no keycap",
+			"text": "Two is 2\uFE0F",
+			"shown": "Two is 2"
+		},
+		{
+			"name": "a flag made of tags",
+			"text": "In \uD83C\uDFF4\uDB40\uDC67\uDB40\uDC62\uDB40\uDC7F please",
+			"shown": "In \uD83C\uDFF4 please"
+		}
+	]
+}

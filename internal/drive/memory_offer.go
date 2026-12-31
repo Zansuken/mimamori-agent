@@ -47,7 +47,7 @@ func (m *Manager) offerNote(ctx context.Context, key string, call HelperCall) he
 		return no
 	}
 	note := strings.TrimSpace(t.masker.Text(strings.TrimSpace(call.Note)))
-	quote := strings.TrimSpace(cut(t.masker.Text(strings.TrimSpace(call.Quote)), maxNoteQuote))
+	quote := strings.TrimSpace(cut(t.masker.Text(strings.TrimSpace(notes.Seen(call.Quote))), maxNoteQuote))
 	if !ValidNote(note) || Length(quote) < minNoteQuote {
 		m.mu.Unlock()
 		return no
