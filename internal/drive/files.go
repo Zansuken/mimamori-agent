@@ -263,6 +263,11 @@ func (m *Manager) told(thread string, msg message) message {
 		}
 		msg.text += msg.trouble
 	}
+	// First, so that it can be told from the member's words again (notes.Strip).
+	if msg.front != "" && msg.text != "" {
+		msg.front += "\n\n"
+	}
+	msg.text, msg.front = msg.front+msg.text, ""
 	return msg
 }
 

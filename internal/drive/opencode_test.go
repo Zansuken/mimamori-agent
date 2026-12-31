@@ -306,6 +306,8 @@ func playOpenCode(record string) int {
 			for _, block := range v.Prompt {
 				text += block.Text
 			}
+			given := slices.DeleteFunc(slices.Clone(content.Instructions), func(file string) bool { return filepath.Base(filepath.Dir(file)) != "notes" })
+			text = noteTaken(record, text, given...)
 			if strings.HasPrefix(text, "do ") {
 				known, message := remembers(f.dir, sessionIn(line.Params), text)
 				f.text(message, known)

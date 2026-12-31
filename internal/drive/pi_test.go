@@ -162,6 +162,7 @@ func playPi(record string) int {
 		return 1
 	}
 	text, _ := prompt["message"].(string)
+	text = noteTaken(record, text, argAfter("--append-system-prompt"))
 	scenario, _, _ := strings.Cut(text, " ")
 	if scenario == "refuse" {
 		f.say(`{"id":"prompt","type":"response","command":"prompt","success":false,"error":"No API key for laptop"}`)

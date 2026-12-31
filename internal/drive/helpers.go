@@ -542,7 +542,7 @@ func (t Turns) StartHelper(id, path string, of HelperOf, ask, agent, prompt, mod
 	}
 	h := &thread{id: id, state: from}
 	m.threads[id] = h
-	m.learnNotes(t.noted.Notes)
+	h.learnNotes(t.noted.Notes)
 	m.begin(h, message{text: prompt, model: model, mode: runs, level: t.level, from: FromLead})
 	m.resolve(lead, a, helperReply{Text: startedText(of.Number, agent, model, runs, treeBranch(id), a)})
 	return true
@@ -594,7 +594,7 @@ func (at Turns) SendAsked(command, id, ask, text, model, mode string) bool {
 		return false
 	}
 	msg := message{text: text, model: model, mode: runs, level: at.level, command: command, from: FromLead}
-	m.learnNotes(at.noted.Notes)
+	t.learnNotes(at.noted.Notes)
 	said := fmt.Sprintf("Helper %d has your message.", t.state.Number)
 	m.drop(lead, t.state.Number)
 	if t.busy {
@@ -941,12 +941,13 @@ func (m *Manager) Wake(id string, answer HelperGo) {
 	t.telling = slices.Clone(t.state.Results[:min(len(t.state.Results), maxResults)])
 	m.opts.Log("thread %s: %d helper results", id, len(t.telling))
 	m.rule(t, answer.Rules)
-	m.learnNotes(answer.Notes)
+	t.learnNotes(answer.Notes)
 	m.begin(t, message{text: resultsText(t.telling), model: answer.Model, mode: answer.Mode, from: FromHelper, helpers: true})
 }
 
-// prompted says the turn's prompt goes to its agent now: the results it tells wait no more. Called with the lock held.
+// prompted says the turn's prompt goes to its agent now: the results it tells wait no more, and its notes are given. Called with the lock held.
 func (m *Manager) prompted(t *thread) {
+	m.noteGiven(t)
 	if t.telling == nil {
 		return
 	}

@@ -480,7 +480,7 @@ func (m *Manager) Allow(id string, answer WatchGo) {
 		m.opts.Log("thread %s: watch turn (%s)", id, c.event)
 		m.rule(t, answer.Rules)
 		// begin saves the event with the turn's start: a crash loses both or neither.
-		m.learnNotes(answer.Notes)
+		t.learnNotes(answer.Notes)
 		m.begin(t, message{text: answer.Text, model: answer.Model, mode: answer.Mode, watch: true, helpers: answer.Helpers})
 		return
 	}

@@ -52,6 +52,15 @@ func (d claude) turn(t *thread, msg message, dir string) (string, string) {
 		// Beside the member's own servers, for this process only. Its tools ask nobody (decision 0113).
 		args = append(args, "--mcp-config", msg.tools.file, "--allowedTools", strings.Join(msg.tools.mcpTools(), ","))
 	}
+	if n := msg.notes; n != nil {
+		if n.snapshot {
+			args = append(args, claudeSnapshotFlag, "off")
+		}
+		// Only its path: other programs of the machine can read a command line.
+		if n.file != "" {
+			args = append(args, "--append-system-prompt-file", n.file)
+		}
+	}
 	session, from := claudeSession(t, st), m.claudeSource(t, st)
 	copies := from != nil
 	switch {

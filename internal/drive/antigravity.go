@@ -167,7 +167,11 @@ func (d antigravity) turn(t *thread, msg message, dir string) (string, string) {
 		return StatusFailed, antigravityUnchecked
 	}
 	word, answer := newAskID(), "mimamori:"+newAskID()
-	env, _ := json.Marshal(agyGate{Dir: dir, Word: word, Answer: answer, Closed: m.closure(t, dir).moving(AgentAntigravity)})
+	given := agyGate{Dir: dir, Word: word, Answer: answer, Closed: m.closure(t, dir).moving(AgentAntigravity)}
+	if msg.notes != nil {
+		given.Notes = msg.notes.file
+	}
+	env, _ := json.Marshal(given)
 	// The gate's folder is added to this process only: nothing is written in agy's settings or in the project.
 	cmd := exec.Command(agy, "acp", "--add-dir", gate)
 	cmd.Dir = dir
@@ -475,7 +479,7 @@ func (p *antigravityTurn) converse(dir, mode string, msg message, images [][]byt
 		p.m.mu.Lock()
 		if !p.heard {
 			// agy keeps no session that never took a prompt: the next message opens one, as nothing was said in this one.
-			p.t.state.Session = ""
+			p.t.state.Session, p.t.state.NotesGiven = "", ""
 			p.m.save(p.t)
 		}
 		p.m.mu.Unlock()

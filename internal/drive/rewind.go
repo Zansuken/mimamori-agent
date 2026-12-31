@@ -317,6 +317,7 @@ func (m *Manager) moveBack(t *thread, st state, order backOrder, refusal string)
 	t.points.List = slices.Clone(t.points.List[:i])
 	t.points.Here, t.points.Going = to.Place, nil
 	t.state.Session, t.state.Started, t.state.Fork = next, false, nil
+	t.notesLost()
 	t.state.LevelModel, t.state.LevelWas = to.LevelModel, to.LevelWas
 	if !to.Place.Fresh && !now {
 		t.state.Fork = &place{Session: to.Place.Session, At: to.Place.At}
@@ -485,6 +486,7 @@ func (m *Manager) undo(t *thread, was left) {
 		entry.Files, entry.Error = FilesKept, &why
 	} else {
 		t.state.Session, t.state.Started, t.state.Fork = was.Session, was.Started, was.Fork
+		t.notesLost()
 		t.state.LevelModel, t.state.LevelWas = was.LevelModel, was.LevelWas
 		t.points.List, t.points.Here, t.points.Left = was.Points, was.Here, was.Before
 		t.went = false

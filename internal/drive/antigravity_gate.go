@@ -31,6 +31,9 @@ type agyGate struct {
 	Answer string `json:"answer"`
 	// Closed is what no mode opens (decision 0121).
 	Closed closure `json:"closed"`
+	// Notes is the file of the member's notes, read here and never by agy: the turn's environment reaches every command the
+	// agent runs, so it holds no note (decision 0132).
+	Notes string `json:"notes,omitempty"`
 }
 
 // AntigravityCheck is the start of the check a turn's prompt carries, from its environment, or "" outside one.
@@ -171,7 +174,9 @@ func AntigravityGate(env, event string, in io.Reader, out io.Writer) int {
 	var gate agyGate
 	var input struct {
 		Prompt string `json:"lastUserInput"`
-		Call   struct {
+		// Invocation numbers the calls to the model since the prompt, from 0.
+		Invocation *int `json:"invocationNum"`
+		Call       struct {
 			Name string         `json:"name"`
 			Args map[string]any `json:"args"`
 		} `json:"toolCall"`
@@ -186,6 +191,11 @@ func AntigravityGate(env, event string, in io.Reader, out io.Writer) int {
 				"injectSteps":         []any{map[string]any{"errorMessage": map[string]string{"userMessage": gate.Answer}}},
 				"terminationBehavior": "terminate",
 			})
+		}
+		if read && gate.Notes != "" && input.Invocation != nil && *input.Invocation == 0 {
+			if block, err := os.ReadFile(gate.Notes); err == nil {
+				return say(map[string]any{"injectSteps": []any{map[string]any{"systemMessage": map[string]string{"systemMessage": string(block)}}}})
+			}
 		}
 	case "PreToolUse":
 		switch {

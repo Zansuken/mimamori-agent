@@ -44,15 +44,15 @@ func (t Turns) Noting(noted Noted) Turns {
 	return t
 }
 
-// learnNotes keeps the member's latest list for the turns that start from now on: what waits for its turn is given the
+// learnNotes keeps the member's latest list for the thread's turns that start from now on, its own project's in it: what waits for its turn is given the
 // notes of that moment, not those of when it was sent. nil is a server that doesn't know them (an older one, put back):
 // it is sent nothing about them. Called with the lock held.
-func (m *Manager) learnNotes(notes []string) { m.memory = slices.Clone(notes) }
+func (t *thread) learnNotes(notes []string) { t.memory = slices.Clone(notes) }
 
 // note puts what the command said of the notes on its message. Called with the lock held.
-func (t Turns) note(msg *message) {
-	t.m.learnNotes(t.noted.Notes)
-	msg.offers = t.noted.Offers && msg.from == ""
+func (at Turns) note(t *thread, msg *message) {
+	t.learnNotes(at.noted.Notes)
+	msg.offers = at.noted.Offers && msg.from == ""
 }
 
 // NotesRead says the agent of the turn that the prompt Entry started was just given Count notes it had not been given.

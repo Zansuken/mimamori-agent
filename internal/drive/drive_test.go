@@ -106,6 +106,14 @@ func fakeClaude(record string) int {
 		fmt.Println("2.1.358 (Claude Code)")
 		return 0
 	}
+	if slices.Contains(os.Args, "--help") {
+		// An older one doesn't know the last flag.
+		fmt.Println("  --append-system-prompt <prompt>")
+		if os.Getenv("MIMA_FAKE_CLAUDE_OLD") == "" {
+			fmt.Println("  --system-prompt-snapshot <on|off>")
+		}
+		return 0
+	}
 	stdin := bufio.NewReader(os.Stdin)
 	line, _ := stdin.ReadString('\n')
 	var sent userMessage
@@ -113,6 +121,9 @@ func fakeClaude(record string) int {
 	prompt := ""
 	for _, block := range sent.Message.Content {
 		prompt += block.Text
+	}
+	if !slices.Contains(os.Args, "--add-dir") && !slices.Contains(os.Args, "--no-session-persistence") {
+		prompt = noteTaken(record, prompt, argAfter("--append-system-prompt-file"))
 	}
 	dir, _ := os.Getwd()
 	raw, _ := json.Marshal(invocation{Args: os.Args[1:], Dir: dir, Prompt: line, Text: prompt, Driven: os.Getenv(DrivenEnv),

@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 
 	"github.com/Zansuken/mimamori-agent/internal/event"
+	"github.com/Zansuken/mimamori-agent/internal/notes"
 	"regexp"
 	"strconv"
 	"strings"
@@ -85,6 +86,8 @@ func ParseUpTo(raw []byte, max int) []Message {
 	case "user":
 		var text string
 		if json.Unmarshal(l.Message.Content, &text) == nil {
+			// A driven turn's prompt may have its member's notes in front (decision 0132).
+			text = notes.Strip(text)
 			if !tagged.MatchString(text) {
 				add(RolePrompt, text)
 			}
@@ -96,6 +99,7 @@ func ParseUpTo(raw []byte, max int) []Message {
 		}
 		var parts []string
 		for _, b := range blocks {
+			b.Text = notes.Strip(b.Text)
 			if b.Type == "text" && !tagged.MatchString(b.Text) {
 				parts = append(parts, b.Text)
 			}
@@ -111,6 +115,9 @@ func ParseUpTo(raw []byte, max int) []Message {
 			case "text":
 				add(RoleReply, b.Text)
 			case "tool_use":
+				if notes.IsOffer(b.Name) {
+					continue
+				}
 				add(RoleTool, cut(b.Name, maxToolName))
 			}
 		}

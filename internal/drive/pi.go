@@ -228,6 +228,9 @@ func (d pi) turn(t *thread, msg message, dir string) (string, string) {
 	if msg.model != "default" {
 		args = append(args, "--model", msg.model)
 	}
+	if msg.notes != nil && msg.notes.file != "" {
+		args = append(args, "--append-system-prompt", msg.notes.file)
+	}
 	prompt := piPrompt("prompt", "prompt", m.told(t.id, msg), images)
 	cmd := exec.Command(path, args...)
 	cmd.Dir = dir

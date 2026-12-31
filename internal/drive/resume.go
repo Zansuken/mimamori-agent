@@ -425,7 +425,7 @@ func (m *Manager) AllowResume(id string, answer ResumeGo) {
 		waiting = []message{{text: answer.Text, model: answer.Model, mode: answer.Mode, helpers: answer.Helpers, goesOn: l.From}}
 	}
 	waiting[0].resume = true
-	m.learnNotes(answer.Notes)
+	t.learnNotes(answer.Notes)
 	t.queue = waiting[1:]
 	// begin saves the order's end with the turn's start: a crash loses both or neither.
 	m.begin(t, waiting[0])

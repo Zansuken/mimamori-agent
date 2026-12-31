@@ -172,6 +172,8 @@ type state struct {
 	// Handover is what the agent it changed to is given before its first message, until a turn of it ended well
 	// (handover.go, decision 0131).
 	Handover string `json:"handover,omitempty"`
+	// NotesGiven is the digest of the notes its conversation was last given, "" for none (memory_give.go).
+	NotesGiven string `json:"notesGiven,omitempty"`
 	// SaveWork names the agent a switch at a usage limit left, until what it changed is committed before the new agent's
 	// first turn; Switched says a helper's next report tells its lead it changed agent; Withheld is the result of the
 	// turn that met the limit, until the room says whether anything follows (switch.go).
@@ -229,6 +231,10 @@ type message struct {
 	switching bool
 	// offers says its command let the turn's agent offer a note (memory.go).
 	offers bool
+	// notes are what its turn gives its agent of its member's notes, nil for nothing, and front the block that goes before
+	// the text for an agent with no other way (memory_give.go). No entry holds either.
+	notes *turnNotes
+	front string
 }
 
 type thread struct {
@@ -312,6 +318,12 @@ type thread struct {
 	telling []helperResult
 	// offering is the note its running turn's agent offers, while the room answers (memory.go).
 	offering *noteAsking
+	// giving are the notes its agent is about to be given, and asked the number of the running turn's prompt
+	// (memory_give.go).
+	giving *turnNotes
+	// memory is its member's notes for it as last sent, nil while no command brought them (memory.go). In memory only.
+	memory []string
+	asked  int
 	// hit is the usage limit the running turn ended on, a zero time when its reset is unknown; resuming says its turns
 	// began with a resume. resumeAsked is when the room was asked for one, resumeSent that the question left, and
 	// resumeNext when to ask again after a no (resume.go).
@@ -344,11 +356,12 @@ type Manager struct {
 	// ordered says the room said the member keeps an order of agents on (switch.go): only then does a helper's report wait
 	// for the room's ack at a limit. Unknown until it says, as after a restart while offline: false.
 	ordered bool
-	// memory is the member's notes as last sent, nil while no command brought them (memory.go). In memory only.
-	memory []string
-	// notesRead are the notes given to agents that the room was not told of yet.
-	notesRead []NotesRead
-	changed   chan struct{}
+	// notesRead are the notes given to agents that the room was not told of yet, and claudeHelp whether the Claude Code
+	// found at claudeHelpOf can read its instructions again (memory_give.go).
+	notesRead    []NotesRead
+	claudeHelp   bool
+	claudeHelpOf claudeProgram
+	changed      chan struct{}
 	// progressed is signalled when a step's progress changed.
 	progressed chan struct{}
 	// fetching are the threads whose branch is being fetched, brought the repository it was fetched into until they
@@ -442,6 +455,8 @@ func Open(opts Options) (*Manager, error) {
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return nil, err
 	}
+	// The notes of a turn that a daemon which died was running.
+	_ = os.RemoveAll(m.notesDir())
 	files, err := os.ReadDir(dir)
 	if err != nil {
 		return nil, err
@@ -633,9 +648,9 @@ func (at Turns) start(id string, from state, msg message) {
 		return
 	}
 	delete(m.brought, id)
-	at.note(&msg)
 	from.Project = m.opts.Project(from.Path)
 	t := &thread{id: id, state: from}
+	at.note(t, &msg)
 	m.threads[id] = t
 	m.begin(t, msg)
 }
@@ -677,7 +692,7 @@ func (at Turns) sendLocked(command, id string, msg message) {
 		return
 	}
 	msg.command, msg.level, msg.helpers, msg.switching = command, at.level, at.helpers, at.switching
-	at.note(&msg)
+	at.note(t, &msg)
 	// To another agent (decision 0131): handed over before anything else, or refused with its reason under the message.
 	// A turn that started since the server let it through is never written into: the message waits with its change, which
 	// is decided as its turn comes (changeAt).
@@ -1090,7 +1105,10 @@ func (m *Manager) turn(t *thread, msg message) (string, string) {
 	refusal = m.fits(t)
 	msg.mode = t.mode
 	seq := t.state.Next
+	t.asked = seq
 	m.emit(t, m.promptEntry(t, msg))
+	// Asked on its owner's own words, before anything joins them.
+	command := isCommand(msg.text)
 	// The agent it changed to reads the handover first (decision 0131): not in the prompt the thread shows.
 	if t.state.Handover != "" {
 		msg.text = t.state.Handover + handoverEnd + msg.text
@@ -1122,9 +1140,17 @@ func (m *Manager) turn(t *thread, msg message) (string, string) {
 	defer m.noted(t)
 	msg.tools = m.giveTools(t, msg)
 	defer m.takeTools(t, msg.tools)
+	defer m.giveNotes(t, &msg, command)()
 	for {
 		status, failure := m.driver(t).turn(t, msg, dir)
 		if status != statusOutruled {
+			if status == StatusFailed && msg.front != "" {
+				// They were in the message, which the agent may never have had.
+				m.mu.Lock()
+				t.notesLost()
+				m.save(t)
+				m.mu.Unlock()
+			}
 			if failure == noCopy {
 				m.returned(t)
 			}

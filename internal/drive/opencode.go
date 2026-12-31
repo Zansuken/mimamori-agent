@@ -216,6 +216,9 @@ func (d openCode) prepare(ctx context.Context, t *thread, path, dir string, msg 
 		}
 		instructions = append(instructions, note)
 	}
+	if msg.notes != nil && msg.notes.file != "" {
+		instructions = append(instructions, msg.notes.file)
+	}
 	files := openCodeThreadFiles{thread: t.id, dirs: m.readableDirs(t.id)}
 	content, err := openCodeContentOf(os.Getenv("OPENCODE_CONFIG_CONTENT"), run.agent, model, mode, shell,
 		fileURL(plugin), instructions, settings.rules(), files, msg.tools)

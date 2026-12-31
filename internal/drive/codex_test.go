@@ -177,6 +177,7 @@ func playCodex(record string) int {
 					Type string `json:"type"`
 					Text string `json:"text"`
 				} `json:"input"`
+				Context map[string]struct{ Kind, Value string } `json:"additionalContext"`
 			}
 			_ = json.Unmarshal(line.Params, &v)
 			text := ""
@@ -184,6 +185,11 @@ func playCodex(record string) int {
 				text += block.Text
 			}
 			opensFiles(text)
+			own := v.Context["mimamori-notes"].Value
+			if v.Context != nil && len(v.Context) == 0 {
+				own = "taken away"
+			}
+			noteSaid(record, text, own)
 			text = afterHandover(text)
 			if strings.HasPrefix(text, "do ") {
 				f.remembers(line, text, answer)

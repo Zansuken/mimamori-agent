@@ -625,12 +625,17 @@ func (p *codexTurn) converse(msg message, files []string) (codexEnd, error) {
 		p.m.mu.Unlock()
 		return codexEnd{}, errOutruled
 	}
+	// Codex's app server reads no command in a message: it has a call of its own to compact (decision 0111).
+	compact := resumed && len(files) == 0 && strings.TrimSpace(msg.text) == "/compact"
 	p.t.prompting = true
+	if compact {
+		// Which takes no notes: they go with the next message.
+		p.t.giving = nil
+	}
 	p.m.prompted(p.t)
 	p.session = session
 	p.m.mu.Unlock()
-	// Codex's app server reads no command in a message: it has a call of its own to compact (decision 0111).
-	if resumed && len(files) == 0 && strings.TrimSpace(msg.text) == "/compact" {
+	if compact {
 		if err := setupCall(ctx, p.client, "thread/compact/start", map[string]any{"threadId": session}, nil); err != nil {
 			return codexEnd{}, err
 		}
@@ -645,6 +650,14 @@ func (p *codexTurn) converse(msg message, files []string) (codexEnd, error) {
 	// Left out for the default: a thread resumed with none runs at the model's own.
 	if msg.level != "" {
 		turn["effort"] = msg.level
+	}
+	if n := msg.notes; n != nil {
+		// Kept by Codex under its name until another takes its place; none takes it away (seen with 0.180.0).
+		context := map[string]any{}
+		if n.block != "" {
+			context["mimamori-notes"] = map[string]string{"kind": "application", "value": n.block}
+		}
+		turn["additionalContext"] = context
 	}
 	// Codex goes through the thread's permissions again here: all the time that is left.
 	if err := p.client.Call(ctx, "turn/start", turn, &started); err != nil {

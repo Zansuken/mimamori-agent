@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/Zansuken/mimamori-agent/internal/event"
+	"github.com/Zansuken/mimamori-agent/internal/notes"
 )
 
 // grokLine lists the only fields of a grok terminal `updates.jsonl` line that parseGrokLines reads (MIM-23). The file
@@ -89,7 +90,7 @@ func parseGrokLines(lines []line, next int64) (found []Message, upTo int64) {
 			replyPrompt = g.Params.Meta.PromptID
 		case "user_message_chunk":
 			flush()
-			if text := strings.TrimSpace(update.Content.Text); text != "" {
+			if text := strings.TrimSpace(notes.Strip(update.Content.Text)); text != "" {
 				found = append(found, Message{ID: "g" + id, At: at, Role: RolePrompt, Text: cut(text, MaxText)})
 			}
 		case "tool_call":

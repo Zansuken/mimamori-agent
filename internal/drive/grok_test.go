@@ -183,6 +183,9 @@ func playGrok(record string) int {
 			for _, block := range v.Prompt {
 				text += block.Text
 			}
+			if !strings.Contains(text, "mimamori-check") {
+				text = noteTaken(f.record, text)
+			}
 			said := ""
 			if f.broken == "their-hook" {
 				answer(`{"stopReason":"cancelled","_meta":{"cancellationCategory":"HookDenied","cancellationContext":{"reason":"their own"}}}`)

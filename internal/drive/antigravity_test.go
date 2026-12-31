@@ -94,6 +94,26 @@ func (f *fakeAgy) check(prompt string) bool {
 	return true
 }
 
+// noted runs the hook as each of a prompt's two calls to the model does, and records what it was given.
+func (f *fakeAgy) noted(prompt string) {
+	var given []string
+	for call := range 2 {
+		var v struct {
+			Steps []struct {
+				System struct {
+					Text string `json:"systemMessage"`
+				} `json:"systemMessage"`
+			} `json:"injectSteps"`
+		}
+		raw, _ := json.Marshal(f.hook("PreInvocation", map[string]any{"hookEventName": "PreInvocation", "lastUserInput": prompt, "invocationNum": call}))
+		_ = json.Unmarshal(raw, &v)
+		for _, step := range v.Steps {
+			given = append(given, step.System.Text)
+		}
+	}
+	noteSaid(f.record, prompt, strings.Join(given, "|"))
+}
+
 func (f *fakeAgy) say(v string) { fmt.Println(v) }
 
 func (f *fakeAgy) update(v string) {
@@ -311,6 +331,7 @@ func playAgy(record string) int {
 				answer(`{"stopReason":"end_turn"}`)
 				continue
 			}
+			f.noted(text)
 			if strings.HasPrefix(text, "do ") {
 				f.remembers(line, text, answer)
 				continue

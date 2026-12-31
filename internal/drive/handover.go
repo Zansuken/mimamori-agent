@@ -391,6 +391,7 @@ func (m *Manager) changeAgent(t *thread, to, mode string) {
 	}
 	// A new conversation: Claude Code's and Pi's are named by mima, the others name their own.
 	t.state.Session, t.state.Started, t.state.Fork, t.state.Resume = "", false, nil, ""
+	t.state.NotesGiven = ""
 	if to == AgentClaude || to == AgentPi {
 		t.state.Session = newUUID()
 	}
