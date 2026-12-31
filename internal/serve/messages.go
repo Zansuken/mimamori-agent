@@ -38,7 +38,8 @@ type Link struct {
 // `thread-reply`, `thread-mode` or `thread-ack` (MIM-79, MIM-93, MIM-75), `thread-now` (MIM-151), `thread-rewind` or
 // `thread-rewind-undo` (MIM-138), `thread-changes-ack`, `thread-look`,
 // `thread-rest`, `thread-ship` or `thread-ship-ack` (MIM-76), `thread-fetch` or `thread-push` (MIM-109), or
-// `session-find` (MIM-110), `issues-list` or `issue-read` (MIM-111), or `skills-list` (MIM-139).
+// `session-find` (MIM-110), `issues-list` or `issue-read` (MIM-111), `skills-list` (MIM-139),
+// or `claude-notes-list` (MIM-254).
 type Command struct {
 	Type string
 	// Release is a release's: the latest mima, as x.y.z (decision 0124).
@@ -244,6 +245,8 @@ func ParseCommand(text string) (Command, error) {
 		return parseRunsAck(text)
 	case "skills-list":
 		return parseSkillsCommand(text)
+	case "claude-notes-list":
+		return parseClaudeNotesCommand(text)
 	case "release":
 		return parseRelease(text)
 	}

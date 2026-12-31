@@ -618,7 +618,8 @@ func session(ctx context.Context, opts Options, api, token string, threads *driv
 
 	// A project's issues are read off the loop, a few at a time: gh may take a while.
 	issueAnswers, issueTurns := make(chan any), make(chan struct{}, 3)
-	// So is an agent's list of commands and skills (decision 0111), on turns of its own: a slow gh holds none of them.
+	// So are an agent's list of commands and skills (decision 0111) and Claude Code's own notes (0133), on turns of their
+	// own: a slow gh holds none of them.
 	skillTurns := make(chan struct{}, 2)
 
 	ticker := time.NewTicker(opts.PingEvery)
@@ -709,6 +710,22 @@ func session(ctx context.Context, opts Options, api, token string, threads *driv
 						return
 					}
 					answer := answerSkills(ctx, opts, threads, command)
+					<-skillTurns
+					select {
+					case issueAnswers <- answer:
+					case <-ctx.Done():
+					}
+				}()
+			case command.Type == "claude-notes-list":
+				// Answered by the notes, not confirmed. Nothing of them is logged (decision 0133).
+				opts.Log("claude notes: asked")
+				go func() {
+					select {
+					case skillTurns <- struct{}{}:
+					case <-ctx.Done():
+						return
+					}
+					answer := answerClaudeNotes(ctx, opts, threads, command)
 					<-skillTurns
 					select {
 					case issueAnswers <- answer:
