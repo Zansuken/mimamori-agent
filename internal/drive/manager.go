@@ -172,7 +172,8 @@ type state struct {
 	// Handover is what the agent it changed to is given before its first message, until a turn of it ended well
 	// (handover.go, decision 0131).
 	Handover string `json:"handover,omitempty"`
-	// NotesGiven is the digest of the notes its conversation was last given, "" for none (memory_give.go).
+	// NotesGiven is the digest of the notes its conversation was last given, or one of notesUnknown and notesGone,
+	// "" for one never given any (memory_give.go).
 	NotesGiven string `json:"notesGiven,omitempty"`
 	// SaveWork names the agent a switch at a usage limit left, until what it changed is committed before the new agent's
 	// first turn; Switched says a helper's next report tells its lead it changed agent; Withheld is the result of the

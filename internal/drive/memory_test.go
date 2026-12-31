@@ -2,12 +2,16 @@ package drive
 
 import (
 	"encoding/json"
+	"fmt"
 	"io/fs"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/Zansuken/mimamori-agent/internal/notes"
 )
@@ -352,5 +356,103 @@ func TestALeftNotesFileGoes(t *testing.T) {
 	s.open()
 	if _, err := os.Stat(left); err == nil {
 		t.Error("it is still there")
+	}
+}
+
+// claudeHelps is a Claude Code whose help goes wrong: "fails" ends badly, "hangs" never ends, "held" leaves a child that
+// keeps its output open. Each time it is asked is counted.
+func claudeHelps(how, record string) int {
+	if f, err := os.OpenFile(record+".helped", os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o600); err == nil {
+		_, _ = f.WriteString("x")
+		_ = f.Close()
+	}
+	fmt.Println("  " + claudeSnapshotFlag + " <on|off>")
+	switch how {
+	case "fails":
+		return 1
+	case "hangs":
+		time.Sleep(60 * time.Second)
+	case "held":
+		child := exec.Command(os.Args[0])
+		child.Env = append(os.Environ(), "MIMA_FAKE_ROLE=sleeper", "MIMA_FAKE_PID="+record+".pid")
+		child.Stdout = os.Stdout
+		if child.Start() != nil {
+			return 1
+		}
+		until(record + ".pid")
+	}
+	return 0
+}
+
+func (s *setup) helped() int {
+	raw, _ := os.ReadFile(s.record + ".helped")
+	return len(raw)
+}
+
+// A child that keeps the help's output open holds no turn, and what the help said is taken.
+func TestAHeldHelpHoldsNoTurn(t *testing.T) {
+	t.Setenv("MIMA_FAKE_CLAUDE_HELP", "held")
+	s := newSetup(t)
+	t.Cleanup(func() {
+		raw, _ := os.ReadFile(s.record + ".pid")
+		if pid, err := strconv.Atoi(string(raw)); err == nil {
+			if child, err := os.FindProcess(pid); err == nil {
+				_ = child.Kill()
+			}
+		}
+	})
+	began := time.Now()
+	s.startNoted(AgentClaude, "default", "reply", firstNotes)
+	s.waitTurns(id, 1)
+	if took := time.Since(began); took > 10*time.Second {
+		t.Errorf("the turn took %s", took)
+	}
+	if !slices.Contains(s.calls()[0].Args, claudeSnapshotFlag) {
+		t.Error("what the help said is lost")
+	}
+}
+
+// A help that fails is asked once for that program, not on each turn: the notes go as with an older Claude Code. Another
+// program is asked again.
+func TestAHelpThatFailsIsAskedOnce(t *testing.T) {
+	t.Setenv("MIMA_FAKE_CLAUDE_HELP", "fails")
+	s := newSetup(t)
+	s.startNoted(AgentClaude, "default", "reply", firstNotes)
+	s.waitTurns(id, 1)
+	s.sendNoted("default", "reply", secondNotes)
+	s.waitTurns(id, 2)
+	if got := s.helped(); got != 1 {
+		t.Errorf("asked %d times", got)
+	}
+	if got := s.noted(); len(got) != 2 || got[1].Front == "" || got[1].Own == "" {
+		t.Error("the changed notes were not given")
+	}
+	s.m.mu.Lock()
+	s.m.claudeHelpOf.size++
+	s.m.mu.Unlock()
+	s.sendNoted("default", "reply", secondNotes)
+	s.waitTurns(id, 3)
+	if got := s.helped(); got != 2 {
+		t.Errorf("another program: asked %d times in all", got)
+	}
+}
+
+// Stop ends a help that hangs, and the program is asked again on the next turn: nothing says it can't answer.
+func TestStopEndsAHelpThatHangs(t *testing.T) {
+	t.Setenv("MIMA_FAKE_CLAUDE_HELP", "hangs")
+	s := newSetup(t)
+	s.startNoted(AgentClaude, "default", "reply", firstNotes)
+	s.until("the help", func() bool { return s.helped() == 1 })
+	began := time.Now()
+	s.m.Stop(id)
+	if last := lastTurn(s.waitTurns(id, 1)); last.Status != StatusStopped || time.Since(began) > 5*time.Second {
+		t.Errorf("the turn ended %s after %s", last.Status, time.Since(began))
+	}
+	s.quiet(id)
+	t.Setenv("MIMA_FAKE_CLAUDE_HELP", "")
+	s.sendNoted("default", "reply", firstNotes)
+	s.waitTurns(id, 2)
+	if calls := s.calls(); len(calls) != 1 || !slices.Contains(calls[0].Args, claudeSnapshotFlag) {
+		t.Error("the program wasn't asked again")
 	}
 }

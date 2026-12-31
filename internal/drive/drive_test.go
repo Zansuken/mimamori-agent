@@ -107,6 +107,9 @@ func fakeClaude(record string) int {
 		return 0
 	}
 	if slices.Contains(os.Args, "--help") {
+		if how := os.Getenv("MIMA_FAKE_CLAUDE_HELP"); how != "" {
+			return claudeHelps(how, record)
+		}
 		// An older one doesn't know the last flag.
 		fmt.Println("  --append-system-prompt <prompt>")
 		if os.Getenv("MIMA_FAKE_CLAUDE_OLD") == "" {

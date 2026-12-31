@@ -5,6 +5,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"errors"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -81,7 +82,7 @@ func (m *Manager) giveNotes(t *thread, msg *message, command bool) (over func())
 			filed = notes.Gone
 		}
 	case AgentClaude:
-		n.snapshot = m.claudeSnapshot()
+		n.snapshot = m.claudeSnapshot(t)
 		// This Claude Code may have recorded what its conversation began with.
 		front = !n.snapshot && n.fresh && (st.Started || st.Fork != nil || st.Resume != "")
 	}
@@ -141,8 +142,9 @@ func (t *thread) notesLost() {
 const claudeSnapshotFlag = "--system-prompt-snapshot"
 
 // claudeSnapshot says whether the installed Claude Code knows that flag, by its own help, never by a turn that fails:
-// asked once for each version of the program.
-func (m *Manager) claudeSnapshot() bool {
+// asked once for each version of the program, one that can't answer included. Stop ends the question, which then answers
+// nothing.
+func (m *Manager) claudeSnapshot(t *thread) bool {
 	path, err := m.opts.Claude()
 	if err != nil {
 		return false
@@ -159,16 +161,22 @@ func (m *Manager) claudeSnapshot() bool {
 	if ok {
 		return known
 	}
-	ctx, cancel := context.WithTimeout(m.ctx, 15*time.Second)
+	turn, over := m.bound(t)
+	defer over()
+	ctx, cancel := context.WithTimeout(turn, 15*time.Second)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, path, "--help")
-	detach(cmd)
+	cmd.WaitDelay = time.Second
+	asAgent(cmd)
 	said, err := cmd.Output()
-	if err != nil {
-		// Asked again on the next turn.
+	if turn.Err() != nil {
 		return false
 	}
-	known = bytes.Contains(said, []byte(claudeSnapshotFlag))
+	// It ended well, whatever child of it keeps the output open.
+	if errors.Is(err, exec.ErrWaitDelay) {
+		err = nil
+	}
+	known = err == nil && bytes.Contains(said, []byte(claudeSnapshotFlag))
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	m.claudeHelp, m.claudeHelpOf = known, program
