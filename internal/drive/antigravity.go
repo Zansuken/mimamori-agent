@@ -613,6 +613,16 @@ func (p *antigravityTurn) tool(u agyUpdate) {
 			return
 		}
 	}
+	// Nor is what agy reads of that tool, in the folder it keeps for the turn's server, before it calls it.
+	if p.t.offer != "" && c.name == "read_file" {
+		switch path := argPath(c.args); {
+		case path == "" && !ended:
+			return
+		case filepath.Base(filepath.Dir(path)) == p.t.offer && slices.Contains([]string{notes.Tool + ".json", "instructions.md"}, filepath.Base(path)):
+			c.ended = ended
+			return
+		}
+	}
 	// agy lets a call go ahead when its hook fails: a protected write that did not ask stops the turn, once shown.
 	if u.Status == "completed" && !p.asked[u.ID] {
 		var args map[string]any

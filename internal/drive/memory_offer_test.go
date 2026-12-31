@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -69,6 +70,11 @@ func (f *fakeAgy) offers() {
 		return `{"ServerName":"` + server + `","ToolName":"offer_note","Arguments":` + offerArgs + `}`
 	}
 	ours := call(ourServer.FindString(string(raw)))
+	// It reads what the server's tools are in a folder it keeps for it, before it calls one.
+	for i, file := range []string{"offer_note.json", "instructions.md", "start_helper.json"} {
+		path := filepath.Join(f.dir, "mcp", ourServer.FindString(string(raw)), file)
+		f.call("tool_call", fmt.Sprint("r", i), "read_file", `{"Path":`+quote(path)+`}`, "completed", `,"rawOutput":"the tool"`)
+	}
 	// First with its name alone.
 	f.update(`{"sessionUpdate":"tool_call","toolCallId":"t2","name":"call_mcp_tool","status":"pending","title":"offer_note"}`)
 	f.ask(4, "t2", "call_mcp_tool", ours, allowOnce)
@@ -137,6 +143,11 @@ func TestAnOfferIsNotInTheThread(t *testing.T) {
 			}
 			if _, shown := calls["t2"]; shown {
 				t.Error("the call is shown")
+			}
+			_, tool := calls["r0"]
+			_, instructions := calls["r1"]
+			if _, other := calls["r2"]; tool || instructions || a.agent == AgentAntigravity && !other {
+				t.Error("reading what offer_note is shows, or reading another tool doesn't")
 			}
 			if _, shown := calls["t3"]; !shown {
 				t.Error("another call isn't shown")
