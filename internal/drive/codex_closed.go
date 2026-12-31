@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io/fs"
+	"maps"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -215,6 +216,7 @@ func (p *codexTurn) open(ctx context.Context, method string, params map[string]a
 		if projects != nil {
 			config["projects"] = projects
 		}
+		maps.Copy(config, codexMemoryOff)
 		asked["config"] = config
 		opened = codexOpened{}
 		p.crowded = way.crowded
@@ -242,6 +244,11 @@ func (p *codexTurn) open(ctx context.Context, method string, params map[string]a
 	}
 	return opened, shownError(codexOpen)
 }
+
+// codexMemoryOff keeps a thread out of the memory a member may have turned on in Codex: it reads none, and is no source for
+// a later one (decision 0133). In the call's own config, where a key Codex doesn't know changes nothing; with -c it
+// wouldn't start.
+var codexMemoryOff = map[string]any{"features.memories": false, "memories.use_memories": false, "memories.generate_memories": false}
 
 // codexTooOld is what to say of a Codex that doesn't know a call: its own error otherwise.
 func codexTooOld(err error) error {

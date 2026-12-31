@@ -326,8 +326,9 @@ func TestClaudeCodeIsAskedAboutItsFlag(t *testing.T) {
 		s := newSetup(t)
 		s.startNoted(AgentClaude, "default", "reply", []string{})
 		s.waitTurns(id, 1)
-		if args := s.calls()[0].Args; slices.Contains(args, claudeSnapshotFlag) || slices.Contains(args, "--append-system-prompt-file") {
-			t.Error("a member with no note has Claude Code started another way")
+		// The flag is there for Claude Code's own notes (decision 0133), with nothing of ours.
+		if !flagged(s, 0) || slices.Contains(s.calls()[0].Args, "--append-system-prompt-file") {
+			t.Error("a member with no note is given a file, or an old conversation keeps Claude Code's own notes")
 		}
 	})
 }

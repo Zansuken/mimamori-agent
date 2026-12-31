@@ -152,7 +152,7 @@ func (d codex) fork(ctx context.Context, _ *thread, dir string, p place) (string
 	// The next turn sets the policy, the permissions and the model of its own (decision 0121): nothing runs here.
 	var made codexOpened
 	way := legacyWay("on-request", "read-only")
-	params := map[string]any{"threadId": p.Session, "beforeTurnId": p.At, "cwd": dir}
+	params := map[string]any{"threadId": p.Session, "beforeTurnId": p.At, "cwd": dir, "config": codexMemoryOff}
 	maps.Copy(params, way.params)
 	err = setupCall(ctx, client, "thread/fork", params, &made)
 	if err == nil && !way.took(made) {

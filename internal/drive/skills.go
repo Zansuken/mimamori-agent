@@ -399,7 +399,12 @@ func frontMatter(file string) (name, description string, ok bool) {
 	if err != nil {
 		return "", "", false
 	}
-	lines := strings.Split(strings.ReplaceAll(strings.TrimPrefix(string(raw), "\ufeff"), "\r\n", "\n"), "\n")
+	return headSays(string(raw))
+}
+
+// headSays reads them from the text of a file.
+func headSays(raw string) (name, description string, ok bool) {
+	lines := strings.Split(strings.ReplaceAll(strings.TrimPrefix(raw, "\ufeff"), "\r\n", "\n"), "\n")
 	fence := func(line string) bool { return strings.TrimRight(line, " \t") == "---" }
 	if !fence(lines[0]) {
 		return "", "", false
@@ -515,12 +520,15 @@ func askClaude(ctx context.Context, home, path string, more ...string) []byte {
 	}
 	// A file, not an argument: `claude` may be a script that would mangle the quotes of one.
 	settings := filepath.Join(dir, "claude-probe.json")
-	if os.WriteFile(settings, []byte(`{"disableAllHooks":true}`), 0o600) != nil {
+	said := map[string]any{"disableAllHooks": true}
+	withoutMemory(said)
+	raw, _ := json.Marshal(said)
+	if os.WriteFile(settings, raw, 0o600) != nil {
 		return nil
 	}
 	cmd := exec.CommandContext(ctx, path, append([]string{"--print", "--input-format", "stream-json", "--output-format",
 		"stream-json", "--verbose", "--no-session-persistence", "--strict-mcp-config", "--settings", settings}, more...)...)
-	cmd.Dir = dir
+	cmd.Dir, cmd.Env = dir, claudeEnv("")
 	cmd.WaitDelay = time.Second
 	cmd.Stdin = strings.NewReader(`{"type":"control_request","request_id":"levels","request":{"subtype":"initialize"}}` + "\n")
 	asAgent(cmd)

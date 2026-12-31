@@ -52,14 +52,13 @@ func (d claude) turn(t *thread, msg message, dir string) (string, string) {
 		// Beside the member's own servers, for this process only. Its tools ask nobody (decision 0113).
 		args = append(args, "--mcp-config", msg.tools.file, "--allowedTools", strings.Join(msg.tools.mcpTools(), ","))
 	}
-	if n := msg.notes; n != nil {
-		if n.snapshot {
-			args = append(args, claudeSnapshotFlag, "off")
-		}
-		// Only its path: other programs of the machine can read a command line.
-		if n.file != "" {
-			args = append(args, "--append-system-prompt-file", n.file)
-		}
+	if m.claudeSnapshot(t) {
+		// What a conversation began with may hold Claude Code's own notes, or earlier ones of the member's (0132, 0133).
+		args = append(args, claudeSnapshotFlag, "off")
+	}
+	// Only its path: other programs of the machine can read a command line.
+	if n := msg.notes; n != nil && n.file != "" {
+		args = append(args, "--append-system-prompt-file", n.file)
 	}
 	session, from := claudeSession(t, st), m.claudeSource(t, st)
 	copies := from != nil
@@ -218,16 +217,29 @@ func (d claude) turn(t *thread, msg message, dir string) (string, string) {
 // effortVar is the variable by which a machine sets how hard Claude Code thinks: it wins over --effort.
 const effortVar = "CLAUDE_CODE_EFFORT_LEVEL"
 
-// claudeEnv is a driven turn's environment: the machine's own, without effortVar when the turn has a level.
+// claudeEnv is the environment of a run of Claude Code: the machine's own, without effortVar when the turn has a level,
+// and with its own memory off.
 func claudeEnv(level string, more ...string) []string {
-	env := os.Environ()
-	if level != "" {
-		env = slices.DeleteFunc(env, func(v string) bool {
-			name, _, _ := strings.Cut(v, "=")
-			return strings.EqualFold(name, effortVar)
-		})
+	env := slices.DeleteFunc(os.Environ(), func(v string) bool {
+		name, _, _ := strings.Cut(v, "=")
+		return strings.EqualFold(name, claudeMemoryVar) || level != "" && strings.EqualFold(name, effortVar)
+	})
+	return append(append(env, claudeMemoryVar+"=1"), more...)
+}
+
+// claudeMemoryVar turns off the notes Claude Code keeps for itself: it neither reads nor writes them (decision 0133). A
+// version that doesn't know it ignores it.
+const claudeMemoryVar = "CLAUDE_CODE_DISABLE_AUTO_MEMORY"
+
+// withoutMemory says the same in the settings of one run, over what is there: the member's settings or the project's may
+// set the variable too, and win over the environment, never over these. Only a file of mima's own is given them.
+func withoutMemory(settings map[string]any) {
+	env, _ := settings["env"].(map[string]any)
+	if env == nil {
+		env = map[string]any{}
 	}
-	return append(env, more...)
+	env[claudeMemoryVar] = "1"
+	settings["env"], settings["autoMemoryEnabled"] = env, false
 }
 
 // takenID is the id of a message a line says Claude Code took: the message replayed (--replay-user-messages), or its

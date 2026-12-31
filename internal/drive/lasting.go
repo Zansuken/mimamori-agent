@@ -129,6 +129,7 @@ func (m *Manager) claudeSettings(thread, folder string, c closure) ([]string, er
 	settings["hooks"] = hooks
 	// A project can turn every hook off, this one with them, unless the turn's own settings say otherwise.
 	settings["disableAllHooks"] = false
+	withoutMemory(settings)
 	raw, _ := json.Marshal(settings)
 	path := m.turnSettingsPath(thread)
 	if err := writeAtomic(filepath.Dir(path), path, raw); err != nil {

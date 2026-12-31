@@ -99,6 +99,8 @@ type invocation struct {
 	Session string `json:"session"`
 	// Effort is the machine's own CLAUDE_CODE_EFFORT_LEVEL as the run got it.
 	Effort string `json:"effort"`
+	// Memory is why the run would keep Claude Code's own notes, "" when it wouldn't (claude_memory_test.go).
+	Memory string `json:"memory"`
 }
 
 func fakeClaude(record string) int {
@@ -131,7 +133,7 @@ func fakeClaude(record string) int {
 	dir, _ := os.Getwd()
 	raw, _ := json.Marshal(invocation{Args: os.Args[1:], Dir: dir, Prompt: line, Text: prompt, Driven: os.Getenv(DrivenEnv),
 		Thread: os.Getenv(ThreadEnv), Session: os.Getenv(SessionEnv),
-		Effort: os.Getenv("CLAUDE_CODE_EFFORT_LEVEL")})
+		Effort: os.Getenv("CLAUDE_CODE_EFFORT_LEVEL"), Memory: ownMemory()})
 	if f, err := os.OpenFile(record, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o600); err == nil {
 		_, _ = f.Write(append(raw, '\n'))
 		_ = f.Close()
@@ -322,6 +324,7 @@ func newSetup(t *testing.T) *setup {
 	// Transcripts are looked for under the test's home, whatever this machine sets.
 	t.Setenv("CLAUDE_CONFIG_DIR", "")
 	s.open()
+	t.Cleanup(s.checkOwnMemory)
 	return s
 }
 
@@ -449,7 +452,7 @@ func TestATurnBecomesEntries(t *testing.T) {
 		t.Fatalf("calls %+v", calls)
 	}
 	want := []string{"--print", "--output-format", "stream-json", "--verbose", "--replay-user-messages", "--model", "sonnet", "--permission-mode", "bypassPermissions",
-		"--input-format", "stream-json", "--permission-prompt-tool", "stdio", "--allow-dangerously-skip-permissions", "--settings", s.m.turnSettingsPath(id), "--session-id", id}
+		"--input-format", "stream-json", "--permission-prompt-tool", "stdio", "--allow-dangerously-skip-permissions", "--settings", s.m.turnSettingsPath(id), "--system-prompt-snapshot", "off", "--session-id", id}
 	if strings.Join(calls[0].Args, " ") != strings.Join(want, " ") {
 		t.Errorf("args %q", calls[0].Args)
 	}
@@ -479,7 +482,8 @@ func TestTheNextTurnResumes(t *testing.T) {
 		t.Fatalf("calls %d", len(calls))
 	}
 	want := []string{"--print", "--output-format", "stream-json", "--verbose", "--replay-user-messages", "--permission-mode", "plan",
-		"--input-format", "stream-json", "--permission-prompt-tool", "stdio", "--allow-dangerously-skip-permissions", "--settings", s.m.turnSettingsPath(id), "--resume", id}
+		"--input-format", "stream-json", "--permission-prompt-tool", "stdio", "--allow-dangerously-skip-permissions", "--settings", s.m.turnSettingsPath(id),
+		"--system-prompt-snapshot", "off", "--resume", id}
 	if strings.Join(calls[1].Args, " ") != strings.Join(want, " ") {
 		t.Errorf("args %q", calls[1].Args)
 	}
