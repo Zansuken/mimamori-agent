@@ -1,0 +1,12 @@
+{
+	"offer": [
+		"claude-code",
+		"codex",
+		"antigravity",
+		"opencode"
+	],
+	"read": [
+		"pi",
+		"grok"
+	]
+}

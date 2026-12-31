@@ -95,6 +95,8 @@ type ResumeGo struct {
 	Rules             *Rules
 	// Helpers says the turn's agent may ask for helpers (helpers.go).
 	Helpers bool
+	// Notes are the member's, nil from a server that doesn't know them (memory.go).
+	Notes []string
 }
 
 // startedBy is who started the turn when its owner did not, "" when they did. A resume goes on with the turn that stopped.
@@ -423,6 +425,7 @@ func (m *Manager) AllowResume(id string, answer ResumeGo) {
 		waiting = []message{{text: answer.Text, model: answer.Model, mode: answer.Mode, helpers: answer.Helpers, goesOn: l.From}}
 	}
 	waiting[0].resume = true
+	m.learnNotes(answer.Notes)
 	t.queue = waiting[1:]
 	// begin saves the order's end with the turn's start: a crash loses both or neither.
 	m.begin(t, waiting[0])

@@ -144,6 +144,10 @@ type Command struct {
 	Setup     drive.CommandTexts
 	Run       drive.RunOrder
 	RunAnswer drive.RunAnswer
+	// Noted is what a command that starts a turn says of its member's notes, and NoteOK the answer of a
+	// thread-note-answer to Ask (decision 0132).
+	Noted  drive.Noted
+	NoteOK bool
 }
 
 // maxProjectID bounds a project's id, as the server does.
@@ -226,6 +230,8 @@ func ParseCommand(text string) (Command, error) {
 		return parseQueueCommand(text)
 	case "thread-helper-answer":
 		return parseHelperAnswer(text)
+	case "thread-note-answer":
+		return parseNoteAnswer(text)
 	case "thread-helper-go":
 		return parseHelperGo(text)
 	case "thread-setup":
@@ -549,10 +555,12 @@ func parseThreadCommand(kind, text string) (Command, error) {
 			Number int    `json:"number"`
 			Ask    string `json:"ask"`
 		} `json:"helper"`
-		Ask     *string `json:"ask"`
-		Helpers *bool   `json:"helpers"`
-		Unsure  *bool   `json:"unsure"`
-		Start   *bool   `json:"start"`
+		Ask     *string   `json:"ask"`
+		Helpers *bool     `json:"helpers"`
+		Unsure  *bool     `json:"unsure"`
+		Start   *bool     `json:"start"`
+		Notes   sentNotes `json:"notes"`
+		Offers  *bool     `json:"offers"`
 	}
 	if err := strict(text, &v); err != nil {
 		return Command{}, err
@@ -662,6 +670,16 @@ func parseThreadCommand(kind, text string) (Command, error) {
 			return Command{}, errors.New("helpers go with a turn that may have them, only")
 		}
 		cmd.Helpers = !turn
+	}
+	owners := brings || kind == "thread-unsent-send"
+	if v.Notes != nil && !owners && !turn {
+		return Command{}, errors.New("a field of another command")
+	}
+	if v.Offers != nil && (!owners || !*v.Offers || v.Notes == nil || v.Ask != nil || v.Helper != nil) {
+		return Command{}, errors.New("a note is offered in a turn of the thread's owner that has the notes, only")
+	}
+	if !turn {
+		cmd.Noted = drive.Noted{Notes: v.Notes, Offers: v.Offers != nil}
 	}
 	if v.Ask != nil {
 		if kind != "thread-send" || !drive.ValidID(*v.Ask) || v.Now != nil {
@@ -855,7 +873,7 @@ func parseThreadCommand(kind, text string) (Command, error) {
 			return Command{}, errors.New("a turn's text, model or mode out of bounds")
 		}
 		cmd.Go.Text, cmd.Go.Model, cmd.Go.Mode, cmd.Go.Rules = *v.Text, *v.Model, *v.Mode, rules
-		cmd.Go.Helpers = v.Helpers != nil
+		cmd.Go.Helpers, cmd.Go.Notes = v.Helpers != nil, v.Notes
 		return cmd, nil
 	case "thread-resume":
 		if !drive.ValidID(*v.Order) {
@@ -875,7 +893,7 @@ func parseThreadCommand(kind, text string) (Command, error) {
 			return Command{}, errors.New("a turn's text, model or mode out of bounds")
 		}
 		cmd.ResumeGo.Text, cmd.ResumeGo.Model, cmd.ResumeGo.Mode, cmd.ResumeGo.Rules = *v.Text, *v.Model, *v.Mode, rules
-		cmd.ResumeGo.Helpers = v.Helpers != nil
+		cmd.ResumeGo.Helpers, cmd.ResumeGo.Notes = v.Helpers != nil, v.Notes
 		return cmd, nil
 	case "thread-changes-ack", "thread-ship-ack", "thread-watch-ack", "thread-limit-ack":
 		if *v.Rev < 1 {

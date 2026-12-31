@@ -64,7 +64,7 @@ func TestParseCommandReadsAWatch(t *testing.T) {
 		t.Errorf("off %+v", off)
 	}
 	turn := read("thread-watch-go-turn")
-	if want := (drive.WatchGo{Watch: on.Watch.Watch, Step: "turn", OK: true, Text: "The checks of pull request #12 fail.", Model: "sonnet", Mode: "ask"}); turn.Go != want {
+	if want := (drive.WatchGo{Watch: on.Watch.Watch, Step: "turn", OK: true, Text: "The checks of pull request #12 fail.", Model: "sonnet", Mode: "ask"}); !reflect.DeepEqual(turn.Go, want) {
 		t.Errorf("go %+v", turn.Go)
 	}
 	if push := read("thread-watch-go-push"); !push.Go.OK || push.Go.Step != "push" || push.Go.Text != "" {

@@ -68,17 +68,17 @@ func TestParseCommandReadsAResume(t *testing.T) {
 		t.Errorf("off %+v", off)
 	}
 	want := drive.ResumeGo{Order: on.Resume.Order, OK: true, Text: "Continue where you stopped.", Model: "sonnet", Mode: "ask"}
-	if yes := read("thread-resume-go"); yes.ResumeGo != want {
+	if yes := read("thread-resume-go"); !reflect.DeepEqual(yes.ResumeGo, want) {
 		t.Errorf("go %+v", yes.ResumeGo)
 	}
 	if ruled := read("thread-resume-go-rules"); ruled.ResumeGo.Rules == nil || ruled.ResumeGo.Rules.Mode != "accept-edits" {
 		t.Errorf("go %+v", ruled.ResumeGo)
 	}
 	want.Helpers = true
-	if lead := read("thread-resume-go-helpers"); lead.ResumeGo != want || lead.Helpers {
+	if lead := read("thread-resume-go-helpers"); !reflect.DeepEqual(lead.ResumeGo, want) || lead.Helpers {
 		t.Errorf("go %+v", lead.ResumeGo)
 	}
-	if no := read("thread-resume-go-no"); no.ResumeGo != (drive.ResumeGo{Order: on.Resume.Order}) {
+	if no := read("thread-resume-go-no"); !reflect.DeepEqual(no.ResumeGo, drive.ResumeGo{Order: on.Resume.Order}) {
 		t.Errorf("go %+v", no.ResumeGo)
 	}
 	if ack := read("thread-limit-ack"); ack.Rev != 2 {

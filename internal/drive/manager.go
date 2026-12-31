@@ -227,6 +227,8 @@ type message struct {
 	// (decision 0131). "" keeps the thread's. switching says that change is the switch at a usage limit (switch.go).
 	agent     string
 	switching bool
+	// offers says its command let the turn's agent offer a note (memory.go).
+	offers bool
 }
 
 type thread struct {
@@ -308,6 +310,8 @@ type thread struct {
 	wakeWait  time.Duration
 	// telling are the results the turn being set up tells, until its agent has them.
 	telling []helperResult
+	// offering is the note its running turn's agent offers, while the room answers (memory.go).
+	offering *noteAsking
 	// hit is the usage limit the running turn ended on, a zero time when its reset is unknown; resuming says its turns
 	// began with a resume. resumeAsked is when the room was asked for one, resumeSent that the question left, and
 	// resumeNext when to ask again after a no (resume.go).
@@ -340,7 +344,11 @@ type Manager struct {
 	// ordered says the room said the member keeps an order of agents on (switch.go): only then does a helper's report wait
 	// for the room's ack at a limit. Unknown until it says, as after a restart while offline: false.
 	ordered bool
-	changed chan struct{}
+	// memory is the member's notes as last sent, nil while no command brought them (memory.go). In memory only.
+	memory []string
+	// notesRead are the notes given to agents that the room was not told of yet.
+	notesRead []NotesRead
+	changed   chan struct{}
 	// progressed is signalled when a step's progress changed.
 	progressed chan struct{}
 	// fetching are the threads whose branch is being fetched, brought the repository it was fetched into until they
@@ -595,7 +603,7 @@ func (m *Manager) StartAgent(agent, id, path string, worktree bool, prompt, mode
 }
 
 func (t Turns) StartAgent(agent, id, path string, worktree bool, prompt, model, mode string, images ...Image) {
-	t.m.start(id, state{Agent: agent, Path: path, Worktree: worktree, Rules: t.rules},
+	t.start(id, state{Agent: agent, Path: path, Worktree: worktree, Rules: t.rules},
 		message{text: prompt, model: model, mode: mode, level: t.level, images: images, files: t.files})
 }
 
@@ -606,11 +614,12 @@ func (m *Manager) StartFrom(agent, id, path, base, prompt, model, mode string, i
 }
 
 func (t Turns) StartFrom(agent, id, path, base, prompt, model, mode string, images ...Image) {
-	t.m.start(id, state{Agent: agent, Path: path, Worktree: true, Continued: true, Base: base, Rules: t.rules},
+	t.start(id, state{Agent: agent, Path: path, Worktree: true, Continued: true, Base: base, Rules: t.rules},
 		message{text: prompt, model: model, mode: mode, level: t.level, images: images, files: t.files})
 }
 
-func (m *Manager) start(id string, from state, msg message) {
+func (at Turns) start(id string, from state, msg message) {
+	m := at.m
 	if from.Agent == AgentClaude {
 		from.Agent = ""
 	}
@@ -624,6 +633,7 @@ func (m *Manager) start(id string, from state, msg message) {
 		return
 	}
 	delete(m.brought, id)
+	at.note(&msg)
 	from.Project = m.opts.Project(from.Path)
 	t := &thread{id: id, state: from}
 	m.threads[id] = t
@@ -667,6 +677,7 @@ func (at Turns) sendLocked(command, id string, msg message) {
 		return
 	}
 	msg.command, msg.level, msg.helpers, msg.switching = command, at.level, at.helpers, at.switching
+	at.note(&msg)
 	// To another agent (decision 0131): handed over before anything else, or refused with its reason under the message.
 	// A turn that started since the server let it through is never written into: the message waits with its change, which
 	// is decided as its turn comes (changeAt).

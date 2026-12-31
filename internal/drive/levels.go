@@ -39,6 +39,8 @@ type Turns struct {
 	agent   string
 	// switching says the change of agent is the switch at a usage limit (switch.go).
 	switching bool
+	// noted is what the command said of the member's notes (memory.go).
+	noted Noted
 }
 
 // At is the manager's starts and messages at a level.

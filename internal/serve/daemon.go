@@ -506,6 +506,23 @@ func session(ctx context.Context, opts Options, api, token string, threads *driv
 		}
 		return nil
 	}
+	// A note an agent offers, and how many notes one was given (decision 0132): each said once, and only of a turn whose
+	// command brought the notes, so an older server never hears of them.
+	sendNotes := func() error {
+		for _, r := range threads.NotesRead() {
+			message, _ := json.Marshal(NewNotesRead(r))
+			if err := conn.Write(ctx, string(message)); err != nil {
+				return err
+			}
+		}
+		for _, a := range threads.NoteAsks() {
+			message, _ := json.Marshal(NewNoteAsk(a))
+			if err := conn.Write(ctx, string(message)); err != nil {
+				return err
+			}
+		}
+		return nil
+	}
 	// What the setup is of each thread whose worktree was just made (decision 0123): asked once a connection.
 	sendSetups := func() error {
 		for _, c := range threads.SetupClaims() {
@@ -525,6 +542,9 @@ func session(ctx context.Context, opts Options, api, token string, threads *driv
 		return err
 	}
 	if err := sendHelpers(); err != nil {
+		return err
+	}
+	if err := sendNotes(); err != nil {
 		return err
 	}
 	if err := sendSetups(); err != nil {
@@ -739,6 +759,9 @@ func session(ctx context.Context, opts Options, api, token string, threads *driv
 			if err := sendHelpers(); err != nil {
 				return err
 			}
+			if err := sendNotes(); err != nil {
+				return err
+			}
 			if err := sendSetups(); err != nil {
 				return err
 			}
@@ -930,19 +953,19 @@ func runThreadCommand(opts Options, threads *drive.Manager, command Command) boo
 	case "thread-start":
 		if of := command.Helper; of != nil {
 			opts.Log("thread %s: start, helper of %s", command.Thread, of.Lead)
-			return threads.At(command.Level).Under(command.Rules).StartHelper(command.Thread, command.Path, *of, command.Ask,
+			return threads.At(command.Level).Under(command.Rules).Noting(command.Noted).StartHelper(command.Thread, command.Path, *of, command.Ask,
 				command.Agent, command.Text, command.Model, command.Mode)
 		}
 		opts.Log("thread %s: start", command.Thread)
 		if command.Session != "" {
-			threads.At(command.Level).Under(command.Rules).With(command.Attached).StartSession(command.Thread, command.Path, command.Session, command.Text, command.Model, command.Mode, command.Images...)
+			threads.At(command.Level).Under(command.Rules).Noting(command.Noted).With(command.Attached).StartSession(command.Thread, command.Path, command.Session, command.Text, command.Model, command.Mode, command.Images...)
 			break
 		}
 		if command.From != "" {
-			threads.At(command.Level).Under(command.Rules).With(command.Attached).StartFrom(command.Agent, command.Thread, command.Path, command.Base, command.Text, command.Model, command.Mode, command.Images...)
+			threads.At(command.Level).Under(command.Rules).Noting(command.Noted).With(command.Attached).StartFrom(command.Agent, command.Thread, command.Path, command.Base, command.Text, command.Model, command.Mode, command.Images...)
 			break
 		}
-		threads.At(command.Level).Under(command.Rules).With(command.Attached).StartAgent(command.Agent, command.Thread, command.Path, command.Worktree, command.Text, command.Model, command.Mode, command.Images...)
+		threads.At(command.Level).Under(command.Rules).Noting(command.Noted).With(command.Attached).StartAgent(command.Agent, command.Thread, command.Path, command.Worktree, command.Text, command.Model, command.Mode, command.Images...)
 	case "thread-fetch":
 		opts.Log("thread %s: fetch", command.Thread)
 		threads.Fetch(command.ID, command.Thread, command.Path, command.Branch, command.Base)
@@ -951,7 +974,7 @@ func runThreadCommand(opts Options, threads *drive.Manager, command Command) boo
 		threads.PushOnce(command.ID, command.Thread, command.Branch, command.Message)
 	case "thread-send":
 		opts.Log("thread %s: send", command.Thread)
-		turns := threads.At(command.Level).Under(command.Rules)
+		turns := threads.At(command.Level).Under(command.Rules).Noting(command.Noted)
 		if command.Ask != "" {
 			return turns.SendAsked(command.ID, command.Thread, command.Ask, command.Text, command.Model, command.Mode)
 		}
@@ -966,13 +989,13 @@ func runThreadCommand(opts Options, threads *drive.Manager, command Command) boo
 		threads.At("").Under(command.Rules).NowOnce(command.ID, command.Thread, command.Waiting)
 	case "thread-unsent-send":
 		opts.Log("thread %s: send a message a restart left unsent", command.Thread)
-		threads.At("").Under(command.Rules).UnsentOnce(command.ID, command.Thread, command.Waiting, true)
+		threads.At("").Under(command.Rules).Noting(command.Noted).UnsentOnce(command.ID, command.Thread, command.Waiting, true)
 	case "thread-unsent-remove":
 		opts.Log("thread %s: remove a message a restart left unsent", command.Thread)
 		threads.At("").UnsentOnce(command.ID, command.Thread, command.Waiting, false)
 	case "thread-rewind":
 		opts.Log("thread %s: go back", command.Thread)
-		threads.At(command.Level).Under(command.Rules).Helping(command.Helpers).With(command.Attached).RewindOnce(command.ID, command.Thread, command.To, command.Restore, command.Text, command.Model, command.Mode, command.Images...)
+		threads.At(command.Level).Under(command.Rules).Noting(command.Noted).Helping(command.Helpers).With(command.Attached).RewindOnce(command.ID, command.Thread, command.To, command.Restore, command.Text, command.Model, command.Mode, command.Images...)
 	case "thread-rewind-undo":
 		opts.Log("thread %s: undo going back", command.Thread)
 		threads.UndoOnce(command.ID, command.Thread, command.To)
@@ -1010,6 +1033,8 @@ func runThreadCommand(opts Options, threads *drive.Manager, command Command) boo
 		threads.Allow(command.Thread, command.Go)
 	case "thread-helper-answer":
 		threads.AnswerHelper(command.Thread, command.Answer)
+	case "thread-note-answer":
+		threads.AnswerNote(command.Thread, command.Ask, command.NoteOK)
 	case "thread-helper-go":
 		threads.Wake(command.Thread, command.Wake)
 	case "thread-watch-ack":

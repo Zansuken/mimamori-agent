@@ -96,6 +96,8 @@ type WatchGo struct {
 	Rules *Rules
 	// Helpers says the turn's agent may ask for helpers (helpers.go).
 	Helpers bool
+	// Notes are the member's, nil from a server that doesn't know them (memory.go).
+	Notes []string
 }
 
 // WatchReport is a thread's watch, on or why it ended, not yet acked. Stopped is empty while it is on.
@@ -478,6 +480,7 @@ func (m *Manager) Allow(id string, answer WatchGo) {
 		m.opts.Log("thread %s: watch turn (%s)", id, c.event)
 		m.rule(t, answer.Rules)
 		// begin saves the event with the turn's start: a crash loses both or neither.
+		m.learnNotes(answer.Notes)
 		m.begin(t, message{text: answer.Text, model: answer.Model, mode: answer.Mode, watch: true, helpers: answer.Helpers})
 		return
 	}

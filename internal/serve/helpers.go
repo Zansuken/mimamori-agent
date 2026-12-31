@@ -108,6 +108,7 @@ func parseHelperGo(text string) (Command, error) {
 		Model  *string    `json:"model"`
 		Mode   *string    `json:"mode"`
 		Rules  *sentRules `json:"rules"`
+		Notes  sentNotes  `json:"notes"`
 	}
 	if err := strict(text, &v); err != nil {
 		return Command{}, err
@@ -117,7 +118,7 @@ func parseHelperGo(text string) (Command, error) {
 	}
 	wake := drive.HelperGo{Claim: v.Claim, OK: *v.OK}
 	if !wake.OK {
-		if v.Why == nil || !drive.ValidHelperWait(*v.Why) || v.Model != nil || v.Mode != nil || v.Rules != nil {
+		if v.Why == nil || !drive.ValidHelperWait(*v.Why) || v.Model != nil || v.Mode != nil || v.Rules != nil || v.Notes != nil {
 			return Command{}, errors.New("a no has its reason, and nothing else")
 		}
 		wake.Why = *v.Why
@@ -126,7 +127,7 @@ func parseHelperGo(text string) (Command, error) {
 	if v.Why != nil || v.Model == nil || v.Mode == nil || !drive.ValidModel(*v.Model) || !drive.ValidMode(*v.Mode) {
 		return Command{}, errors.New("a yes has its model and its mode, and no reason")
 	}
-	wake.Model, wake.Mode = *v.Model, *v.Mode
+	wake.Model, wake.Mode, wake.Notes = *v.Model, *v.Mode, v.Notes
 	if v.Rules != nil {
 		rules, err := v.Rules.read()
 		if err != nil {
