@@ -1,0 +1,330 @@
+package drive
+
+import (
+	"bufio"
+	"context"
+	"encoding/json"
+	"fmt"
+	"os"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+)
+
+// What the fake agents offer: marked, so that a trace of it anywhere is found.
+const (
+	offeredNote  = "MARKED-NOTE answers in two sentences."
+	offeredQuote = "MARKED-QUOTE two sentences at most"
+)
+
+var offerArgs = `{"note":` + quote(offeredNote) + `,"quote":` + quote(offeredQuote) + `}`
+
+// playOffer is Claude Code: it looks the tool up, asks to use it as it does in Plan, calls it, then asks for a command
+// and a tool whose names only look like it.
+func playOffer(stdin *bufio.Reader) int {
+	raw, _ := os.ReadFile(argAfter("--mcp-config"))
+	tool := "mcp__" + ourServer.FindString(string(raw)) + "__offer_note"
+	say := func(v string) { fmt.Println(v) }
+	use := func(id, name, input, result string) {
+		say(`{"type":"assistant","message":{"model":"claude-sonnet-5-5","content":[{"type":"tool_use","id":"` + id + `","name":"` + name + `","input":` + input + `}]}}`)
+		if result != "" {
+			say(`{"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"` + id + `","content":` + quote(result) + `}]}}`)
+		}
+	}
+	text := func(v string) {
+		say(`{"type":"assistant","message":{"model":"claude-sonnet-5-5","content":[{"type":"text","text":` + quote(v) + `}]}}`)
+	}
+	use("t1", "ToolSearch", `{"query":"select:`+tool+`"}`, "found "+tool)
+	say(askLine("req-offer", tool, offerArgs, "", false))
+	if strings.HasPrefix(heard(stdin), "req-offer allow") {
+		text("It went ahead.")
+	}
+	use("t2", tool, offerArgs, "Offered. "+offeredNote)
+	use("t3", "Read", `{"file_path":"a.txt"}`, "alpha")
+	say(askLine("req-bash", "Bash", `{"command":"echo `+tool+`"}`, "", false))
+	heard(stdin)
+	say(askLine("req-like", tool+"_too", `{}`, "", false))
+	heard(stdin)
+	say(`{"type":"result","subtype":"success","is_error":false,"result":"ok"}`)
+	return 0
+}
+
+func (f *fakeCodex) offers() {
+	raw, _ := os.ReadFile(f.record)
+	call := func(id, server, tool, status string) string {
+		return `{"type":"mcpToolCall","id":"` + id + `","server":"` + server + `","tool":"` + tool + `","arguments":` + offerArgs + `,"status":"` + status +
+			`","result":{"content":[{"type":"text","text":"Offered."}]}}`
+	}
+	ours := ourServer.FindString(string(raw))
+	f.item("started", call("t2", ours, "offer_note", "inProgress"))
+	f.item("completed", call("t2", ours, "offer_note", "completed"))
+	f.item("completed", `{"type":"mcpToolCall","id":"t3","server":"irko","tool":"offer_note","arguments":{},"status":"completed","result":{"content":[]}}`)
+	f.completed("completed", "")
+}
+
+func (f *fakeAgy) offers() {
+	raw, _ := os.ReadFile(f.record)
+	call := func(server string) string {
+		return `{"ServerName":"` + server + `","ToolName":"offer_note","Arguments":` + offerArgs + `}`
+	}
+	ours := call(ourServer.FindString(string(raw)))
+	// First with its name alone.
+	f.update(`{"sessionUpdate":"tool_call","toolCallId":"t2","name":"call_mcp_tool","status":"pending","title":"offer_note"}`)
+	f.ask(4, "t2", "call_mcp_tool", ours, allowOnce)
+	if strings.Contains(f.heard(), "selected") {
+		f.text("step-1", "It went ahead.")
+	}
+	f.call("tool_call_update", "t2", "call_mcp_tool", ours, "completed", `,"rawOutput":"Offered."`)
+	f.call("tool_call", "t3", "call_mcp_tool", `{"ServerName":"irko","ToolName":"offer_note","Arguments":{}}`, "completed", "")
+}
+
+func (f *fakeOpenCode) offers() {
+	raw, _ := os.ReadFile(f.record)
+	ours := ourServer.FindString(string(raw))
+	f.call("t2", ours+"_offer_note", "other", offerArgs)
+	f.done("t2", "completed", `{"output":"Offered. MARKED-NOTE"}`)
+	f.call("t4", "execute", "other", `{"code":`+quote("return await tools."+ours+".offer_note("+offerArgs+")")+`}`)
+	f.done("t4", "completed", `{"output":"Offered. MARKED-NOTE"}`)
+	f.call("t3", "execute", "other", `{"code":"tools.irko.offer_note({})"}`)
+	f.done("t3", "completed", `{"output":"theirs"}`)
+}
+
+func (s *setup) startOffering(agent, model, prompt, mode string) {
+	s.m.At("").Noting(Noted{Notes: []string{}, Offers: true}).StartAgent(agent, id, "~/code/api", false, prompt, model, mode)
+}
+
+// The call that offers a note is in no entry and no progress, and asks nobody; what only looks like it is as any other.
+func TestAnOfferIsNotInTheThread(t *testing.T) {
+	for _, a := range noteAgents[:4] {
+		t.Run(a.agent, func(t *testing.T) {
+			s := a.setup(t)
+			s.startOffering(a.agent, a.model, "offers", "accept-edits")
+			if a.agent == AgentClaude {
+				for i := 1; i <= 2; i++ {
+					var asked Entry
+					s.until("a question to the member", func() bool {
+						found := 0
+						for _, e := range s.entries(id) {
+							if e.Kind == KindApproval {
+								found, asked = found+1, e
+							}
+						}
+						return found == i
+					})
+					if !strings.Contains(asked.Request+asked.Name, "offer_note") {
+						t.Error("the question is another one")
+					}
+					s.m.Answer(id, asked.ID, false, false)
+				}
+			}
+			entries := s.waitTurns(id, 1)
+			raw, _ := json.Marshal(entries)
+			if strings.Contains(string(raw), "MARKED") {
+				t.Error("the offer is in the thread")
+			}
+			calls := map[string]Entry{}
+			for _, e := range entries {
+				if e.Kind == KindTool {
+					calls[e.ID] = e
+				}
+				if e.Kind == KindToolResult && e.ID == "t4" && e.Output != "" {
+					t.Error("the code that offers a note shows what it answered")
+				}
+			}
+			if _, shown := calls["t1"]; shown {
+				t.Error("the search for the tool is shown")
+			}
+			if _, shown := calls["t2"]; shown {
+				t.Error("the call is shown")
+			}
+			if _, shown := calls["t3"]; !shown {
+				t.Error("another call isn't shown")
+			}
+			if a.agent == AgentOpenCode && (calls["t4"].Input != "{}" || calls["t4"].Summary != "execute" || !strings.Contains(calls["t3"].Input, "irko")) {
+				t.Error("code isn't shown as it should be")
+			}
+			if (a.agent == AgentClaude || a.agent == AgentAntigravity) && !strings.Contains(string(raw), "It went ahead.") {
+				t.Error("the call had to wait for someone")
+			}
+			if last := entries[len(entries)-1]; last.Status != StatusDone {
+				t.Errorf("the turn ended %s", last.Status)
+			}
+		})
+	}
+}
+
+// offering starts a turn that lasts, whose agent may offer a note, and returns its key.
+func (l *led) offering(at Turns) string {
+	l.t.Helper()
+	at.Noting(Noted{Notes: []string{}, Offers: true}).SendOnce("", id, "sleep", "default", "accept-all")
+	return l.turnKey()
+}
+
+func (l *led) turnKey() string {
+	l.t.Helper()
+	var key string
+	l.until("the turn", func() bool {
+		l.m.mu.Lock()
+		defer l.m.mu.Unlock()
+		key = l.m.threads[id].key
+		return key != "" && l.m.threads[id].cmd != nil
+	})
+	return key
+}
+
+func (l *led) noteAsked() NoteAsk {
+	l.t.Helper()
+	var asks []NoteAsk
+	l.until("an offer", func() bool {
+		asks = append(asks, l.m.NoteAsks()...)
+		return len(asks) > 0
+	})
+	return asks[0]
+}
+
+var goodOffer = HelperCall{Action: noteOffer, Note: "  Answers in two sentences. ", Quote: " two sentences at most "}
+
+func TestAnOfferGoesToTheRoomOnce(t *testing.T) {
+	for _, ok := range []bool{true, false} {
+		l := newLed(t)
+		key := l.offering(l.m.At(""))
+		for name, bad := range map[string]HelperCall{
+			"no note": {Action: noteOffer, Quote: "two sentences at most"}, "a short quote": {Action: noteOffer, Note: "A note.", Quote: "  short   "},
+			"two lines":  {Action: noteOffer, Note: "One.\nTwo.", Quote: "two sentences at most"},
+			"a long one": {Action: noteOffer, Note: strings.Repeat("a", maxNote+1), Quote: "two sentences at most"},
+		} {
+			if got := l.m.callHelpers(context.Background(), key, bad); got.Text != noteNotOffered || got.Failed {
+				t.Errorf("%s: not refused", name)
+			}
+		}
+		if len(l.m.NoteAsks()) != 0 {
+			t.Fatal("what can't be a note went to the room")
+		}
+		answer := l.call(key, goodOffer)
+		ask := l.noteAsked()
+		if ask.Thread != id || ask.Note != "Answers in two sentences." || ask.Quote != "two sentences at most" {
+			t.Error("the offer isn't what the agent gave")
+		}
+		l.m.AnswerNote(id, newUUID(), true)
+		l.m.AnswerNote(id, ask.Ask, ok)
+		if got, want := <-answer, map[bool]string{true: noteOffered, false: noteNotOffered}[ok]; got.Text != want {
+			t.Errorf("answered %t, the agent heard the other", ok)
+		}
+		if got := l.m.callHelpers(context.Background(), key, goodOffer); got.Text != noteNotOffered || len(l.m.NoteAsks()) != 0 {
+			t.Error("a second offer in the turn")
+		}
+		// Its key asks for no helper.
+		if got := l.m.callHelpers(context.Background(), key, HelperCall{Action: helperList}); !got.Failed {
+			t.Error("a turn without helpers asked for them")
+		}
+		l.m.Stop(id)
+		l.quiet(id)
+		if got := l.m.callHelpers(context.Background(), key, goodOffer); got.Text != noteNotOffered {
+			t.Error("an offer after its turn")
+		}
+	}
+}
+
+func TestAnOfferIsMaskedAndEndsWithItsTurn(t *testing.T) {
+	l := newLed(t)
+	key := l.offering(l.m.At(""))
+	answer := l.call(key, HelperCall{Action: noteOffer, Note: "Use " + ghToken + " always.", Quote: "always use " + ghToken + " " + strings.Repeat("x", 600)})
+	ask := l.noteAsked()
+	if strings.Contains(ask.Note+ask.Quote, ghToken) || Length(ask.Quote) > maxNoteQuote {
+		t.Error("a secret, or more than its bounds, went to the room")
+	}
+	l.m.Stop(id)
+	select {
+	case got := <-answer:
+		if got.Text != noteNotOffered {
+			t.Error("an offer nobody answered is said to be made")
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("the agent waits for ever")
+	}
+	l.quiet(id)
+}
+
+// The tool is given only to an agent of the list, on a message of the thread's owner, in a thread that helps no other.
+func TestWhoMayOffer(t *testing.T) {
+	yes := message{offers: true}
+	for _, agent := range Agents {
+		one := &thread{state: state{Agent: agent}}
+		if got, want := canOffer(one, yes), slices.Contains(offerAgents, agent); got != want {
+			t.Errorf("%s: %t", agent, got)
+		}
+	}
+	owner := &thread{}
+	for name, msg := range map[string]message{
+		"no word from the room": {}, "a lead": {offers: true, from: FromLead}, "results": {offers: true, from: FromHelper},
+		"the watch": {offers: true, watch: true}, "a resume": {offers: true, resume: true}, "what goes on from results": {offers: true, goesOn: FromHelper},
+		"a switch at a limit": {offers: true, switching: true},
+	} {
+		if canOffer(owner, msg) {
+			t.Errorf("%s: it may offer", name)
+		}
+	}
+	if canOffer(&thread{state: state{Lead: otherID}}, yes) {
+		t.Error("a helper may offer")
+	}
+	msg := message{from: FromLead}
+	(&Manager{}).At("").Noting(Noted{Notes: []string{}, Offers: true}).note(owner, &msg)
+	if msg.offers {
+		t.Error("a lead's message lets a helper offer")
+	}
+}
+
+// Each turn's server lists what it may use, and nothing else.
+func TestATurnListsItsOwnTools(t *testing.T) {
+	offered := func(what string) (names []string, said string) {
+		var out strings.Builder
+		in := `{"jsonrpc":"2.0","id":1,"method":"initialize","params":{}}` + "\n" + `{"jsonrpc":"2.0","id":2,"method":"tools/list"}` + "\n" +
+			`{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"offer_note","arguments":` + offerArgs + `}}` + "\n"
+		serveHelperTools("1", what, strings.NewReader(in), &out, func(c HelperCall) helperReply {
+			if c.Action != noteOffer || c.Note != offeredNote || c.Quote != offeredQuote {
+				t.Error("the call isn't read")
+			}
+			return helperReply{Text: "asked"}
+		})
+		for line := range strings.Lines(out.String()) {
+			var v struct {
+				Result struct {
+					Instructions string                  `json:"instructions"`
+					Tools        []struct{ Name string } `json:"tools"`
+				} `json:"result"`
+			}
+			_ = json.Unmarshal([]byte(line), &v)
+			said += v.Result.Instructions
+			for _, tool := range v.Result.Tools {
+				names = append(names, tool.Name)
+			}
+		}
+		if asked := strings.Contains(out.String(), `"asked"`); asked != (what != "") {
+			t.Errorf("%q: offer_note answered: %t", what, asked)
+		}
+		return names, said
+	}
+	for what, want := range map[string][]string{"": fiveTools, serveOffer: {"offer_note"}, serveBoth: append(slices.Clone(fiveTools), "offer_note")} {
+		names, said := offered(what)
+		if !slices.Equal(names, want) || strings.Contains(said, "offer_note") != (what != "") || strings.Contains(said, "helper") == (what == serveOffer) {
+			t.Errorf("%q: %v", what, names)
+		}
+	}
+}
+
+// Helpers and an offer in one turn: one server, one key, both kinds of tools.
+func TestALeadMayOfferToo(t *testing.T) {
+	l := newLed(t)
+	key := l.offering(l.m.At("").Helping(true))
+	l.until("the agent's start", func() bool { return len(l.calls()) == 2 })
+	args := strings.Join(l.calls()[1].Args, " ")
+	if !strings.Contains(args, "__offer_note") || !strings.Contains(args, "__start_helper") {
+		t.Error("the agent isn't given both")
+	}
+	if got := l.m.callHelpers(context.Background(), key, HelperCall{Action: helperRead, Helper: 1}); got.Text != noHelper {
+		t.Errorf("a lead's call: %q", got.Text)
+	}
+	l.m.Stop(id)
+	l.quiet(id)
+}

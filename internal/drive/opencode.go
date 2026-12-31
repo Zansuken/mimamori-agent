@@ -353,7 +353,8 @@ func (d openCode) turn(t *thread, msg message, dir string) (string, string) {
 
 	cmd := exec.Command(path, "acp")
 	cmd.Dir, cmd.Env = dir, run.env
-	play := &openCodeTurn{m: m, t: t, dir: dir, mode: msg.mode, model: msg.model, run: run, calls: map[string]*openCodeCall{}}
+	play := &openCodeTurn{m: m, t: t, dir: dir, mode: msg.mode, model: msg.model, run: run, calls: map[string]*openCodeCall{},
+		offer: msg.tools.offerNamed("", "_")}
 	out, exited, status, failure := m.launch(t, msg.mode, cmd, "OpenCode", func() {
 		play.client = acp.New(t.stdin.send, play)
 		t.acp = play.client
@@ -473,6 +474,8 @@ type openCodeTurn struct {
 	prompts *acpPrompts
 	// limit is when the plan's limit resets (the zero time when nobody knows), once the plugin said it is reached.
 	limit *time.Time
+	// offer is the tool that offers a note, by its whole name, "" for none (memory_offer.go).
+	offer string
 }
 
 // A reset nearer than this is no time the provider gave: OpenCode backs off for seconds between its own attempts.
@@ -815,12 +818,26 @@ func (p *openCodeTurn) tool(u openCodeUpdate) {
 	if _, command := c.input["command"]; (len(c.input) == 0 || (c.name == "bash" && !command)) && !ended {
 		return
 	}
+	if p.offer != "" && c.name == openCodeRunner && u.Status == "pending" {
+		// Its code may not be whole yet.
+		return
+	}
 	p.flush()
+	if p.offer != "" && c.name == p.offer {
+		// It offers a note: nobody reads it in the thread (decision 0132).
+		c.ended = ended
+		return
+	}
+	coded := p.offer != "" && c.name == openCodeRunner && c.offers(p.t.offer)
 	at := stamp(p.m.opts.Now())
 	masker := &p.t.masker
 	if !c.shown {
 		c.shown = true
 		input := p.plain(c.input)
+		if coded {
+			// Its code may do more than offer: the call is shown, without what it says.
+			input = map[string]any{}
+		}
 		p.m.emit(p.t, Entry{
 			Kind:    KindTool,
 			At:      at,
@@ -839,6 +856,9 @@ func (p *openCodeTurn) tool(u openCodeUpdate) {
 	output := u.Output.Output
 	if output == "" {
 		output = u.Output.Error
+	}
+	if coded {
+		output = ""
 	}
 	if c.name == "read" && touchesEnv(c.input) {
 		output = masker.EnvFile(readNumber.ReplaceAllString(output, "$1\t"))

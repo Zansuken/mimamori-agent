@@ -48,6 +48,9 @@ type toolServer struct {
 	name, command string
 	args          []string
 	env           map[string]string
+	// list are its tools, and offers says offer_note is among them (memory_offer.go).
+	list   []helperTool
+	offers bool
 	// file is Claude Code's --mcp-config, removed with the turn; or what names the folder Antigravity keeps for the
 	// server, so that it goes even when this daemon dies first (dropAgy).
 	file string
@@ -55,8 +58,8 @@ type toolServer struct {
 
 // tools are the names an agent gives the server's tools, each after prefix. A gate lets these through, and nothing else.
 func (s *toolServer) tools(prefix string) []string {
-	names := make([]string, len(helperTools))
-	for i, tool := range helperTools {
+	names := make([]string, len(s.list))
+	for i, tool := range s.list {
 		names[i] = prefix + tool.name
 	}
 	return names
@@ -220,27 +223,39 @@ func (m *Manager) dropAgy(server string) bool {
 	return toolName.MatchString(server) && os.RemoveAll(filepath.Join(m.opts.Home, ".gemini", "antigravity-cli", "mcp", server)) == nil
 }
 
-// giveTools makes the MCP server of a turn whose agent may ask for helpers; nil for any other turn, or when it can't be
-// made: the turn then runs without.
+// giveTools makes the MCP server of a turn whose agent may ask for helpers or offer a note; nil for any other turn, or
+// when it can't be made: the turn then runs without.
 func (m *Manager) giveTools(t *thread, msg message) *toolServer {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	if !msg.helpers || !canLead(t) || t.stopping || m.closing {
+	leads, offers := msg.helpers && canLead(t), canOffer(t, msg)
+	if !leads && !offers || t.stopping || m.closing {
 		return nil
 	}
 	socket, err := m.openTools()
 	if err != nil {
 		// An error of the system names paths: none is logged.
-		m.opts.Log("thread %s: no helpers: the socket could not be opened", t.id)
+		m.opts.Log("thread %s: no tools: the socket could not be opened", t.id)
 		return nil
 	}
 	program, err := os.Executable()
 	if err != nil {
-		m.opts.Log("thread %s: no helpers: this program could not be found", t.id)
+		m.opts.Log("thread %s: no tools: this program could not be found", t.id)
 		return nil
 	}
 	name, key := "mimamori_"+random(4), random(32)
-	tools := &toolServer{name: name, command: program, args: []string{"helpers"},
+	args, what := []string{"helpers"}, ""
+	switch {
+	case offers && leads:
+		what = serveBoth
+	case offers:
+		what = serveOffer
+	}
+	if what != "" {
+		args = append(args, what)
+	}
+	list, _ := toolsServed(what)
+	tools := &toolServer{name: name, command: program, args: args, list: list, offers: offers,
 		env: map[string]string{HelpersSocketEnv: socket.path, HelpersKeyEnv: key}}
 	var raw []byte
 	switch agentOf(t) {
@@ -252,11 +267,14 @@ func (m *Manager) giveTools(t *thread, msg message) *toolServer {
 	}
 	if tools.file != "" {
 		if err := writeAtomic(m.helpersDir(), tools.file, raw); err != nil {
-			m.opts.Log("thread %s: no helpers: the turn's file could not be written", t.id)
+			m.opts.Log("thread %s: no tools: the turn's file could not be written", t.id)
 			return nil
 		}
 	}
-	t.key = key
+	t.key, t.leads, t.offered, t.offer = key, leads, false, ""
+	if offers {
+		t.offer = name
+	}
 	m.keys[key] = t.id
 	return tools
 }
@@ -269,8 +287,9 @@ func (m *Manager) takeTools(t *thread, tools *toolServer) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	delete(m.keys, t.key)
-	t.key = ""
+	t.key, t.leads, t.offer = "", false, ""
 	m.resolveAll(t, turnOver)
+	t.endOffer(false)
 	if tools.file != "" && (agentOf(t) != AgentAntigravity || m.dropAgy(tools.name)) {
 		_ = os.Remove(tools.file)
 	}

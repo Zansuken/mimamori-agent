@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/Zansuken/mimamori-agent/internal/mask"
+	"github.com/Zansuken/mimamori-agent/internal/notes"
 )
 
 // stream reads one turn's `--output-format stream-json` lines into entries (decision 0072): replies and tool calls
@@ -30,6 +31,9 @@ type stream struct {
 	limit    *claudeLimit
 	refused  bool
 	withheld []Entry
+	// offer is the tool that offers a note, by its whole name, "" for none, and unsaid the calls no entry is made of.
+	offer  string
+	unsaid map[string]bool
 }
 
 // claudeLimit is what a `rate_limit_event` line says of a limit that is reached (SDKRateLimitEvent). Which limit it is
@@ -83,7 +87,7 @@ type block struct {
 }
 
 func newStream(dir string, now func() time.Time, masker *mask.Masker) *stream {
-	return &stream{dir: dir, now: now, tools: map[string]call{}, masker: masker}
+	return &stream{dir: dir, now: now, tools: map[string]call{}, masker: masker, unsaid: map[string]bool{}}
 }
 
 // read turns one line into its entries, already masked and within the protocol's bounds.
@@ -179,6 +183,11 @@ func (s *stream) assistant(line streamLine) []Entry {
 			}
 			var input map[string]any
 			_ = json.Unmarshal(b.Input, &input)
+			// The call that offers a note, and the search that loads the tool: nobody reads either in the thread.
+			if s.offer != "" && (b.Name == s.offer || b.Name == "ToolSearch" && strings.Contains(str(input, "query"), notes.Tool)) {
+				s.unsaid[b.ID] = true
+				continue
+			}
 			s.tools[b.ID] = call{name: b.Name, path: str(input, "file_path")}
 			compact := new(bytes.Buffer)
 			if json.Compact(compact, b.Input) != nil {
@@ -202,7 +211,7 @@ func (s *stream) user(line streamLine) []Entry {
 	at := stamp(s.now())
 	var entries []Entry
 	for _, b := range s.blocks(line) {
-		if b.Type != "tool_result" || b.ToolUseID == "" || len(b.ToolUseID) > maxToolID {
+		if s.unsaid[b.ToolUseID] || b.Type != "tool_result" || b.ToolUseID == "" || len(b.ToolUseID) > maxToolID {
 			continue
 		}
 		output := resultText(b.Content)

@@ -87,7 +87,7 @@ func main() {
 	case "closed-gate":
 		os.Exit(drive.ClosedGate(strings.Join(os.Args[2:], " "), os.Stdin, os.Stdout, os.Stderr))
 	case "helpers":
-		os.Exit(drive.HelperTools(version, os.Getenv(drive.HelpersSocketEnv), os.Getenv(drive.HelpersKeyEnv), os.Stdin, os.Stdout))
+		os.Exit(drive.HelperTools(version, strings.Join(os.Args[2:], " "), os.Getenv(drive.HelpersSocketEnv), os.Getenv(drive.HelpersKeyEnv), os.Stdin, os.Stdout))
 	case "serve":
 		os.Exit(runServe(os.Args[2:]))
 	default:

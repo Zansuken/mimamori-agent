@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/Zansuken/mimamori-agent/internal/mask"
+	"github.com/Zansuken/mimamori-agent/internal/notes"
 )
 
 // Approvals (MIM-93, decision 0075), questions and plans (MIM-75, decision 0076): with `--permission-prompt-tool stdio`,
@@ -104,6 +105,10 @@ func (m *Manager) control(t *thread, raw []byte) bool {
 			t.stdin.send(controlError(line.RequestID, "not supported"))
 		case !ValidApproval(line.RequestID) || r.Tool == "" || len(r.Tool) > maxToolName:
 			t.stdin.send(controlAnswer(line.RequestID, nil, "Mimamori could not show this request."))
+		case t.offer != "" && r.Tool == "mcp__"+t.offer+"__"+notes.Tool && r.Input != nil && !t.stopping:
+			// In Plan, Claude Code asks though `--allowedTools` names it. By its whole name, on this turn's server: it offers a
+			// note to the member, who decides (decision 0132).
+			t.stdin.send(controlAnswer(line.RequestID, r.Input, ""))
 		default:
 			a := ask{id: line.RequestID, tool: r.Tool, reason: r.Reason, input: r.Input}
 			switch {

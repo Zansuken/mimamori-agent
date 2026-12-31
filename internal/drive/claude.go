@@ -126,6 +126,7 @@ func (d claude) turn(t *thread, msg message, dir string) (string, string) {
 	}()
 
 	s := newStream(dir, m.opts.Now, &t.masker)
+	s.offer = msg.tools.offerNamed("mcp__", "__")
 	seen, results := false, 0
 	for {
 		line, err := out.ReadBytes('\n')

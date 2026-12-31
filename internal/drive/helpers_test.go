@@ -723,7 +723,7 @@ func TestToolServerShapes(t *testing.T) {
 	if got, _ := json.Marshal(none.acp()); string(got) != "[]" {
 		t.Errorf("no server: %s", got)
 	}
-	s := &toolServer{name: "mimamori_0a1b2c3d", command: "/bin/mima", args: []string{"helpers"},
+	s := &toolServer{name: "mimamori_0a1b2c3d", command: "/bin/mima", args: []string{"helpers"}, list: helperTools,
 		env: map[string]string{HelpersSocketEnv: "/s", HelpersKeyEnv: "k"}}
 	got, _ := json.Marshal(s.acp())
 	want := `[{"args":["helpers"],"command":"/bin/mima","env":[{"name":"MIMA_HELPERS_SOCKET","value":"/s"},{"name":"MIMA_HELPERS_KEY","value":"k"}],"name":"mimamori_0a1b2c3d"}]`
@@ -801,7 +801,7 @@ func TestTheToolsSayWhatTheyTake(t *testing.T) {
 	}, "\n")
 	var out bytes.Buffer
 	var calls []HelperCall
-	serveHelperTools("1", strings.NewReader(in), &out, func(c HelperCall) helperReply {
+	serveHelperTools("1", "", strings.NewReader(in), &out, func(c HelperCall) helperReply {
 		calls = append(calls, c)
 		return refused("no")
 	})

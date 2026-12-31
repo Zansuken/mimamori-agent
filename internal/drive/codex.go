@@ -20,6 +20,7 @@ import (
 	"github.com/Zansuken/mimamori-agent/internal/acp"
 	"github.com/Zansuken/mimamori-agent/internal/credentials"
 	"github.com/Zansuken/mimamori-agent/internal/mask"
+	"github.com/Zansuken/mimamori-agent/internal/notes"
 	"github.com/Zansuken/mimamori-agent/internal/pathless"
 )
 
@@ -773,6 +774,8 @@ func (p *codexTurn) Notification(method string, params json.RawMessage) {
 		p.t.codexTurn = v.Turn.ID
 	case "item/started", "item/completed":
 		switch {
+		case v.Item.Type == "mcpToolCall" && p.t.offer != "" && v.Item.Server == p.t.offer && v.Item.Tool == notes.Tool:
+			// It offers a note: nobody reads it in the thread (decision 0132).
 		case v.Item.Type == "userMessage":
 			if s := p.t.sent(v.Item.ClientID); s != nil {
 				p.m.taken(p.t, s)

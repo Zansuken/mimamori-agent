@@ -303,6 +303,9 @@ type HelperCall struct {
 	Text   string `json:"text,omitempty"`
 	// Name is what a lead calls the helper it starts (decision 0126).
 	Name string `json:"name,omitempty"`
+	// Note and Quote are an offer's (memory_offer.go).
+	Note  string `json:"note,omitempty"`
+	Quote string `json:"quote,omitempty"`
 }
 
 // check says what is wrong with a call, in words its agent can act on.
@@ -339,12 +342,16 @@ func (c HelperCall) check() string {
 
 // callHelpers asks the room for what a lead's agent wants, and waits for what came of it. key is its running turn's.
 func (m *Manager) callHelpers(ctx context.Context, key string, call HelperCall) helperReply {
+	if call.Action == noteOffer {
+		return m.offerNote(ctx, key, call)
+	}
 	if why := call.check(); why != "" {
 		return refused(why)
 	}
 	m.mu.Lock()
 	t := m.threads[m.keys[key]]
-	if t == nil || t.key != key || key == "" || m.closing {
+	// A turn that may only offer a note has a key too: it asks for no helper with it.
+	if t == nil || t.key != key || key == "" || m.closing || !t.leads {
 		m.mu.Unlock()
 		return refused(turnOver)
 	}

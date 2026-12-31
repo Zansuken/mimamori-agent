@@ -318,6 +318,11 @@ type thread struct {
 	telling []helperResult
 	// offering is the note its running turn's agent offers, while the room answers (memory.go).
 	offering *noteAsking
+	// leads says key may ask for helpers. offer is the name of the running turn's server when its agent may offer a note,
+	// and offered that it did (memory_offer.go).
+	leads   bool
+	offer   string
+	offered bool
 	// giving are the notes its agent is about to be given, and asked the number of the running turn's prompt
 	// (memory_give.go).
 	giving *turnNotes

@@ -93,8 +93,7 @@ func (m *Manager) AnswerNote(id, ask string, ok bool) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	if t := m.threads[id]; t != nil && t.offering != nil && t.offering.Ask == ask {
-		t.offering.done <- ok
-		t.offering = nil
+		t.endOffer(ok)
 	}
 }
 

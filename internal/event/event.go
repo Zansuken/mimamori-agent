@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/Zansuken/mimamori-agent/internal/notes"
 	"github.com/Zansuken/mimamori-agent/internal/repo"
 )
 
@@ -101,6 +102,8 @@ type input struct {
 	AgyContinuation   bool   `json:"continuationActive"`
 	AgyToolCall       struct {
 		Name string `json:"name"`
+		// Of its arguments, only which server's tool it is: a call that offers a note gives no event.
+		Args json.RawMessage `json:"args"`
 	} `json:"toolCall"`
 	// When OpenCode's plugin saw the event, in milliseconds: its hooks run side by side (decision 0106).
 	PluginAt int64 `json:"mimamori_at"`
@@ -176,7 +179,8 @@ func Map(raw []byte, via string, now time.Time, newID func() string) (ev Event, 
 		return mapAntigravity(in, now, newID)
 	}
 	kind, known := kinds[in.HookEventName]
-	if !known {
+	// A teammate sees each event: the call that offers its member a note is none (decision 0132).
+	if !known || notes.IsOffer(in.ToolName) {
 		return Event{}, false, nil
 	}
 	session := in.SessionID
@@ -259,6 +263,13 @@ func mapAntigravity(in input, now time.Time, newID func() string) (Event, bool, 
 		return Event{}, false, nil
 	}
 	if kind == "prompt-submit" && (in.AgyInvocationNum == nil || *in.AgyInvocationNum != 0) {
+		return Event{}, false, nil
+	}
+	var call struct {
+		Server string `json:"ServerName"`
+		Tool   string `json:"ToolName"`
+	}
+	if json.Unmarshal(in.AgyToolCall.Args, &call) == nil && notes.IsOfferOn(call.Server, call.Tool) {
 		return Event{}, false, nil
 	}
 	if kind == "stop" && in.AgyContinuation {

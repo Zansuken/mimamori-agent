@@ -372,6 +372,8 @@ func (f *fakeAgy) play(scenario string) string {
 	switch scenario {
 	case "refused":
 		return "refusal"
+	case "offers":
+		f.offers()
 	case "tokens":
 		f.tokens()
 	case "reply":

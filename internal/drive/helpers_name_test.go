@@ -72,7 +72,7 @@ func TestTheStartToolOffersAName(t *testing.T) {
 		`{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"start_helper","arguments":{"task":"y"}}}`,
 		`{"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"message_helper","arguments":{"helper":1,"message":"y","name":"z"}}}`,
 	}, "\n")
-	serveHelperTools("1", strings.NewReader(in), &out, func(c HelperCall) helperReply {
+	serveHelperTools("1", "", strings.NewReader(in), &out, func(c HelperCall) helperReply {
 		calls = append(calls, c)
 		return refused("no")
 	})

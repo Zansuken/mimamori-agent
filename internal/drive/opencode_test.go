@@ -429,6 +429,8 @@ func (f *fakeOpenCode) play(scenario string) string {
 	}
 	env := filepath.Join(f.dir, ".env")
 	switch scenario {
+	case "offers":
+		f.offers()
 	case "tokens":
 		f.tokens()
 	case "reply":

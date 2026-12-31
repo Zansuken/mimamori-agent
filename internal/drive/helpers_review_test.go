@@ -270,7 +270,7 @@ func TestAgyFoldersGo(t *testing.T) {
 
 // OpenCode's gate knows the five tools by their whole names, and refuses their like, which nobody could be asked about.
 func TestOpenCodeGateNames(t *testing.T) {
-	s := &toolServer{name: "mimamori_0a1b2c3d"}
+	s := &toolServer{name: "mimamori_0a1b2c3d", list: helperTools}
 	for _, mode := range []string{"plan", "ask", "accept-edits"} {
 		for tool, want := range map[string]bool{"mimamori_0a1b2c3d_start_helper": false, "mimamori_0a1b2c3d_stop_helper": false,
 			"mimamori_0a1b2c3d_delete_all": true, "mimamori_0a1b2c3d_x_start_helper": true, "irko_start_helper": true} {
@@ -302,7 +302,7 @@ func TestNoPathInTheLog(t *testing.T) {
 		t.Fatal("tools without a socket")
 	}
 	said := strings.Join(lines, "\n")
-	if !strings.Contains(said, "no helpers") || strings.Contains(said, "helpers.sock") || strings.Contains(said, ".mimamori") {
+	if !strings.Contains(said, "no tools") || strings.Contains(said, "helpers.sock") || strings.Contains(said, ".mimamori") {
 		t.Errorf("logged %s", said)
 	}
 }

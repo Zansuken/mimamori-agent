@@ -212,3 +212,34 @@ func TestSubagentTypeKeepsOnlyBuiltInNames(t *testing.T) {
 		}
 	}
 }
+
+// A teammate reads the live view: the call by which an agent offers its member a note gives no event (decision 0132).
+func TestMapDropsTheCallThatOffersANote(t *testing.T) {
+	event := func(via, input string) bool {
+		_, ok, err := Map([]byte(input), via, time.Now(), func() string { return "evt" })
+		return ok && err == nil
+	}
+	for _, hook := range []string{"PreToolUse", "PostToolUse", "PostToolUseFailure", "PermissionRequest"} {
+		for via, name := range map[string]string{ViaClaude: "mcp__mimamori_13a25f85__offer_note", ViaCodex: "mcp__mimamori_13a25f85__offer_note",
+			ViaOpenCode: "mimamori_13a25f85_offer_note"} {
+			input := `{"session_id":"s","hook_event_name":"` + hook + `","tool_name":"` + name + `"}`
+			if event(via, input) {
+				t.Errorf("%s of %s gives an event", hook, via)
+			}
+			if !event(via, strings.Replace(input, "offer_note", "offer_notes", 1)) {
+				t.Errorf("%s of %s: another tool gives none", hook, via)
+			}
+		}
+	}
+	for _, hook := range []string{"PreToolUse", "PostToolUse"} {
+		input := `{"hookEventName":"` + hook + `","conversationId":"c","toolCall":{"name":"call_mcp_tool","args":{"ServerName":"mimamori_13a25f85","ToolName":"offer_note"}}}`
+		if event(ViaAntigravity, input) {
+			t.Errorf("%s of antigravity gives an event", hook)
+		}
+		for _, other := range []string{strings.Replace(input, "mimamori_13a25f85", "irko", 1), strings.Replace(input, `"mimamori_13a25f85"`, "3", 1)} {
+			if hook == "PreToolUse" && !event(ViaAntigravity, other) {
+				t.Errorf("%s of antigravity: another call gives none", hook)
+			}
+		}
+	}
+}

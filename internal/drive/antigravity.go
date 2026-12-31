@@ -17,6 +17,7 @@ import (
 
 	"github.com/Zansuken/mimamori-agent/internal/acp"
 	"github.com/Zansuken/mimamori-agent/internal/mask"
+	"github.com/Zansuken/mimamori-agent/internal/notes"
 	"github.com/Zansuken/mimamori-agent/internal/pathless"
 )
 
@@ -603,6 +604,15 @@ func (p *antigravityTurn) tool(u agyUpdate) {
 	}
 	p.flush()
 	ended := u.Status == "completed" || u.Status == "failed"
+	// The call that offers a note is not shown (decision 0132): one whose server is not said yet waits.
+	if p.t.offer != "" && c.name == agyMcp {
+		if server, tool := agyServer(c.args); server == "" && !ended {
+			return
+		} else if server == p.t.offer && tool == notes.Tool {
+			c.ended = ended
+			return
+		}
+	}
 	// agy lets a call go ahead when its hook fails: a protected write that did not ask stops the turn, once shown.
 	if u.Status == "completed" && !p.asked[u.ID] {
 		var args map[string]any
@@ -712,15 +722,26 @@ func (p *antigravityTurn) Request(id json.RawMessage, method string, params json
 	return true
 }
 
-// ours says whether a request is for one of the five tools of the server the turn was given. agy names the server it
+// ours says whether a request is for one of the tools of the server the turn was given. agy names the server it
 // runs: ours under any other name, as it would be renamed beside another of the same one, asks as any tool.
 func (p *antigravityTurn) ours(a ask) bool {
+	server, tool := agyServer(a.input)
+	return p.tools != nil && a.tool == agyMcp && server == p.tools.name && slices.Contains(p.tools.tools(""), tool)
+}
+
+// agyMcp is the tool agy calls every MCP server's by.
+const agyMcp = "call_mcp_tool"
+
+// agyServer are the server and the tool of such a call.
+func agyServer(args json.RawMessage) (server, tool string) {
 	var call struct {
 		Server string `json:"ServerName"`
 		Tool   string `json:"ToolName"`
 	}
-	return p.tools != nil && a.tool == "call_mcp_tool" && json.Unmarshal(a.input, &call) == nil && call.Server == p.tools.name &&
-		slices.Contains(p.tools.tools(""), call.Tool)
+	if json.Unmarshal(args, &call) != nil {
+		return "", ""
+	}
+	return call.Server, call.Tool
 }
 
 // newAskID names a request in the thread: agy numbers its own from the start in each process.
