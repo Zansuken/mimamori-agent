@@ -3,6 +3,7 @@
 package drive
 
 import (
+	"errors"
 	"os"
 	"syscall"
 )
@@ -17,3 +18,9 @@ func onlyItsUser(path string) bool {
 	owner, ok := info.Sys().(*syscall.Stat_t)
 	return ok && int(owner.Uid) == os.Getuid()
 }
+
+// withoutWaiting opens a pipe at once, where reading one would wait for a writer.
+const withoutWaiting = syscall.O_NONBLOCK
+
+// isNotFolder says whether a path goes through what is no folder: nothing is there.
+func isNotFolder(err error) bool { return errors.Is(err, syscall.ENOTDIR) }
