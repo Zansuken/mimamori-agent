@@ -1,0 +1,12 @@
+{
+  "type": "agents",
+  "agents": [
+    {
+      "agent": "claude-code",
+      "installed": true,
+      "version": "2.1.358",
+      "signedIn": null,
+      "models": [{ "id": "opus", "name": "Opus", "resolved": null }]
+    }
+  ]
+}

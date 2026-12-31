@@ -202,6 +202,13 @@ func TestParseCommandReadsWhatTheServerTakes(t *testing.T) {
 			t.Errorf("%s: %+v", file, cmd)
 		}
 	}
+	asked, err := os.ReadFile(filepath.Join(contract, "runner-commands", "agents-ask-model-versions.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cmd, err := ParseCommand(string(asked)); err != nil || !cmd.AgentsModelVersions {
+		t.Errorf("model versions: %+v %v", cmd, err)
+	}
 	raw, err := os.ReadFile(filepath.Join(contract, "runner-commands-invalid", "agents-ask-helper-names-false.json"))
 	if err != nil {
 		t.Fatal(err)

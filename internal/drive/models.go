@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"slices"
 	"time"
 
 	"github.com/Zansuken/mimamori-agent/internal/credentials"
@@ -19,6 +20,8 @@ const modelsKept = 7 * 24 * time.Hour
 type saidModels struct {
 	At     int64        `json:"at"`
 	Models []AgentModel `json:"models"`
+	// Version is the agent's own when it said them: an alias may stand for another model in another one (MIM-263).
+	Version *string `json:"version,omitempty"`
 }
 
 // lastModels gives the agents that did not say their models the ones they last said, and keeps what the others said. An
@@ -38,10 +41,16 @@ func lastModels(home string, agents []MachineAgent, now time.Time) {
 		case signedOut:
 		case !agent.unsaid:
 			if len(agent.Models) > 0 {
-				next[agent.Agent] = saidModels{At: now.UnixMilli(), Models: agent.Models}
+				next[agent.Agent] = saidModels{At: now.UnixMilli(), Models: agent.Models, Version: agent.Version}
 			}
 		case ok && len(last.Models) > 0 && now.Sub(time.UnixMilli(last.At)) < modelsKept:
-			agent.Models, next[agent.Agent] = last.Models, last
+			next[agent.Agent] = last
+			agent.Models = slices.Clone(last.Models)
+			if last.Version == nil || agent.Version == nil || *last.Version != *agent.Version {
+				for i := range agent.Models {
+					agent.Models[i].Resolved = ""
+				}
+			}
 		}
 	}
 	// Best effort: without it, the next slow probe says none, as before.

@@ -38,6 +38,9 @@ type AgentModel struct {
 	Name string `json:"name"`
 	// Levels are the thinking levels it takes, in its agent's order (decision 0109). Left out when it takes none.
 	Levels []string `json:"levels,omitempty"`
+	// Resolved is the exact model an alias of Claude Code's stands for on this machine, as Claude Code gives it
+	// (MIM-263, decision 0079 as amended). Left out by the other agents, and when it did not say.
+	Resolved string `json:"resolved,omitempty"`
 }
 
 // MachineAgent is what the machine says of one agent.
@@ -58,6 +61,9 @@ type MachineAgent struct {
 // claudeModels are the aliases Claude Code takes, its own default first.
 var claudeModels = []AgentModel{{ID: "default", Name: "Default"}, {ID: "opus", Name: "Opus"}, {ID: "sonnet", Name: "Sonnet"},
 	{ID: "haiku", Name: "Haiku"}}
+
+// fableModel is listed only when Claude Code offers it, after Opus as Claude Code lists them.
+var fableModel = AgentModel{ID: "fable", Name: "Fable"}
 
 var agentVersion = regexp.MustCompile(`^[0-9A-Za-z][0-9A-Za-z.+_-]{0,39}$`)
 
@@ -120,31 +126,41 @@ func probeClaude(ctx context.Context, home string, find func() (string, error)) 
 			agent.Version = version(words[0])
 		}
 	}
-	levels := claudeLevels(ctx, home, path)
-	agent.unsaid = levels == nil
+	said := claudeSays(ctx, home, path)
+	agent.unsaid = said == nil
 	agent.Models = slices.Clone(claudeModels)
+	if _, offered := said[fableModel.ID]; offered {
+		agent.Models = slices.Insert(agent.Models, 2, fableModel)
+	}
 	for i, model := range agent.Models {
-		agent.Models[i].Levels = levels[model.ID]
+		agent.Models[i].Levels, agent.Models[i].Resolved = said[model.ID].levels, said[model.ID].resolved
 	}
 	return agent
 }
 
-// claudeLevels asks a `claude` that gets no prompt what its models take, by alias. Its answer holds the account too,
-// which is not read. Nil when it did not answer.
-func claudeLevels(ctx context.Context, home, path string) map[string][]string {
+// claudeModel is what Claude Code says of one of its models.
+type claudeModel struct {
+	levels   []string
+	resolved string
+}
+
+// claudeSays asks a `claude` that gets no prompt what its models are, by alias: the levels each takes and the model
+// it stands for. Its answer holds the account too, which is not read. Nil when it did not answer.
+func claudeSays(ctx context.Context, home, path string) map[string]claudeModel {
 	out := askClaude(ctx, home, path)
 	if len(out) == 0 {
 		return nil
 	}
-	var levels map[string][]string
+	var models map[string]claudeModel
 	for line := range strings.SplitSeq(string(out), "\n") {
 		var answer struct {
 			Type     string `json:"type"`
 			Response struct {
 				Response struct {
 					Models []struct {
-						Value  string   `json:"value"`
-						Levels []string `json:"supportedEffortLevels"`
+						Value    string   `json:"value"`
+						Resolved string   `json:"resolvedModel"`
+						Levels   []string `json:"supportedEffortLevels"`
 					} `json:"models"`
 				} `json:"response"`
 			} `json:"response"`
@@ -152,12 +168,17 @@ func claudeLevels(ctx context.Context, home, path string) map[string][]string {
 		if json.Unmarshal([]byte(line), &answer) != nil || answer.Type != "control_response" {
 			continue
 		}
-		levels = map[string][]string{}
+		models = map[string]claudeModel{}
 		for _, model := range answer.Response.Response.Models {
-			levels[model.Value] = levelsNamed(model.Levels...)
+			// "[1m]" says the context's length, not another version.
+			resolved := strings.TrimSuffix(model.Resolved, "[1m]")
+			if !ValidModel(resolved) {
+				resolved = ""
+			}
+			models[model.Value] = claudeModel{levels: levelsNamed(model.Levels...), resolved: resolved}
 		}
 	}
-	return levels
+	return models
 }
 
 // silent is the handler of a connection that asks nothing of an agent but what it is.

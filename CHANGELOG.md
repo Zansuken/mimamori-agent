@@ -2,6 +2,14 @@
 
 What each `mima` release changes in what leaves the machine, and how it behaves.
 
+## 0.1.39
+
+- **The machine says which model each of Claude Code's names stands for (MIM-263, decision 0079 as amended).** The
+  page shows "Opus 5.6" where it showed "Opus", to the machine's owner only.
+  - New on the wire: with the list of agents, `resolved` on a model of Claude Code's (`claude-opus-5-6` for `opus`),
+    and `fable` in that list when Claude Code offers it. `resolved` is sent only once the server says it takes it.
+  - Read from the answer `mima` already asked Claude Code for: no new process and no message to a model.
+
 ## 0.1.38 (2026-12-29)
 
 - **`mima serve` no longer freezes when a page asks what waits for a turn (MIM-245, decision 0130).** In 0.1.37 the loop

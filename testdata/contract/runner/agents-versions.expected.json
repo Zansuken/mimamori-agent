@@ -1,0 +1,19 @@
+{
+  "type": "agents",
+  "agents": [
+    {
+      "agent": "claude-code",
+      "installed": true,
+      "version": "2.1.358",
+      "signedIn": null,
+      "models": [
+        { "id": "default", "name": "Default", "resolved": "claude-opus-5-6" },
+        { "id": "opus", "name": "Opus", "resolved": "claude-opus-5-6" },
+        { "id": "fable", "name": "Fable", "resolved": "claude-fable-5-2" },
+        { "id": "sonnet", "name": "Sonnet", "resolved": "claude-sonnet-5-6" },
+        { "id": "haiku", "name": "Haiku", "resolved": "claude-haiku-4-5-20251001" }
+      ]
+    },
+    { "agent": "antigravity", "installed": false, "version": null, "signedIn": null, "models": [] }
+  ]
+}

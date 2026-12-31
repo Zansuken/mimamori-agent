@@ -37,8 +37,13 @@ func TestASlowProbeKeepsTheLastModels(t *testing.T) {
 			if len(said.Models) < 2 {
 				t.Fatalf("said %+v", said)
 			}
-			if slow := probe(late, true); !slow.Installed || fmt.Sprint(slow.Models) != fmt.Sprint(said.Models) {
-				t.Errorf("slow: %+v, want %+v", slow.Models, said.Models)
+			// Claude Code did not say its own version either: the exact models can't be vouched for (MIM-263).
+			want := slices.Clone(said.Models)
+			for i := range want {
+				want[i].Resolved = ""
+			}
+			if slow := probe(late, true); !slow.Installed || fmt.Sprint(slow.Models) != fmt.Sprint(want) {
+				t.Errorf("slow: %+v, want %+v", slow.Models, want)
 			}
 			raw, err := os.ReadFile(filepath.Join(home, ".mimamori", "models.json"))
 			if err != nil || strings.Contains(string(raw), "SECRET") {

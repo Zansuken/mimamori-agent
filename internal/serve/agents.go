@@ -1,6 +1,10 @@
 package serve
 
-import "github.com/Zansuken/mimamori-agent/internal/drive"
+import (
+	"slices"
+
+	"github.com/Zansuken/mimamori-agent/internal/drive"
+)
 
 // Agents is the daemon's report of the agents it can drive (MIM-77, decision 0079, packages/protocol RunnerAgents):
 // after each hello, and on `agents-ask`.
@@ -22,6 +26,20 @@ func withHelpers(agents []drive.MachineAgent, can bool) []drive.MachineAgent {
 	out := make([]drive.MachineAgent, len(agents))
 	for i, agent := range agents {
 		agent.Helpers = &no
+		out[i] = agent
+	}
+	return out
+}
+
+// withoutVersions is a report with no model's exact id, for a server that has not said it takes it (MIM-263): an older
+// one refuses the field. A copy: the report it was given stays.
+func withoutVersions(agents []drive.MachineAgent) []drive.MachineAgent {
+	out := make([]drive.MachineAgent, len(agents))
+	for i, agent := range agents {
+		agent.Models = slices.Clone(agent.Models)
+		for j := range agent.Models {
+			agent.Models[j].Resolved = ""
+		}
 		out[i] = agent
 	}
 	return out

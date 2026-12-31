@@ -1153,7 +1153,7 @@ func openCodeModels(listed []openCodeModel, mine string) []AgentModel {
 			continue
 		}
 		seen[m.id] = true
-		models = append(models, AgentModel{m.id, name, m.levels})
+		models = append(models, AgentModel{ID: m.id, Name: name, Levels: m.levels})
 	}
 	return models
 }

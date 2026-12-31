@@ -154,12 +154,22 @@ func claudeModelsAnswer() int {
 	if os.Getenv("MIMA_FAKE_CLAUDE_OLD") != "" {
 		levels = func(string) string { return `"description":""` }
 	}
+	// The model each alias stands for, as 2.1.358 says it; an older one says none.
+	stands := func(id string) string { return `"resolvedModel":"` + id + `",` }
+	fable := ""
+	if os.Getenv("MIMA_FAKE_CLAUDE_FABLE") != "" {
+		fable = `{"value":"fable",` + stands("claude-fable-5-2") + levels(`"low"`) + `},`
+	}
+	if os.Getenv("MIMA_FAKE_CLAUDE_OLD") != "" {
+		stands = func(string) string { return "" }
+	}
 	fmt.Println(`{"type":"system","subtype":"init"}`)
 	fmt.Println(`{"type":"control_response","response":{"subtype":"success","request_id":"levels","response":{"account":{"email":"SECRET@example.com"},"models":[` +
-		`{"value":"default",` + levels(`"low","medium","high","xhigh","max"`) + `},` +
-		`{"value":"opus",` + levels(`"low","high","Very High"`) + `},` +
-		`{"value":"sonnet",` + levels(`"low","medium"`) + `},` +
-		`{"value":"haiku","supportsThinkingOff":true},` +
+		`{"value":"default",` + stands("claude-opus-5-6[1m]") + levels(`"low","medium","high","xhigh","max"`) + `},` +
+		`{"value":"opus",` + stands("claude-opus-5-6") + levels(`"low","high","Very High"`) + `},` +
+		fable +
+		`{"value":"sonnet",` + stands("claude-sonnet-5-6") + levels(`"low","medium"`) + `},` +
+		`{"value":"haiku",` + stands("not a model") + `"supportsThinkingOff":true},` +
 		`{"value":"claude-SECRET-preview",` + levels(`"low"`) + `}]}}}`)
 	return 0
 }

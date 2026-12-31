@@ -1134,7 +1134,7 @@ func probeCodex(ctx context.Context, home string, find func() (string, error)) M
 			return
 		}
 		seen[id] = true
-		agent.Models = append(agent.Models, AgentModel{id, name, levels[id]})
+		agent.Models = append(agent.Models, AgentModel{ID: id, Name: name, Levels: levels[id]})
 	}
 	// Codex's own default first: a thread on Default runs on it.
 	for _, model := range list.Data {

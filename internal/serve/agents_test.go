@@ -62,6 +62,69 @@ func TestAMachineWithNoPlaceForHelpersSaysSo(t *testing.T) {
 	check(t, "agents-no-helpers", got[0], got[1])
 }
 
+// MIM-263: the exact models go only to a server that has said it takes them: an older one refuses the field.
+func TestAModelsVersionIsLeftOutForAServerThatDoesNotTakeIt(t *testing.T) {
+	version := "2.1.358"
+	agents := []drive.MachineAgent{{Agent: "claude-code", Installed: true, Version: &version, Models: []drive.AgentModel{
+		{ID: "default", Name: "Default", Resolved: "claude-opus-5-6"}, {ID: "opus", Name: "Opus", Resolved: "claude-opus-5-6"},
+		{ID: "fable", Name: "Fable", Resolved: "claude-fable-5-2"}, {ID: "sonnet", Name: "Sonnet", Resolved: "claude-sonnet-5-6"},
+		{ID: "haiku", Name: "Haiku", Resolved: "claude-haiku-4-5-20251001"}}},
+		{Agent: "antigravity", Models: []drive.AgentModel{}}}
+	check(t, "agents-versions", agents[0], agents[1])
+	plain := withoutVersions(agents)
+	if raw, _ := json.Marshal(plain); strings.Contains(string(raw), "resolved") {
+		t.Errorf("said: %s", raw)
+	}
+	if agents[0].Models[0].Resolved == "" {
+		t.Error("the report it was given was changed")
+	}
+}
+
+func TestTheDaemonSaysVersionsOnceTheServerAsksForThem(t *testing.T) {
+	for name, c := range map[string]struct {
+		ask  string
+		said int
+	}{
+		"an older server":    {`{"type":"agents-ask","helpers":true}`, 0},
+		"a server that does": {`{"type":"agents-ask","modelVersions":true}`, 1},
+	} {
+		t.Run(name, func(t *testing.T) {
+			h := newHarness(t, "mimr_one")
+			h.stopAfter = 1
+			h.agents = func(context.Context) []drive.MachineAgent {
+				return []drive.MachineAgent{{Agent: "claude-code", Installed: true,
+					Models: []drive.AgentModel{{ID: "opus", Name: "Opus", Resolved: "claude-opus-5-6"}}}}
+			}
+			conn := newFakeConn()
+			h.next = func(int) (Conn, int, error) {
+				go func() {
+					reports := func(n int) func() bool {
+						return func() bool { return countPrefix(conn.wrote(), `{"type":"agents"`) == n }
+					}
+					h.waitFor(reports(1))
+					conn.reads <- readResult{text: c.ask}
+					h.waitFor(reports(2))
+					conn.reads <- readResult{err: errors.New("network gone")}
+				}()
+				return conn, 0, nil
+			}
+			if err := h.run(); err != nil {
+				t.Fatal(err)
+			}
+			said := 0
+			for _, line := range conn.wrote() {
+				if strings.HasPrefix(line, `{"type":"agents"`) && strings.Contains(line, `"resolved":"claude-opus-5-6"`) {
+					said++
+				}
+			}
+			// The first report goes before any word of the server's: never with the field.
+			if said != c.said {
+				t.Errorf("%d reports say it, want %d", said, c.said)
+			}
+		})
+	}
+}
+
 func check(t *testing.T, file string, first, second drive.MachineAgent) {
 	t.Helper()
 	{

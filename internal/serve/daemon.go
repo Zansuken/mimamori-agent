@@ -567,6 +567,7 @@ func session(ctx context.Context, opts Options, api, token string, threads *driv
 	latest := false
 	// So is that this machine has no place for helpers (MIM-218): an older server refuses the field, and closes the channel.
 	helpersTold := false
+	versionsTold := false
 	// So are the agents: each is started to say what it is.
 	agents := newReport(ctx, func() []drive.MachineAgent { return opts.Agents(ctx) })
 	agents.ask()
@@ -634,6 +635,7 @@ func session(ctx context.Context, opts Options, api, token string, threads *driv
 			case command.Type == "agents-ask":
 				helpersTold = helpersTold || command.AgentsHelpers
 				namesTold = namesTold || command.AgentsHelperNames
+				versionsTold = versionsTold || command.AgentsModelVersions
 				agents.ask()
 			case command.Type == "thread-changes-ack" && (command.Unsure && !unsure.told || command.Start && !unsure.startTold):
 				runThreadCommand(opts, threads, command)
@@ -784,6 +786,9 @@ func session(ctx context.Context, opts Options, api, token string, threads *driv
 			threads.SawAgents(report)
 			if helpersTold {
 				report = withHelpers(report, threads.HelpersCan())
+			}
+			if !versionsTold {
+				report = withoutVersions(report)
 			}
 			message, _ := json.Marshal(NewAgents(report))
 			if err := conn.Write(ctx, string(message)); err != nil {
