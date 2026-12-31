@@ -9,6 +9,16 @@ What each `mima` release changes in what leaves the machine, and how it behaves.
   - New on the wire: with the list of agents, `resolved` on a model of Claude Code's (`claude-opus-5-6` for `opus`),
     and `fable` in that list when Claude Code offers it. `resolved` is sent only once the server says it takes it.
   - Read from the answer `mima` already asked Claude Code for: no new process and no message to a model.
+- **Every agent driven from Mimamori is given its member's own notes, and four may offer one (MIM-253, decision 0132).**
+  - New to the machine: with each command that starts a turn, the thread owner's notes, 60 short lines at most. They go to
+    the agent by its own way for added instructions, for that turn, never on a command line. The file that holds them
+    for a turn is in `~/.mimamori/notes`, read by the agent's own process or by `mima`'s hook, and removed with the turn:
+    nothing more of that folder is opened to an agent. No file of an agent or of a project changes.
+  - New on the wire: how many notes the agent was given, and a note that Claude Code, Codex, Antigravity or OpenCode
+    offers with the member's words behind it, both masked, for the thread's owner alone. Nothing is kept until they say
+    so. The call is in no entry, progress or event. Pi and Grok Build only read.
+  - Not proven with OpenCode 2.x: `mima` can't run a turn of it yet, notes or not.
+  - An older server sends no notes, and is told nothing.
 
 ## 0.1.38 (2026-12-29)
 
