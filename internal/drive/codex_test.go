@@ -270,6 +270,8 @@ func (f *fakeCodex) play(scenario string) bool {
 		f.completed("completed", "")
 	case "offers":
 		f.offers()
+	case "offers-alike":
+		f.alike()
 	case "tokens":
 		f.tokens()
 	case "reply":

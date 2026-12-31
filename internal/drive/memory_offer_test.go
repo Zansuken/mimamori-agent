@@ -87,6 +87,39 @@ func (f *fakeAgy) offers() {
 	f.call("tool_call", "t3", "call_mcp_tool", `{"ServerName":"irko","ToolName":"offer_note","Arguments":{}}`, "completed", "")
 }
 
+// playAlike is Claude Code asking to use tools named offer_note that are not this turn's.
+func playAlike(stdin *bufio.Reader) int {
+	raw, _ := os.ReadFile(argAfter("--mcp-config"))
+	for i, tool := range []string{"mcp__irko__offer_note", "offer_note", "mcp__" + ourServer.FindString(string(raw)) + "x__offer_note"} {
+		fmt.Println(askLine(fmt.Sprint("req-", i), tool, offerArgs, "", false))
+		if strings.Contains(heard(stdin), " allow") {
+			fmt.Println(`{"type":"assistant","message":{"model":"claude-sonnet-5-5","content":[{"type":"text","text":"It went ahead."}]}}`)
+		}
+	}
+	fmt.Println(`{"type":"result","subtype":"success","is_error":false,"result":"ok"}`)
+	return 0
+}
+
+// alike is Codex asking about tools of two servers, the turn's own included: mima shows no such request, and says no.
+func (f *fakeCodex) alike() {
+	raw, _ := os.ReadFile(f.record)
+	for i, server := range []string{"irko", ourServer.FindString(string(raw))} {
+		f.say(fmt.Sprintf(`{"id":%d,"method":"mcpServer/elicitation/request","params":{"threadId":"t","turnId":"turn-1","serverName":%q,"message":"Allow offer_note?"}}`, i+4, server))
+		f.message(f.heard())
+	}
+	f.completed("completed", "")
+}
+
+func (f *fakeAgy) alike() {
+	raw, _ := os.ReadFile(f.record)
+	for i, server := range []string{"irko", ourServer.FindString(string(raw)) + "x"} {
+		f.ask(4+i, fmt.Sprint("c", i), "call_mcp_tool", `{"ServerName":"`+server+`","ToolName":"offer_note","Arguments":{}}`, allowOnce)
+		if strings.Contains(f.heard(), `"optionId":"allow"`) {
+			f.text(fmt.Sprint("step-", i), "It went ahead.")
+		}
+	}
+}
+
 func (f *fakeOpenCode) offers() {
 	raw, _ := os.ReadFile(f.record)
 	ours := ourServer.FindString(string(raw))

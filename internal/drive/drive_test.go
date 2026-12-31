@@ -209,6 +209,8 @@ func playClaude(dir, prompt string, stdin *bufio.Reader) int {
 		return claudeTokens()
 	case "offers":
 		return playOffer(stdin)
+	case "offers-alike":
+		return playAlike(stdin)
 	case "reply":
 		say(`{"type":"system","subtype":"init","session_id":"x","tools":["Read"]}`)
 		say(`{"type":"system","subtype":"hook_response","output":"HOOK SAYS SECRET-HOOK"}`)
