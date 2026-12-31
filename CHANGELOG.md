@@ -2,7 +2,7 @@
 
 What each `mima` release changes in what leaves the machine, and how it behaves.
 
-## 0.1.39
+## 0.1.39 (2026-12-31)
 
 - **The machine says which model each of Claude Code's names stands for (MIM-263, decision 0079 as amended).** The
   page shows "Opus 5.6" where it showed "Opus", to the machine's owner only.
