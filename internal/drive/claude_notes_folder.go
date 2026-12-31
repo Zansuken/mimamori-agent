@@ -128,15 +128,13 @@ func (m *Manager) movedPlace(ctx context.Context, root, file, to, projects strin
 	if err != nil || !folder.IsDir() {
 		return notesPlace{}, false
 	}
-	if _, err := os.Lstat(filepath.Join(root, ".git")); err == nil {
-		cmd := exec.CommandContext(ctx, "git", "-C", root, "ls-files", "--error-unmatch", "--", ".claude/settings.local.json")
-		detach(cmd)
-		var exit *exec.ExitError
-		// 1: Git doesn't track it. Anything else, it does or can't say.
-		if err := cmd.Run(); !errors.As(err, &exit) || exit.ExitCode() != 1 {
-			return notesPlace{}, false
-		}
-	} else if !errors.Is(err, fs.ErrNotExist) {
+	// Git must say that the file is not the repository's, under any case of its name, nor a submodule's. Without Git, who
+	// wrote it can't be told: it may have come with the folder.
+	if top, err := gitSays(ctx, "-C", filepath.Dir(file), "rev-parse", "--path-format=absolute", "--show-toplevel"); err != nil ||
+		len(top) != 1 || !samePath(resolve(top[0]), root) {
+		return notesPlace{}, false
+	}
+	if tracked, err := gitSays(ctx, "-C", root, "ls-files", "--", ":(top,icase).claude/settings.local.json"); err != nil || len(tracked) > 0 {
 		return notesPlace{}, false
 	}
 	if real, kept := resolve(to), resolve(projects); under(kept, real) || under(real, kept) || filepath.Dir(to) == to {
@@ -157,7 +155,8 @@ func (m notesMoved) any() bool { return m.to != "" || m.config }
 
 // movedNotes reads a settings file. ok is false for one that is there and can't be read: it may say anything.
 func movedNotes(file string) (found notesMoved, ok bool) {
-	f, err := os.Open(file)
+	// Without waiting: what is there may be a pipe.
+	f, err := os.OpenFile(file, os.O_RDONLY|withoutWaiting, 0)
 	if errors.Is(err, fs.ErrNotExist) {
 		return notesMoved{}, true
 	}

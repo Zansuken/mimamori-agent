@@ -39,7 +39,8 @@ func parseClaudeNotesCommand(text string) (Command, error) {
 	return Command{Type: ask.Type, ID: ask.Command}, nil
 }
 
-// answerClaudeNotes reads the notes of the projects linked here. Not one, nor how many there are, is logged.
+// answerClaudeNotes reads the notes of the projects linked here. Not one, nor how many there are, is logged. Nil when the
+// time ran out: what was not looked at must not read as "none", and the page says that the machine didn't answer.
 func answerClaudeNotes(ctx context.Context, opts Options, threads *drive.Manager, command Command) any {
 	ctx, cancel := context.WithTimeout(ctx, claudeNotesWithin)
 	defer cancel()
@@ -50,5 +51,8 @@ func answerClaudeNotes(ctx context.Context, opts Options, threads *drive.Manager
 		}
 	}
 	notes, left := threads.ClaudeNotes(ctx, linked)
+	if ctx.Err() != nil {
+		return nil
+	}
 	return ClaudeNotesListed{Type: "claude-notes", Command: command.ID, Notes: notes, Left: min(left, maxClaudeNotesLeft)}
 }

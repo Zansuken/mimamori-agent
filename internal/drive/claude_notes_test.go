@@ -11,6 +11,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 )
 
 // The notes Claude Code keeps for itself (MIM-254, decision 0133). Every note here is invented, in a throwaway home.
@@ -272,9 +273,47 @@ func TestAProjectsOwnNotesFolder(t *testing.T) {
 	}
 	// Two projects that name one folder: whose a note is can't be told.
 	other := filepath.Join(n.home, "code", "other")
+	repositoryAt(t, other)
 	n.write(filepath.Join(other, ".claude"), "settings.local.json", `{"autoMemoryDirectory":"~/notes/api"}`)
 	if got, _ := n.list(n.folder, other); len(got) != 0 {
 		t.Errorf("listed %q", noteLines(got))
+	}
+}
+
+// What came with the project never chooses what is read here: a submodule's file, one tracked under another case, or a
+// folder that is no repository.
+func TestAProjectNeverChoosesTheFolder(t *testing.T) {
+	const moved = `{"autoMemoryDirectory":"~/Private"}`
+	for name, make := range map[string]func(n *noted){
+		"a submodule": func(n *noted) {
+			from := filepath.Join(n.home, "elsewhere")
+			repositoryAt(t, from)
+			n.write(from, "settings.local.json", moved)
+			gitIn(t, from, "add", "-A")
+			gitIn(t, from, "commit", "-q", "-m", "x")
+			repositoryAt(t, n.folder)
+			gitIn(t, n.folder, "submodule", "add", "-q", from, ".claude")
+			gitIn(t, n.folder, "commit", "-q", "-m", "x")
+		},
+		"another case": func(n *noted) {
+			repositoryAt(t, n.folder)
+			n.write(filepath.Join(n.folder, ".Claude"), "Settings.local.json", moved)
+			gitIn(t, n.folder, "add", "-A")
+			gitIn(t, n.folder, "commit", "-q", "-m", "x")
+			n.write(filepath.Join(n.folder, ".claude"), "settings.local.json", moved)
+		},
+		"no repository": func(n *noted) {
+			n.write(filepath.Join(n.folder, ".claude"), "settings.local.json", moved)
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			n := newNoted(t)
+			n.write(filepath.Join(n.home, "Private"), "diary.md", "Not a note.")
+			make(n)
+			if got, left := n.list(); len(got) != 0 || left != 0 {
+				t.Errorf("listed %q, left %d", noteLines(got), left)
+			}
+		})
 	}
 }
 
@@ -411,6 +450,7 @@ func TestTheBoundsOfWhatIsRead(t *testing.T) {
 func TestWhatOfANoteLeaves(t *testing.T) {
 	home := filepath.Join(t.TempDir(), "home")
 	l := leaving{private: []string{home}, files: []string{"feedback_tests.md"}}
+	token := strings.Repeat("a1B2", 9)
 	key := "sk-ant-api03-abcdefghijklmnopqrstuvwxyz0123456789"
 	for _, c := range []struct{ name, line, text, wantLine, wantText string }{
 		{"plain", "Small pull requests.", "Small pull requests.\n", "Small pull requests.", ""},
@@ -427,6 +467,11 @@ func TestWhatOfANoteLeaves(t *testing.T) {
 		{"a place in the text", "Fine.", "One.\nIn ~/private/x.\nIn feedback_tests.md.\nTwo.", "Fine.", "One.\nTwo."},
 		{"long", strings.Repeat("é", 600), strings.Repeat("a\n", 700), strings.Repeat("é", 499) + "…", ""},
 		{"nothing", " \u200b ", "Text.", "", ""},
+		{"a secret in pieces", "Use g\u200bhp_" + token + ".", "It is gh**p_" + token + "**.\nOr [gh](x)p_" + token, "Use [masked].", "It is [masked].\nOr [masked]"},
+		{"a link in a link", "See [see [x] this](secret-folder/plan.txt).", "[a](b(c).txt) and [d [e [f]]](g/h.txt)", "See see [x] this.", "a and [d [e [f]]]"},
+		{"an address apart", "Fine.", "[ref]: other-folder/file.txt\nTwo.", "Fine.", "Two."},
+		{"a file's address", "It is at file:///data.", "", "", ""},
+		{"a file of the folder, without its end", "See feedback_tests first.", "", "", ""},
 	} {
 		got, ok := l.note(c.line, c.text)
 		if ok != (c.wantLine != "") || got.Line != c.wantLine {
@@ -455,6 +500,33 @@ func TestTheAnswerNamesNoPlace(t *testing.T) {
 	}
 	if len(got) != 1 || got[0].Text != "Fine too." {
 		t.Errorf("%d notes", len(got))
+	}
+}
+
+// Nor does one in place of a settings file, which then says nothing sure.
+func TestAPipeIsNoSettings(t *testing.T) {
+	mkfifo, err := exec.LookPath("mkfifo")
+	if err != nil {
+		t.Skip("no mkfifo here")
+	}
+	n := newNoted(t)
+	n.write(n.kept(n.folder), "one.md", "The one.")
+	n.write(filepath.Join(n.folder, ".claude"), "x", "")
+	if err := exec.Command(mkfifo, filepath.Join(n.folder, ".claude", "settings.local.json")).Run(); err != nil {
+		t.Fatal(err)
+	}
+	answered := make(chan int, 1)
+	go func() {
+		got, _ := n.list()
+		answered <- len(got)
+	}()
+	select {
+	case count := <-answered:
+		if count != 0 {
+			t.Errorf("%d notes", count)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("still waiting")
 	}
 }
 

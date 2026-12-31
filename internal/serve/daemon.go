@@ -727,6 +727,9 @@ func session(ctx context.Context, opts Options, api, token string, threads *driv
 					}
 					answer := answerClaudeNotes(ctx, opts, threads, command)
 					<-skillTurns
+					if answer == nil {
+						return
+					}
 					select {
 					case issueAnswers <- answer:
 					case <-ctx.Done():

@@ -73,6 +73,8 @@ var (
 	machinePaths = []*regexp.Regexp{
 		// A drive's, not the "s:/" that ends a URL's scheme.
 		regexp.MustCompile(`(?:^|[^A-Za-z0-9])[A-Za-z]:[\\/]`),
+		// A file's address.
+		regexp.MustCompile(`(?i)\bfile:[\\/]`),
 		// A network share's.
 		regexp.MustCompile(`\\\\[A-Za-z0-9._$?-]`),
 		// A home folder, or a variable that holds a folder.

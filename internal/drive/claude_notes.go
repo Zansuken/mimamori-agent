@@ -242,9 +242,13 @@ func readClaudeNotes(ctx context.Context, place notesPlace, private []string) (f
 var (
 	noteKind = regexp.MustCompile(`(?m)^[ \t]*type:[ \t]*["']?(\w+)`)
 	// noteLink is a link to an address, and noteName one to another note by its name.
-	noteLink = regexp.MustCompile(`!?\[([^\]\n]*)\]\(([^)\n]*)\)`)
-	noteName = regexp.MustCompile(`\[\[[^\]\n]*\]\]`)
-	listItem = regexp.MustCompile(`^[ \t]{0,3}[-*+][ \t]+(.+)$`)
+	// (its words may hold brackets, its address a pair of parentheses).
+	noteLink = regexp.MustCompile(`!?\[((?:[^\[\]\n]|\[[^\[\]\n]*\])*)\]\(((?:[^()\n]|\([^()\n]*\))*)\)`)
+	// What is left of a link written another way, and the line that gives a link's address apart.
+	linkRest  = regexp.MustCompile(`\]\([^)\n]*\)?`)
+	linkApart = regexp.MustCompile(`^[ \t]*\[[^\]\n]+\]:`)
+	noteName  = regexp.MustCompile(`\[\[[^\]\n]*\]\]`)
+	listItem  = regexp.MustCompile(`^[ \t]{0,3}[-*+][ \t]+(.+)$`)
 	// lineMarks are what Markdown writes before a line's words.
 	lineMarks = regexp.MustCompile(`^(?:[ \t]*(?:#{1,6}|[-*+>])[ \t]+)+`)
 )
@@ -329,6 +333,8 @@ func (l leaving) note(line, text string) (ClaudeNote, bool) {
 	if !ok || shown == "" {
 		return ClaudeNote{}, false
 	}
+	// Again: a mark or a character nobody sees may have stood in the middle of a secret.
+	shown = secrets.Text(shown)
 	note := ClaudeNote{Line: shortened(shown, maxClaudeNoteLine)}
 	var kept []string
 	for one := range strings.Lines(text) {
@@ -338,7 +344,7 @@ func (l leaving) note(line, text string) (ClaudeNote, bool) {
 		}
 		kept = append(kept, one)
 	}
-	text = shortened(strings.Trim(strings.Join(kept, "\n"), "\n"), maxClaudeNoteText)
+	text = shortened(secrets.Text(strings.Trim(strings.Join(kept, "\n"), "\n")), maxClaudeNoteText)
 	if plainWords(text) != plainWords(shown) {
 		note.Text = text
 	}
@@ -368,7 +374,10 @@ func (l leaving) line(line string) (string, bool) {
 		return r
 	}, line)
 	line = notes.Seen(line)
-	line = noteLink.ReplaceAllString(line, "$1")
+	if linkApart.MatchString(line) {
+		return "", false
+	}
+	line = linkRest.ReplaceAllString(noteLink.ReplaceAllString(line, "$1"), "]")
 	line = noteName.ReplaceAllString(line, "")
 	line = strings.ReplaceAll(lineMarks.ReplaceAllString(line, ""), "**", "")
 	line = strings.TrimSpace(notes.Seen(strings.Join(strings.Fields(line), " ")))
@@ -377,7 +386,12 @@ func (l leaving) line(line string) (string, bool) {
 	}
 	small := strings.ToLower(line)
 	if strings.Contains(small, strings.ToLower(claudeIndex)) ||
-		slices.ContainsFunc(l.files, func(file string) bool { return strings.Contains(small, strings.ToLower(file)) }) {
+		slices.ContainsFunc(l.files, func(file string) bool {
+			file = strings.ToLower(file)
+			// Without its end too, when it can't be a mere word.
+			stem := strings.TrimSuffix(file, ".md")
+			return strings.Contains(small, file) || strings.ContainsAny(stem, "_-") && strings.Contains(small, stem)
+		}) {
 		return "", false
 	}
 	return line, true

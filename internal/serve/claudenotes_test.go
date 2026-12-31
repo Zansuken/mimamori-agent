@@ -1,6 +1,7 @@
 package serve
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"os"
@@ -52,6 +53,16 @@ func TestClaudeNotesAnswersMatchTheContract(t *testing.T) {
 		if json.Unmarshal(got, &a) != nil || json.Unmarshal(raw, &b) != nil || !reflect.DeepEqual(a, b) {
 			t.Errorf("%s: %s", name, got)
 		}
+	}
+}
+
+// Out of time, it says nothing rather than that there is none.
+func TestALookOutOfTimeIsNoAnswer(t *testing.T) {
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	home := t.TempDir()
+	if answer := answerClaudeNotes(ctx, Options{Home: home}, &drive.Manager{}, Command{ID: commandUUID}); answer != nil {
+		t.Errorf("%+v", answer)
 	}
 }
 
