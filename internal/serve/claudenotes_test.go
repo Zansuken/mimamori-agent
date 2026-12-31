@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"regexp"
 	"strings"
 	"testing"
 
@@ -63,6 +64,39 @@ func TestALookOutOfTimeIsNoAnswer(t *testing.T) {
 	home := t.TempDir()
 	if answer := answerClaudeNotes(ctx, Options{Home: home}, &drive.Manager{}, Command{ID: commandUUID}); answer != nil {
 		t.Error("unexpected answer")
+	}
+}
+
+func TestIncompleteClaudeNotesGiveNoAnswer(t *testing.T) {
+	home, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("CLAUDE_CONFIG_DIR", "")
+	t.Setenv("CLAUDE_CODE_PROJECT_DIR_NAME", "")
+	threads, err := drive.Open(drive.Options{Home: home})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer threads.Close()
+	if err := SaveLinks(home, []Link{{Project: "prj_1", Path: "~/code/api"}}); err != nil {
+		t.Fatal(err)
+	}
+	project := filepath.Join(home, "code", "api")
+	encoded := regexp.MustCompile("[^a-zA-Z0-9]").ReplaceAllString(project, "-")
+	folder := filepath.Join(home, ".claude", "projects", encoded, "memory")
+	for _, dir := range []string{project, folder} {
+		if err := os.MkdirAll(dir, 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for name, words := range map[string]string{"small.md": "Safe", "large.md": strings.Repeat("x", (64<<10)+1)} {
+		if err := os.WriteFile(filepath.Join(folder, name), []byte(words), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if answerClaudeNotes(t.Context(), Options{Home: home}, threads, Command{ID: commandUUID}) != nil {
+		t.Error("answered with an incomplete scan")
 	}
 }
 

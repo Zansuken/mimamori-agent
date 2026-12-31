@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"io"
 	"io/fs"
 	"os"
 	"os/exec"
@@ -54,8 +53,8 @@ var claudeManaged = func() string {
 // notesPlaceOf is the folder of the notes Claude Code keeps for the project in dir.
 func (m *Manager) notesPlaceOf(ctx context.Context, dir string) (notesPlace, bool) {
 	config := m.opts.ClaudeConfig()
-	// Beside CLAUDE_CONFIG_DIR, it gives every project one folder.
-	if os.Getenv("CLAUDE_CONFIG_DIR") != "" && os.Getenv("CLAUDE_CODE_PROJECT_DIR_NAME") != "" {
+	// A fixed project name can give every project one folder.
+	if os.Getenv("CLAUDE_CODE_PROJECT_DIR_NAME") != "" {
 		return notesPlace{}, false
 	}
 	dir = resolve(dir)
@@ -68,7 +67,10 @@ func (m *Manager) notesPlaceOf(ctx context.Context, dir string) (notesPlace, boo
 
 	managed := claudeManaged()
 	above := []string{filepath.Join(managed, "managed-settings.json")}
-	more, _ := os.ReadDir(filepath.Join(managed, "managed-settings.d"))
+	more, err := os.ReadDir(filepath.Join(managed, "managed-settings.d"))
+	if err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return notesPlace{}, false
+	}
 	for _, one := range more {
 		if strings.HasSuffix(one.Name(), ".json") {
 			above = append(above, filepath.Join(managed, "managed-settings.d", one.Name()))
@@ -81,7 +83,7 @@ func (m *Manager) notesPlaceOf(ctx context.Context, dir string) (notesPlace, boo
 	}
 	local := filepath.Join(root, ".claude", "settings.local.json")
 	own, ok := movedNotes(local)
-	if !ok {
+	if !ok || own.config {
 		return notesPlace{}, false
 	}
 	// What an earlier version left in the folder a session starts in is read too.
@@ -93,9 +95,7 @@ func (m *Manager) notesPlaceOf(ctx context.Context, dir string) (notesPlace, boo
 			return notesPlace{}, false
 		}
 	}
-	if own.to != "" {
-		return m.movedPlace(ctx, root, local, own.to, projects)
-	}
+
 	below := []string{filepath.Join(config, "settings.json")}
 	for _, from := range []string{dir, top, root} {
 		below = append(below, filepath.Join(from, ".claude", "settings.json"))
@@ -106,6 +106,9 @@ func (m *Manager) notesPlaceOf(ctx context.Context, dir string) (notesPlace, boo
 		if moved, ok := movedNotes(file); !ok || moved.any() {
 			return notesPlace{}, false
 		}
+	}
+	if own.to != "" {
+		return m.movedPlace(ctx, root, local, own.to, projects)
 	}
 	name, ok := claudeName(root)
 	if !ok || hasTwin(ctx, root, name) {
@@ -155,22 +158,21 @@ func (m notesMoved) any() bool { return m.to != "" || m.config }
 
 // movedNotes reads a settings file. ok is false for one that is there and can't be read: it may say anything.
 func movedNotes(file string) (found notesMoved, ok bool) {
-	// Without waiting: what is there may be a pipe.
-	f, err := os.OpenFile(file, os.O_RDONLY|withoutWaiting, 0)
-	if errors.Is(err, fs.ErrNotExist) {
-		return notesMoved{}, true
-	}
+	// Start from the resolved project root so a linked .claude cannot choose the settings.
+	dir := filepath.Dir(file)
+	base, err := os.OpenRoot(filepath.Dir(dir))
 	if err != nil {
-		// Under a file, there is no such folder.
-		return notesMoved{}, isNotFolder(err)
+		return notesMoved{}, errors.Is(err, fs.ErrNotExist)
 	}
-	defer func() { _ = f.Close() }()
-	if info, err := f.Stat(); err != nil || !info.Mode().IsRegular() {
-		return notesMoved{}, false
+	defer func() { _ = base.Close() }()
+	parent, err := enter(base, filepath.Base(dir))
+	if err != nil {
+		return notesMoved{}, errors.Is(err, fs.ErrNotExist)
 	}
-	raw, err := io.ReadAll(io.LimitReader(f, maxClaudeSettings+1))
-	if err != nil || len(raw) > maxClaudeSettings {
-		return notesMoved{}, false
+	defer func() { _ = parent.Close() }()
+	raw, err := readPlain(parent, filepath.Base(file), maxClaudeSettings)
+	if err != nil {
+		return notesMoved{}, errors.Is(err, fs.ErrNotExist)
 	}
 	var said struct {
 		To  *string                    `json:"autoMemoryDirectory"`
@@ -185,7 +187,9 @@ func movedNotes(file string) (found notesMoved, ok bool) {
 	if said.To != nil {
 		found.to = *said.To
 	}
-	_, found.config = said.Env["CLAUDE_CONFIG_DIR"]
+	_, config := said.Env["CLAUDE_CONFIG_DIR"]
+	_, project := said.Env["CLAUDE_CODE_PROJECT_DIR_NAME"]
+	found.config = config || project
 	return found, true
 }
 
@@ -257,6 +261,8 @@ func claudeName(root string) (string, bool) {
 	return name, len(name) <= maxClaudeName
 }
 
+var twinEntries = os.ReadDir
+
 // hasTwin says whether another folder of this machine has the same name for Claude Code, as `my-app` and `my.app` do:
 // both keep their notes in one folder. Only the names of folders that could lead there are read. True when it can't be
 // told.
@@ -266,7 +272,10 @@ func hasTwin(ctx context.Context, root, name string) bool {
 	read := 0
 	var look func(dir string) bool
 	look = func(dir string) bool {
-		entries, _ := os.ReadDir(dir)
+		entries, err := twinEntries(dir)
+		if err != nil {
+			return true
+		}
 		if read += len(entries); read > maxTwinEntries || ctx.Err() != nil {
 			return true
 		}

@@ -27,8 +27,9 @@ What each `mima` release changes in what leaves the machine, and how it behaves.
   - New on the wire, only when the machine's owner opens the list: each note's masked line (500 characters at most)
     and its project, up to 100 notes, and how many are not listed. For linked projects only. Never a path, a file
     name or a folder: a note that names a place on the machine is counted, not sent.
-  - `mima` only reads those files: regular ones, of 64 kB at most, following no link. When it can't tell for sure which
-    folder is a project's, it says that there are none. Nothing of a note is logged.
+  - `mima` only reads those files: regular ones, of 64 KiB at most, following no link. An uncertain project folder
+    gives no notes. An incomplete scan gives no answer, including over 5,000 entries or 200 note files per project,
+    an oversized file or more than 10 seconds overall. Nothing of a note is logged.
   - An older server never asks.
 
 ## 0.1.38 (2026-12-29)

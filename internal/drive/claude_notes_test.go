@@ -96,6 +96,7 @@ func TestClaudeCodesNotesAreListed(t *testing.T) {
 		{"p1", "Never touch the generated files in src/api."},
 		{"p1", "Deploys go out on Mondays"},
 		{"p1", "Search — the search waits 300 ms"},
+		{"p1", "Gone — a file that isn't there"},
 		{"p1", "Staging was down on 12 December."},
 	}
 	if left != 0 || !slices.Equal(got, want) {
@@ -427,21 +428,19 @@ func TestAFolderThatIsALinkHoldsNoNote(t *testing.T) {
 func TestTheBoundsOfWhatIsRead(t *testing.T) {
 	n := newNoted(t)
 	folder := n.kept(n.folder)
-	for i := range maxClaudeNoteFiles + 5 {
+	for i := range maxClaudeNoteFiles {
 		n.write(folder, fmt.Sprintf("n%04d.md", i), fmt.Sprintf("Note number %d.", i))
 	}
-	n.write(folder, "a-big.md", strings.Repeat("x", maxClaudeNoteSize+1))
-	n.write(folder, "b-bytes.md", "\xff\xfe\x00")
-	n.write(folder, "c-empty.md", "\n")
-	n.write(folder, "notes.txt", "Not a note.")
-	got, left := n.list()
-	// 3 of the first 200 files are none; the rest of those over 100, and what is after the first 200, are counted.
-	if len(got) != MaxClaudeNotes || left != 2+(maxClaudeNoteFiles-3-MaxClaudeNotes)+8 {
-		t.Errorf("%d listed, %d left", len(got), left)
+	if got, left := n.list(); len(got) != MaxClaudeNotes || left != maxClaudeNoteFiles-MaxClaudeNotes {
+		t.Error("wrong wire cap")
+	}
+	n.write(folder, "extra.md", "Extra")
+	if got, left := n.list(); got != nil || left != 0 {
+		t.Error("partial scan")
 	}
 	over, cancel := context.WithCancel(t.Context())
 	cancel()
-	if got, _ := n.m.ClaudeNotes(over, []LinkedProject{{"p1", n.folder}}); got == nil || len(got) != 0 {
+	if got, _ := n.m.ClaudeNotes(over, []LinkedProject{{"p1", n.folder}}); got != nil {
 		t.Errorf("%d listed once its time is over", len(got))
 	}
 }
@@ -546,5 +545,126 @@ func TestAPipeIsNoNote(t *testing.T) {
 	t.Cleanup(func() { afterLook = func(string) {} })
 	if got, left := n.list(); noteLines(got) != "p1:The one." || left != 2 {
 		t.Errorf("listed %d, left %d", len(got), left)
+	}
+}
+
+func TestNoteDescriptionStopsAtOneLine(t *testing.T) {
+	for _, desc := range []string{"|\n\n  Safe\n  PRIVATE", ">\n  Safe\n  PRIVATE", "Safe\n  PRIVATE", "\"Safe\\nPRIVATE\"", "\"Safe\\u2028PRIVATE\""} {
+		n := newNoted(t)
+		n.write(n.kept(n.folder), "note.md", "---\ndescription: "+desc+"\n---\nPRIVATE")
+		if got, _ := n.list(); noteLines(got) != "p1:Safe" {
+			t.Error("description crossed a line")
+		}
+	}
+}
+
+func TestNoteLookupFailures(t *testing.T) {
+	for _, kind := range []string{"link", "parent", "own", "shared", "user", "managed", "project", "twin", "scan", "entries", "size", "index"} {
+		t.Run(kind, func(t *testing.T) {
+			n := newNoted(t)
+			repositoryAt(t, n.folder)
+			folder := n.kept(n.folder)
+			n.write(folder, "one.md", "Safe")
+			local := filepath.Join(n.folder, ".claude")
+			moved := "{\"autoMemoryDirectory\":\"~/custom\"}"
+			n.write(filepath.Join(n.home, "custom"), "two.md", "Other")
+			incomplete := false
+			switch kind {
+			case "link", "parent":
+				if runtime.GOOS == "windows" {
+					t.Skip("links")
+				}
+				tracked := filepath.Join(n.folder, "tracked")
+				n.write(tracked, "settings.local.json", moved)
+				gitIn(t, n.folder, "add", "tracked")
+				if kind == "link" {
+					_ = os.MkdirAll(local, 0o700)
+					tracked = filepath.Join(tracked, "settings.local.json")
+					local = filepath.Join(local, "settings.local.json")
+				}
+				if os.Symlink(tracked, local) != nil {
+					t.Fatal("link setup")
+				}
+			case "own":
+				n.write(local, "settings.local.json", "{\"autoMemoryDirectory\":\"~/custom\",\"env\":{\"CLAUDE_CONFIG_DIR\":\"x\"}}")
+			case "user", "shared":
+				n.write(local, "settings.local.json", moved)
+				if kind == "user" {
+					local = filepath.Join(n.home, ".claude")
+				}
+				n.write(local, "settings.json", moved)
+			case "managed":
+				n.write(n.managed, "managed-settings.d", "invalid")
+			case "project":
+				t.Setenv("CLAUDE_CONFIG_DIR", "")
+				t.Setenv("CLAUDE_CODE_PROJECT_DIR_NAME", "work")
+			case "twin":
+				old := twinEntries
+				defer func() { twinEntries = old }()
+				twinEntries = func(dir string) ([]os.DirEntry, error) {
+					if samePath(dir, filepath.Dir(resolve(n.folder))) {
+						return nil, os.ErrPermission
+					}
+					return os.ReadDir(dir)
+				}
+			case "scan", "entries":
+				incomplete = true
+				old := scanNotes
+				defer func() { scanNotes = old }()
+				scanNotes = func(_ *os.File, limit int) ([]os.DirEntry, error) {
+					if limit != maxNotesEntries+1 {
+						t.Error("missing overflow probe")
+					}
+					if kind == "scan" {
+						return nil, os.ErrPermission
+					}
+					return make([]os.DirEntry, maxNotesEntries+1), nil
+				}
+			case "size", "index":
+				incomplete = true
+				name := "big.md"
+				if kind == "index" {
+					name = claudeIndex
+				}
+				n.write(folder, name, strings.Repeat("x", maxClaudeNoteSize+1))
+			}
+			if got, left := n.list(); len(got) != 0 || left != 0 || (got == nil) != incomplete {
+				t.Error("unexpected scan result")
+			}
+		})
+	}
+}
+
+func TestChangedLocalSettingsAreRejected(t *testing.T) {
+	n := newNoted(t)
+	repositoryAt(t, n.folder)
+	dir := filepath.Join(n.folder, ".claude")
+	n.write(dir, "settings.local.json", "{}")
+	n.write(dir, "replacement", `{"autoMemoryDirectory":"~/custom"}`)
+	n.write(filepath.Join(n.home, "custom"), "one.md", "Other")
+	n.write(n.kept(n.folder), "default.md", "Default")
+	swapped := false
+	afterLook = func(name string) {
+		if name != "settings.local.json" || swapped {
+			return
+		}
+		if os.Rename(filepath.Join(dir, "replacement"), filepath.Join(dir, name)) != nil {
+			t.Fatal("swap failed")
+		}
+		swapped = true
+	}
+	t.Cleanup(func() { afterLook = func(string) {} })
+	if got, _ := n.list(); !swapped || len(got) != 0 {
+		t.Error("changed settings accepted")
+	}
+}
+
+func TestMissingNoteIndex(t *testing.T) {
+	n := newNoted(t)
+	folder := n.kept(n.folder)
+	n.write(folder, "bad.md", "\xff")
+	n.write(folder, claudeIndex, "- [Safe](gone.md)\n- [Use ghp_"+strings.Repeat("a1B2", 9)+"](missing.md)\n- [Rejected](bad.md)\n- [hidden.md](hidden.md)\n- [file.md](file.md) — Keep this\n- [../secret](absent.md)\n- [Unsafe](outside/path.md)\n")
+	if got, _ := n.list(); noteLines(got) != "p1:Safe|p1:Use [masked]|p1:Keep this" {
+		t.Error("unsafe index fallback")
 	}
 }

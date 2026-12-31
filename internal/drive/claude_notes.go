@@ -12,6 +12,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"unicode"
 	"unicode/utf8"
@@ -51,6 +52,7 @@ type LinkedProject struct{ Project, Dir string }
 
 // ClaudeNotes are the notes Claude Code keeps for these projects, and how many it has that are not in the list. None for
 // a project whose folder can't be told for sure.
+// A nil slice means the scan was incomplete. A complete empty scan returns a non-nil slice.
 func (m *Manager) ClaudeNotes(ctx context.Context, links []LinkedProject) (found []ClaudeNote, left int) {
 	found = []ClaudeNote{}
 	type kept struct {
@@ -87,6 +89,9 @@ func (m *Manager) ClaudeNotes(ctx context.Context, links []LinkedProject) (found
 		}
 		private := []string{m.opts.Home, one.link.Dir, one.place.root, m.opts.ClaudeConfig(), one.place.at()}
 		read, more := readClaudeNotes(ctx, one.place, private)
+		if read == nil {
+			return nil, 0
+		}
 		left += more
 		for _, note := range read {
 			if len(found) == MaxClaudeNotes {
@@ -96,6 +101,9 @@ func (m *Manager) ClaudeNotes(ctx context.Context, links []LinkedProject) (found
 			note.Project = one.link.Project
 			found = append(found, note)
 		}
+	}
+	if ctx.Err() != nil {
+		return nil, 0
 	}
 	return found, left
 }
@@ -126,44 +134,72 @@ var errNotPlain = errors.New("not a plain file or folder")
 // afterLook is a test's: it runs between the look at a file or a folder and its opening.
 var afterLook = func(string) {}
 
-// readNoteFile reads a regular file of root whole. The file that is read is the one that was looked at, and never one
-// outside root.
+var errScanLimit = errors.New("note scan limit reached")
+
 func readNoteFile(root *os.Root, name string) (string, error) {
-	seen, err := root.Lstat(name)
+	raw, err := readPlain(root, name, maxClaudeNoteSize)
 	if err != nil {
 		return "", err
 	}
-	if !seen.Mode().IsRegular() || seen.Size() > maxClaudeNoteSize {
+	if !utf8.Valid(raw) {
 		return "", errNotPlain
+	}
+	return strings.ReplaceAll(strings.TrimPrefix(string(raw), "\ufeff"), "\r\n", "\n"), nil
+}
+
+// readPlain reads a regular file of root whole. The file that is read is the one that was looked at, and never one
+// outside root.
+func readPlain(root *os.Root, name string, limit int) ([]byte, error) {
+	seen, err := root.Lstat(name)
+	if err != nil {
+		return nil, err
+	}
+	if !seen.Mode().IsRegular() {
+		return nil, errNotPlain
+	}
+	if seen.Size() > int64(limit) {
+		return nil, errScanLimit
 	}
 	afterLook(name)
 	// Without waiting: what is there by now may be a pipe.
 	f, err := root.OpenFile(name, os.O_RDONLY|withoutWaiting, 0)
 	if err != nil {
-		return "", err
+		return nil, err
 	}
 	defer func() { _ = f.Close() }()
 	if opened, err := f.Stat(); err != nil || !opened.Mode().IsRegular() || !os.SameFile(seen, opened) {
-		return "", errNotPlain
+		return nil, errNotPlain
 	}
-	raw, err := io.ReadAll(io.LimitReader(f, maxClaudeNoteSize+1))
-	if err != nil || len(raw) > maxClaudeNoteSize || !utf8.Valid(raw) {
-		return "", errNotPlain
+	raw, err := io.ReadAll(io.LimitReader(f, int64(limit)+1))
+	if err != nil {
+		return nil, err
 	}
-	return strings.ReplaceAll(strings.TrimPrefix(string(raw), "\ufeff"), "\r\n", "\n"), nil
+	if len(raw) > limit {
+		return nil, errScanLimit
+	}
+	return raw, nil
+}
+
+var scanNotes = (*os.File).ReadDir
+
+func missingNotes(err error) ([]ClaudeNote, int) {
+	if errors.Is(err, fs.ErrNotExist) || errors.Is(err, errNotPlain) || isNotFolder(err) {
+		return []ClaudeNote{}, 0
+	}
+	return nil, 0
 }
 
 // readClaudeNotes reads the notes of a folder, those about their member first. Their project is left to be said.
 func readClaudeNotes(ctx context.Context, place notesPlace, private []string) (found []ClaudeNote, left int) {
 	root, err := os.OpenRoot(place.base)
 	if err != nil {
-		return nil, 0
+		return missingNotes(err)
 	}
 	defer func() { _ = root.Close() }()
 	for _, name := range place.within {
 		in, err := enter(root, name)
 		if err != nil {
-			return nil, 0
+			return missingNotes(err)
 		}
 		_ = root.Close()
 		root = in
@@ -172,19 +208,35 @@ func readClaudeNotes(ctx context.Context, place notesPlace, private []string) (f
 	if err != nil {
 		return nil, 0
 	}
-	entries, _ := folder.ReadDir(maxNotesEntries)
+	entries, err := scanNotes(folder, maxNotesEntries+1)
 	_ = folder.Close()
+	if (err != nil && !errors.Is(err, io.EOF)) || len(entries) > maxNotesEntries {
+		return nil, 0
+	}
+	found = []ClaudeNote{}
+	present := map[string]bool{}
 	var files []string
 	for _, entry := range entries {
+		present[strings.ToLower(entry.Name())] = true
 		if name := entry.Name(); strings.EqualFold(filepath.Ext(name), ".md") && !entry.IsDir() && !strings.EqualFold(name, claudeIndex) {
 			files = append(files, name)
 		}
+	}
+	if len(files) > maxClaudeNoteFiles {
+		return nil, 0
 	}
 	slices.Sort(files)
 	leaves := leaving{private: private, files: files}
 	words, alone := map[string]string{}, []string{}
 	if index, err := readNoteFile(root, claudeIndex); err == nil {
-		words, alone = readIndex(index)
+		words, alone = readIndex(index, present)
+		for file := range words {
+			if !present[file] {
+				leaves.files = append(leaves.files, file)
+			}
+		}
+	} else if errors.Is(err, errScanLimit) {
+		return nil, 0
 	}
 	type ranked struct {
 		note ClaudeNote
@@ -203,12 +255,14 @@ func readClaudeNotes(ctx context.Context, place notesPlace, private []string) (f
 			all = append(all, ranked{note, rank})
 		}
 	}
-	for i, name := range files {
-		if i >= maxClaudeNoteFiles || ctx.Err() != nil {
-			left += len(files) - i
-			break
+	for _, name := range files {
+		if ctx.Err() != nil {
+			return nil, 0
 		}
 		line, rank, err := readNoteLine(root, name, words[strings.ToLower(name)])
+		if errors.Is(err, errScanLimit) {
+			return nil, 0
+		}
 		if errors.Is(err, fs.ErrNotExist) {
 			continue
 		}
@@ -221,6 +275,9 @@ func readClaudeNotes(ctx context.Context, place notesPlace, private []string) (f
 		}
 	}
 	for _, line := range alone {
+		if ctx.Err() != nil {
+			return nil, 0
+		}
 		add(1, line)
 	}
 	slices.SortStableFunc(all, func(a, b ranked) int { return cmp.Compare(a.rank, b.rank) })
@@ -251,7 +308,7 @@ func readNoteLine(root *os.Root, name, indexed string) (string, int, error) {
 		return "", 0, err
 	}
 	head, body, _ := cutHead(raw)
-	_, description, _ := headSays(head)
+	description := noteDescription(head)
 	rank := 1
 	if kind := noteKind.FindStringSubmatch(head); kind != nil && (kind[1] == "user" || kind[1] == "feedback") {
 		rank = 0
@@ -263,7 +320,50 @@ func readNoteLine(root *os.Root, name, indexed string) (string, int, error) {
 	if line == "" {
 		line = firstWords(body)
 	}
-	return strings.Clone(line), rank, nil
+	return strings.Clone(firstSourceLine(line)), rank, nil
+}
+
+// noteDescription takes one source line even for folded or literal YAML.
+func noteDescription(head string) string {
+	for head != "" {
+		var line string
+		line, head, _ = strings.Cut(head, "\n")
+		value, ok := strings.CutPrefix(line, "description:")
+		if !ok {
+			continue
+		}
+		value = strings.TrimSpace(value)
+		if value == "" || strings.HasPrefix(value, "|") || strings.HasPrefix(value, ">") {
+			for next := range strings.Lines(head) {
+				if strings.TrimSpace(next) == "" {
+					continue
+				}
+				if next[0] != ' ' && next[0] != '\t' {
+					return ""
+				}
+				return firstSourceLine(next)
+			}
+			return ""
+		}
+		if strings.HasPrefix(value, "\"") {
+			decoded, err := strconv.Unquote(value)
+			if err != nil {
+				return ""
+			}
+			value = decoded
+		} else if strings.HasPrefix(value, "'") {
+			value = strings.ReplaceAll(strings.Trim(value, "'"), "''", "'")
+		}
+		return firstSourceLine(value)
+	}
+	return ""
+}
+
+func firstSourceLine(value string) string {
+	if i := strings.IndexAny(value, "\r\n\v\f\u0085\u2028\u2029"); i >= 0 {
+		value = value[:i]
+	}
+	return strings.TrimSpace(value)
 }
 
 // cutHead parts a file's front matter from what follows.
@@ -284,7 +384,7 @@ func cutHead(raw string) (head, rest string, ok bool) {
 
 // readIndex reads MEMORY.md: what it says of each file, by its name in lower case, and the lines that are notes themselves, as
 // older versions wrote them.
-func readIndex(raw string) (words map[string]string, alone []string) {
+func readIndex(raw string, present map[string]bool) (words map[string]string, alone []string) {
 	words, alone = map[string]string{}, []string{}
 	_, raw, _ = cutHead(raw)
 	for line := range strings.Lines(raw) {
@@ -293,15 +393,37 @@ func readIndex(raw string) (words map[string]string, alone []string) {
 			continue
 		}
 		file := ""
+		unsafe := false
 		for _, link := range noteLink.FindAllStringSubmatch(item[1], -1) {
 			to, err := url.PathUnescape(strings.Trim(link[2], "<> "))
 			if err == nil && strings.EqualFold(path.Ext(to), ".md") && !strings.Contains(to, "://") {
-				file = strings.ToLower(path.Base(to))
+				to = strings.TrimPrefix(to, "./")
+				if path.Base(to) != to || strings.Contains(to, "\\") {
+					unsafe = true
+					break
+				}
+				file = strings.ToLower(to)
 				break
 			}
 		}
 		switch {
+		case unsafe:
+			continue
 		case file != "":
+			if !present[file] {
+				// A file name or relative path can be the label itself. Keep only the descriptive words.
+				description := noteLink.ReplaceAllStringFunc(item[1], func(link string) string {
+					label := strings.TrimSpace(noteLink.FindStringSubmatch(link)[1])
+					if strings.ContainsAny(label, "/\\") || strings.HasSuffix(strings.ToLower(label), ".md") {
+						return ""
+					}
+					return label
+				})
+				description = strings.TrimLeft(description, " \t—–-:")
+				if description != "" {
+					alone = append(alone, description)
+				}
+			}
 			if words[file] == "" {
 				words[file] = item[1]
 			}
