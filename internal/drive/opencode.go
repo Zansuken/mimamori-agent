@@ -828,7 +828,7 @@ func (p *openCodeTurn) tool(u openCodeUpdate) {
 		c.ended = ended
 		return
 	}
-	coded := p.offer != "" && c.name == openCodeRunner && c.offers(p.t.offer)
+	coded := c.name == openCodeRunner && offersIn(c.input, p.t.offer)
 	at := stamp(p.m.opts.Now())
 	masker := &p.t.masker
 	if !c.shown {
@@ -1037,6 +1037,12 @@ func (p *openCodeTurn) Request(id json.RawMessage, method string, params json.Ra
 		!strings.HasPrefix(command, p.run.mark+"\n") {
 		refuseAsk(p.client, a)
 		p.stray("a shell request without its line")
+		return true
+	}
+	if (a.tool == openCodeRunner || a.title == openCodeRunner) && offersIn(input, p.t.offer) {
+		// Its code holds the note, and the approval would show it to the thread's readers (decision 0132). The plugin says
+		// what to do instead: this answer takes no words.
+		(openCode{p.m}).answer(p.t, a, false, false)
 		return true
 	}
 	if a.allow == "" || a.tool == "" || len(a.tool) > maxToolName {

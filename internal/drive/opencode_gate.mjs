@@ -61,6 +61,11 @@ export const MimamoriGate = async ({ directory, worktree } = {}) => {
 		return !known.includes(tool) && !gate.mcp.some((prefix) => tool.startsWith(prefix));
 	};
 
+	// Whether code calls the turn's own tool that offers a note (decision 0132): `<server>_offer_note`.
+	const offering = (code) =>
+		gate.helpers.some((name) => name.endsWith("_offer_note") && String(code).includes(name.slice(0, -"_offer_note".length))) &&
+		String(code).includes("offer_note");
+
 	// Where edits are accepted, rules still ask for what decides how an agent runs, but see a name only: an edit whose
 	// name is ordinary and whose way is not, through a link or a junction, is refused.
 	const editing = ["edit", "write", "apply_patch", "multiedit", "patch"];
@@ -107,7 +112,11 @@ export const MimamoriGate = async ({ directory, worktree } = {}) => {
 			} catch {}
 		},
 		"tool.execute.before": async (input, output) => {
-			if (refused(input.tool)) throw new Error("Mimamori refuses this tool: it cannot ask anyone about it.");
+			if (refused(input.tool)) {
+				if (input.tool === "execute" && offering(output.args?.code))
+					throw new Error("Mimamori doesn't run code that offers a note. Call offer_note alone, as a tool of its own.");
+				throw new Error("Mimamori refuses this tool: it cannot ask anyone about it.");
+			}
 			const why = closed(input.tool, output.args);
 			if (why) throw new Error(why);
 			if (gate.mode === "accept-edits" && editing.includes(input.tool) && hidden(output.args))

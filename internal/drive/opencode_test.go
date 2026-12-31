@@ -431,6 +431,8 @@ func (f *fakeOpenCode) play(scenario string) string {
 	switch scenario {
 	case "offers":
 		f.offers()
+	case "offers-asked":
+		f.offersAsked()
 	case "tokens":
 		f.tokens()
 	case "reply":

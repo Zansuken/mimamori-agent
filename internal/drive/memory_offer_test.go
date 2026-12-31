@@ -11,6 +11,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/Zansuken/mimamori-agent/internal/notes"
 )
 
 // What the fake agents offer: marked, so that a trace of it anywhere is found.
@@ -94,6 +96,73 @@ func (f *fakeOpenCode) offers() {
 	f.done("t4", "completed", `{"output":"Offered. MARKED-NOTE"}`)
 	f.call("t3", "execute", "other", `{"code":"tools.irko.offer_note({})"}`)
 	f.done("t3", "completed", `{"output":"theirs"}`)
+}
+
+// offersAsked is an OpenCode 2.x that asks before it runs code: first what offers a note, then other code that only looks
+// like it.
+func (f *fakeOpenCode) offersAsked() {
+	raw, _ := os.ReadFile(f.record)
+	for i, server := range []string{ourServer.FindString(string(raw)), "irko"} {
+		call := fmt.Sprint("t", i+4)
+		given := []string{offerArgs, "{}"}[i]
+		input := `{"code":` + quote("return await tools."+server+".offer_note("+given+")") + `}`
+		f.call(call, "execute", "other", input)
+		f.ask(i+4, call, "execute", "other", input, openCodeOptions)
+		f.text("m"+call, f.heard())
+		f.done(call, "failed", `{"error":`+quote("refused "+given)+`}`)
+	}
+}
+
+// Code that offers a note is never shown to be approved, as the thread's readers would see the note: it is refused, and
+// no one is asked. Other code is asked about as before (decision 0132).
+func TestCodeThatOffersANoteIsRefusedNotAsked(t *testing.T) {
+	s := newOpenCodeSetup(t)
+	s.startOffering(AgentOpenCode, "openai/gpt-6-luna", "offers-asked", "ask")
+	var asked []Entry
+	s.until("a question", func() bool {
+		asked = slices.DeleteFunc(slices.Clone(s.entries(id)), func(e Entry) bool { return e.Kind != KindApproval })
+		return len(asked) > 0
+	})
+	if !strings.Contains(asked[0].Request, "irko") {
+		t.Error("the code that offers was asked about")
+	}
+	s.m.Answer(id, asked[0].ID, false, false)
+	entries := s.waitTurns(id, 1)
+	raw, _ := json.Marshal(entries)
+	if strings.Contains(string(raw), "MARKED") {
+		t.Error("the offer is in the thread")
+	}
+	if !strings.Contains(string(raw), `4 {\"outcome\":{\"optionId\":\"reject\"`) {
+		t.Error("the code that offers wasn't refused once")
+	}
+	if last := lastTurn(entries); last.Status != StatusDone {
+		t.Errorf("the turn ended %s", last.Status)
+	}
+}
+
+// The plugin's refusal is what tells the agent what to do: the answer to a permission takes no words.
+func TestTheGateSaysHowToOfferANote(t *testing.T) {
+	const server = "mimamori_0a1b2c3d"
+	helpers := []string{server + "_" + notes.Tool}
+	dir := t.TempDir()
+	says := func(helpers []string, mode, code string) string {
+		return pluginSays(t, closure{Home: t.TempDir(), Dir: dir}, helpers, mode, dir, "execute", map[string]any{"code": code})
+	}
+	offering := "await tools." + server + ".offer_note({})"
+	for _, mode := range []string{"plan", "ask", "accept-edits"} {
+		if said := says(helpers, mode, offering); !strings.Contains(said, "Call offer_note alone") {
+			t.Errorf("%s: it says %q", mode, said)
+		}
+		for name, said := range map[string]string{"another server's": says(helpers, mode, "tools.irko.offer_note({})"),
+			"a turn that offers none": says([]string{}, mode, offering), "a helper's tool": says([]string{server + "_start_helper"}, mode, offering)} {
+			if strings.Contains(said, "offer_note") || said == "ran" {
+				t.Errorf("%s, %s: it says %q", mode, name, said)
+			}
+		}
+	}
+	if said := says(helpers, "accept-all", offering); said != "ran" {
+		t.Errorf("where nothing is asked: %q", said)
+	}
 }
 
 func (s *setup) startOffering(agent, model, prompt, mode string) {

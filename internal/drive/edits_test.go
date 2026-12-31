@@ -60,6 +60,12 @@ func gateRefusesWith(t *testing.T, helpers []string, mode, dir, tool string, arg
 
 func gateRefusesFor(t *testing.T, c closure, helpers []string, mode, dir, tool string, args map[string]any) bool {
 	t.Helper()
+	return pluginSays(t, c, helpers, mode, dir, tool, args) != "ran"
+}
+
+// pluginSays is what the plugin says of a call: "ran", or why it refuses it.
+func pluginSays(t *testing.T, c closure, helpers []string, mode, dir, tool string, args map[string]any) string {
+	t.Helper()
 	node, err := exec.LookPath("node")
 	if err != nil {
 		t.Skip("node is not installed")
@@ -78,14 +84,14 @@ func gateRefusesFor(t *testing.T, c closure, helpers []string, mode, dir, tool s
 const { MimamoriGate } = await import(call.plugin);
 const hooks = await MimamoriGate({ directory: call.dir, worktree: call.dir });
 try { await hooks["tool.execute.before"]({ tool: call.tool }, { args: call.args }); console.log("ran") }
-catch { console.log("refused") }`
+catch (error) { console.log(error.message) }`
 	cmd := exec.Command(node, "--input-type=module", "-e", script, string(call))
 	cmd.Env = append(os.Environ(), "MIMA_OPENCODE_GATE="+string(gate))
 	out, err := cmd.CombinedOutput()
 	if err != nil {
 		t.Fatalf("%v: %s", err, out)
 	}
-	return strings.TrimSpace(string(out)) == "refused"
+	return strings.TrimSpace(string(out))
 }
 
 func patch(lines ...string) map[string]any {

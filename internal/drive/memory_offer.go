@@ -87,9 +87,9 @@ func (t *thread) endOffer(ok bool) {
 // openCodeRunner is OpenCode 2.x's tool that runs JavaScript, from which its model calls every other one.
 const openCodeRunner = "execute"
 
-// offers says whether the call's code names offer_note of this server, the turn's own: its name is random, and lasts the
-// turn.
-func (c *openCodeCall) offers(server string) bool {
-	code, _ := c.input["code"].(string)
-	return strings.Contains(code, server) && strings.Contains(code, notes.Tool)
+// offersIn says whether a call's code names offer_note of this server, the turn's own, "" for a turn that has none: its
+// name is random, and lasts the turn.
+func offersIn(input map[string]any, server string) bool {
+	code, _ := input["code"].(string)
+	return server != "" && strings.Contains(code, server) && strings.Contains(code, notes.Tool)
 }
