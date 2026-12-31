@@ -17,6 +17,7 @@ What each `mima` release changes in what leaves the machine, and how it behaves.
   - New on the wire: how many notes the agent was given, and a note that Claude Code, Codex, Antigravity or OpenCode
     offers with the member's words behind it, both masked, for the thread's owner alone. Nothing is kept until they say
     so. The call is in no entry, progress or event. Pi and Grok Build only read.
+  - A note never holds a character nobody sees, but those of an emoji: `mima` refuses an offer that has one.
   - Not proven with OpenCode 2.x: `mima` can't run a turn of it yet, notes or not.
   - An older server sends no notes, and is told nothing.
 
