@@ -1,0 +1,204 @@
+[
+	{
+		"name": "a github token",
+		"in": [
+			"token gh",
+			"p_a1B2a1B2a1B2a1B2a1B2a1B2a1B2a1B2a1B2",
+			" here"
+		],
+		"out": "token [masked] here"
+	},
+	{
+		"name": "a fine-grained one",
+		"in": [
+			"github_",
+			"pat_11ABCDEFG0x9x9x9x9x9x9x9x9x9x9x9x9x9x9x9x9x9x9x9x9"
+		],
+		"out": "[masked]"
+	},
+	{
+		"name": "an Anthropic key",
+		"in": [
+			"key=sk-",
+			"ant-api03-Zx9_Zx9_Zx9_Zx9_Zx9_Zx9_Zx9_Zx9_Zx9_Zx9_"
+		],
+		"out": "key=[masked]"
+	},
+	{
+		"name": "an OpenAI key",
+		"in": [
+			"use sk-",
+			"proj-Ab3dAb3dAb3dAb3dAb3dAb3dAb3dAb3dAb3dAb3d"
+		],
+		"out": "use [masked]"
+	},
+	{
+		"name": "a Stripe key",
+		"in": [
+			"stripe sk_",
+			"live_4eC34eC34eC34eC34eC34eC3"
+		],
+		"out": "stripe [masked]"
+	},
+	{
+		"name": "a Slack token",
+		"in": [
+			"slack xox",
+			"b-1234567890-abcDabcDabcDabcDabcD"
+		],
+		"out": "slack [masked]"
+	},
+	{
+		"name": "a Google key",
+		"in": [
+			"g AI",
+			"zaSyB1SyB1SyB1SyB1SyB1SyB1SyB1SyB1x_-",
+			" end"
+		],
+		"out": "g [masked] end"
+	},
+	{
+		"name": "an AWS id",
+		"in": [
+			"id AK",
+			"IAIOSFODNN7EXAMPLE"
+		],
+		"out": "id [masked]"
+	},
+	{
+		"name": "a JWT",
+		"in": [
+			"Cookie ey",
+			"JhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0.dozjgNryP4J3jVmNHl0w5N_XgL0n3I9PlFUP0THsR8U"
+		],
+		"out": "Cookie [masked]"
+	},
+	{
+		"name": "a machine's token",
+		"in": [
+			"mi",
+			"ma_Q1w2E3r4Q1w2E3r4Q1w2E3r4Q1w2E3r4Q1w2E3r4"
+		],
+		"out": "[masked]"
+	},
+	{
+		"name": "a private key",
+		"in": [
+			"x -----BEGIN RSA PRIVATE",
+			" KEY----- MIIEpAIBAAKCAQEA"
+		],
+		"out": "x [masked]"
+	},
+	{
+		"name": "a password by its name",
+		"in": [
+			"DATABASE_PASSWORD=hunter2"
+		],
+		"out": "DATABASE_PASSWORD=[masked]"
+	},
+	{
+		"name": "a key by its name",
+		"in": [
+			"my API_KEY=abc123def is old"
+		],
+		"out": "my API_KEY=[masked] is old"
+	},
+	{
+		"name": "camel case",
+		"in": [
+			"clientSecret: s3cr3tValue"
+		],
+		"out": "clientSecret: [masked]"
+	},
+	{
+		"name": "JSON",
+		"in": [
+			"{\"accessToken\": \"abc.def\", \"name\": \"x\"}"
+		],
+		"out": "{\"accessToken\": \"[masked]\", \"name\": \"x\"}"
+	},
+	{
+		"name": "single quotes",
+		"in": [
+			"password = 'correct horse'"
+		],
+		"out": "password = '[masked]'"
+	},
+	{
+		"name": "a header",
+		"in": [
+			"Authorization: Bearer abcdef0123456789"
+		],
+		"out": "Authorization: Bearer [masked]"
+	},
+	{
+		"name": "pwd",
+		"in": [
+			"PGPWD=pa55"
+		],
+		"out": "PGPWD=[masked]"
+	},
+	{
+		"name": "an address",
+		"in": [
+			"postgres://app:pa55word@db:5432/x"
+		],
+		"out": "postgres://app:[masked]@db:5432/x"
+	},
+	{
+		"name": "already masked",
+		"in": [
+			"token=[masked]"
+		],
+		"out": "token=[masked]"
+	},
+	{
+		"name": "words",
+		"in": [
+			"Set your API key in the settings, then press the keyboard shortcut."
+		],
+		"out": "Set your API key in the settings, then press the keyboard shortcut."
+	},
+	{
+		"name": "an author",
+		"in": [
+			"author: Jane Doe 42"
+		],
+		"out": "author: Jane Doe 42"
+	},
+	{
+		"name": "code",
+		"in": [
+			"const token = getToken()"
+		],
+		"out": "const token = getToken()"
+	},
+	{
+		"name": "a flag",
+		"in": [
+			"auth: true, keys: 12"
+		],
+		"out": "auth: true, keys: 12"
+	},
+	{
+		"name": "a rule",
+		"in": [
+			"Write commit messages in English: short, with a verb."
+		],
+		"out": "Write commit messages in English: short, with a verb."
+	},
+	{
+		"name": "tokenizer",
+		"in": [
+			"tokenizer: cl100k"
+		],
+		"out": "tokenizer: cl100k"
+	},
+	{
+		"name": "other letters",
+		"in": [
+			"Réponds en français, même si le code est en anglais."
+		],
+		"out": "Réponds en français, même si le code est en anglais."
+	}
+]
