@@ -22,9 +22,12 @@ import (
 // notesUnknown is NotesGiven for a conversation that may hold notes, when nobody can say which.
 const notesUnknown = "unknown"
 
+// notesGone is NotesGiven for a conversation whose agent was told that no note is left. "" is one never given any.
+const notesGone = "gone"
+
 // turnNotes is what the turn being set up gives its agent.
 type turnNotes struct {
-	// block is what the agent reads, digest names it, "" for none.
+	// block is what the agent reads, "" for none, and digest what NotesGiven says of it.
 	block, digest string
 	count         int
 	// fresh says the conversation was not given these.
@@ -38,9 +41,6 @@ type turnNotes struct {
 func (m *Manager) notesDir() string { return filepath.Join(credentials.Dir(m.opts.Home), "notes") }
 
 func notesDigest(block string) string {
-	if block == "" {
-		return ""
-	}
 	sum := sha256.Sum256([]byte(block))
 	return hex.EncodeToString(sum[:])
 }
@@ -60,10 +60,14 @@ func (m *Manager) giveNotes(t *thread, msg *message, command bool) (over func())
 	}
 	block := notes.Block(list)
 	n := &turnNotes{block: block, digest: notesDigest(block), count: len(list)}
-	n.fresh = n.digest != st.NotesGiven
-	if block == "" && !n.fresh {
-		return over
+	if block == "" {
+		n.digest = notesGone
+		// Its agent never had any, or knows already that none is left.
+		if st.NotesGiven == "" || st.NotesGiven == notesGone {
+			return over
+		}
 	}
+	n.fresh = n.digest != st.NotesGiven
 	filed, front := block, false
 	switch agent {
 	case AgentCodex:

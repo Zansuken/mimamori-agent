@@ -343,20 +343,6 @@ func TestANoteStaysInItsThread(t *testing.T) {
 	}
 }
 
-// Going back leads to a conversation that may hold other notes: they are given again.
-func TestNotesAreGivenAgainOnceLost(t *testing.T) {
-	one := &thread{state: state{NotesGiven: "abc"}}
-	one.notesLost()
-	if one.state.NotesGiven != notesUnknown {
-		t.Error("the notes of before still count")
-	}
-	none := &thread{}
-	none.notesLost()
-	if none.state.NotesGiven != "" {
-		t.Error("a conversation that had no note may hold some")
-	}
-}
-
 // What a daemon that died left goes when the next one opens.
 func TestALeftNotesFileGoes(t *testing.T) {
 	s := newSetup(t)

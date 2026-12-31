@@ -480,7 +480,8 @@ func (p *antigravityTurn) converse(dir, mode string, msg message, images [][]byt
 		p.m.mu.Lock()
 		if !p.heard {
 			// agy keeps no session that never took a prompt: the next message opens one, as nothing was said in this one.
-			p.t.state.Session, p.t.state.NotesGiven = "", ""
+			p.t.state.Session = ""
+			p.t.notesLost()
 			p.m.save(p.t)
 		}
 		p.m.mu.Unlock()
