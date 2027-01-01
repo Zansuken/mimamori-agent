@@ -166,6 +166,8 @@ func pluginText(s install.State) string {
 		return "plugin missing, run mima install"
 	case install.OutOfDate:
 		return "plugin out of date, run mima install"
+	case install.NotShown:
+		return "the live view doesn't show this version yet"
 	default:
 		return "not found on this machine"
 	}

@@ -141,11 +141,11 @@ const newCommand = "Copy a new command from your Welcome page in Mimamori."
 
 const codexTrust = "Codex runs a hook only once you trust it: type /hooks in Codex once and trust Mimamori's hooks."
 
-// found are the coding tools on this machine, by name, in the order `mima install` lists them.
+// found are the coding tools on this machine that the live view shows, by name, in the order `mima install` lists them.
 func found(opts install.Options) []string {
 	var names []string
 	for _, tool := range install.Check(opts) {
-		if _, known := toolCodes[tool.Name]; known && tool.State != install.NotFound {
+		if _, known := toolCodes[tool.Name]; known && tool.State != install.NotFound && tool.State != install.NotShown {
 			names = append(names, tool.Name)
 		}
 	}

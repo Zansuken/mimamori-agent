@@ -27,6 +27,8 @@ type acpPrompts struct {
 	client *acp.Client
 	// handover: the earlier prompt answering while a later one waits means the later one was taken (Antigravity).
 	handover bool
+	// alone: the agent refuses a second prompt while one runs (OpenCode 2), so a message sent now runs next.
+	alone bool
 	// flush writes what the agent said so far, before a message's entry. Called with the lock held.
 	flush func()
 	// params makes a `session/prompt` for a message, off the lock: it downloads its images.
@@ -43,7 +45,7 @@ func (p *acpPrompts) send(first any) (string, error) {
 	p.changed = make(chan struct{}, 1)
 	p.m.mu.Lock()
 	err := p.start(nil, first)
-	if err == nil {
+	if err == nil && !p.alone {
 		p.m.listens(p.t, p.port)
 	}
 	p.m.mu.Unlock()

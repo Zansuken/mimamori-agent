@@ -96,7 +96,12 @@ func FindOpenCode(home string) (string, error) {
 		return "", err
 	}
 	if runtime.GOOS == "windows" && !strings.EqualFold(filepath.Ext(path), ".exe") {
-		program := filepath.Join(filepath.Dir(path), "node_modules", "opencode-ai", "bin", "opencode.exe")
+		installed := []string{"opencode-ai"}
+		if script, err := os.ReadFile(path); err == nil && bytes.Contains(script, []byte("@opencode")) {
+			// Version 2 is another package. Both may be there: the script says which one it runs.
+			installed = []string{"@opencode", "cli"}
+		}
+		program := filepath.Join(slices.Concat([]string{filepath.Dir(path), "node_modules"}, installed, []string{"bin", "opencode.exe"})...)
 		if info, err := os.Stat(program); err == nil && !info.IsDir() {
 			return program, nil
 		}
@@ -134,9 +139,6 @@ var (
 	authCounted = regexp.MustCompile(`([0-9]+) (?:credentials?|environment variables?)\b`)
 )
 
-// openCodeFirstOther is the first major version `mima` doesn't drive: nothing decision 0107 relies on is proven on it.
-const openCodeFirstOther = 2
-
 // openCodeNamed is how 2.x writes its version, "opencode v2.7.0", where 1.x writes "1.19.6".
 var openCodeNamed = regexp.MustCompile(`^opencode v?([0-9]\S*)$`)
 
@@ -154,24 +156,11 @@ func openCodeVersion(ctx context.Context, path, dir string) *string {
 	return version(said)
 }
 
-// openCodeTooNew says why `mima` can't drive this version, "" when it may, or when nobody knows. A thread's readers
-// see it, so it never names the version, which is its machine's owner's to know (decision 0079).
-func openCodeTooNew(said *string) string {
-	if said == nil {
-		return ""
-	}
-	major, _, _ := strings.Cut(*said, ".")
-	if n, err := strconv.Atoi(major); err != nil || n < openCodeFirstOther {
-		return ""
-	}
-	return "This machine has a version of OpenCode that mima can't drive yet. Nothing ran. Pick another agent, or use OpenCode 1 there."
-}
-
-// openCodeBarred asks the program its version, and says why it can't be driven, "" when it may.
-func openCodeBarred(ctx context.Context, path, dir string) string {
+// openCodeAsked asks the program its version, within a probe's time.
+func openCodeAsked(ctx context.Context, path, dir string) *string {
 	asking, done := context.WithTimeout(ctx, probeWait)
 	defer done()
-	return openCodeTooNew(openCodeVersion(asking, path, dir))
+	return openCodeVersion(asking, path, dir)
 }
 
 // openCodeCredentials is how many sign-ins and keys `opencode auth list` counts, nil when it does not say. `mima` never
@@ -201,16 +190,24 @@ var openCodeSetupWait = 5 * time.Minute
 type openCodeRun struct {
 	agent, mark, loaded, limit string
 	env                        []string
+	// shell is how this version names its command tool.
+	shell string
+	// two: version 2, whose plugin is asked for its mark (opencode2.go), and what it must say.
+	two          bool
+	nonce, asked string
+	rules        []openCode2Rule
 }
 
 // prepare writes the plugin, reads the member's settings, and checks that OpenCode would ask with what `mima` gives it.
 // The second value is why it can't run, or "".
 func (d openCode) prepare(ctx context.Context, t *thread, path, dir string, msg message) (openCodeRun, string) {
 	m, mode, model := d.m, msg.mode, msg.model
-	var run openCodeRun
-	if why := openCodeBarred(ctx, path, dir); why != "" {
+	run := openCodeRun{shell: "bash"}
+	if said := openCodeAsked(ctx, path, dir); !openCodeDriven(said, openCodeOS) {
 		m.opts.Log("thread %s: this version of OpenCode is not driven", t.id)
-		return run, why
+		return run, openCodeNotDriven
+	} else if openCodeOther(said) {
+		return d.prepare2(ctx, t, path, dir, msg)
 	}
 	own := filepath.Join(credentials.Dir(m.opts.Home), "agents", "opencode")
 	plugin := filepath.Join(own, "gate.mjs")
@@ -393,7 +390,11 @@ func (d openCode) turn(t *thread, msg message, dir string) (string, string) {
 	case failure != "":
 		return StatusFailed, failure
 	}
-	defer func() { _ = os.Remove(run.loaded); _ = os.Remove(run.limit) }()
+	defer func() {
+		for _, file := range []string{run.loaded, run.limit, run.asked} {
+			_ = os.Remove(file)
+		}
+	}()
 
 	cmd := exec.Command(path, "acp")
 	cmd.Dir, cmd.Env = dir, run.env
@@ -472,7 +473,11 @@ func (d openCode) turn(t *thread, msg message, dir string) (string, string) {
 		asking, done := context.WithTimeout(context.Background(), probeWait)
 		defer done()
 		if errors.As(failed, &refusal) {
-			if n := openCodeCredentials(asking, path, dir); n != nil && *n == 0 {
+			counted := openCodeCredentials
+			if run.two {
+				counted = openCode2Credentials
+			}
+			if n := counted(asking, path, dir); n != nil && *n == 0 {
 				return StatusFailed, openCodeSignedOut
 			}
 		}
@@ -620,6 +625,10 @@ func (p *openCodeTurn) converse(msg message, images [][]byte) (string, error) {
 			ID string `json:"sessionId"`
 		}
 		if err := setupCall(ctx, p.client, "session/new", map[string]any{"cwd": p.dir, "mcpServers": msg.tools.acp()}, &opened); err != nil {
+			if p.run.two && !errors.Is(err, acp.ErrClosed) {
+				// A plugin whose setup hangs, or one that keeps the others out: OpenCode opens no session.
+				return "", p.unheld("no session was opened")
+			}
 			return "", err
 		}
 		if opened.ID == "" {
@@ -636,6 +645,10 @@ func (p *openCodeTurn) converse(msg message, images [][]byte) (string, error) {
 	// A session keeps the agent and model of its last turn: both are set, and read back.
 	said, err := p.set(ctx, session, "mode", p.run.agent)
 	if err != nil {
+		if p.run.two && !errors.Is(err, acp.ErrClosed) {
+			// OpenCode gave up on a plugin that hangs, and on what comes after it (seen).
+			return "", p.unheld("the session did not take its agent")
+		}
 		return "", err
 	} else if said.now("mode") != p.run.agent {
 		return "", shownError(openCodeLoose)
@@ -650,7 +663,11 @@ func (p *openCodeTurn) converse(msg message, images [][]byte) (string, error) {
 	if err := p.think(ctx, session, msg.level, said); err != nil {
 		return "", err
 	}
-	if _, err := os.Stat(p.run.loaded); err != nil {
+	if p.run.two {
+		if why := p.marked(session, msg.model); why != "" {
+			return "", p.unheld(why)
+		}
+	} else if _, err := os.Stat(p.run.loaded); err != nil {
 		return "", shownError(openCodeLoose)
 	}
 	prompt := openCodePrompt(p.m.told(p.t.id, msg), images)
@@ -670,7 +687,7 @@ func (p *openCodeTurn) converse(msg message, images [][]byte) (string, error) {
 		p.m.save(p.t)
 	}
 	p.m.mu.Unlock()
-	p.prompts = &acpPrompts{m: p.m, t: p.t, client: p.client, flush: p.flush,
+	p.prompts = &acpPrompts{m: p.m, t: p.t, client: p.client, flush: p.flush, alone: p.run.two,
 		params: func(sent message) (any, error) {
 			images, err := p.m.download(p.t, sent)
 			return map[string]any{"sessionId": session, "prompt": openCodePrompt(p.m.told(p.t.id, sent), images)}, err
@@ -814,7 +831,9 @@ func (p *openCodeTurn) Notification(method string, params json.RawMessage) {
 			p.flush()
 			p.next()
 			p.message = u.Message
-			p.t.said(u.Message)
+			if !p.run.two {
+				p.t.said(u.Message)
+			}
 		}
 		p.text.WriteString(content.Text)
 	case "tool_call", "tool_call_update":
@@ -859,7 +878,7 @@ func (p *openCodeTurn) tool(u openCodeUpdate) {
 	}
 	ended := u.Status == "completed" || u.Status == "failed"
 	// A shell call is first told with its folder only: its command comes with its request, or its next update.
-	if _, command := c.input["command"]; (len(c.input) == 0 || (c.name == "bash" && !command)) && !ended {
+	if _, command := c.input["command"]; (len(c.input) == 0 || (c.name == p.run.shell && !command)) && !ended {
 		return
 	}
 	if p.offer != "" && c.name == openCodeRunner && u.Status == "pending" {
@@ -898,6 +917,9 @@ func (p *openCodeTurn) tool(u openCodeUpdate) {
 	// OpenCode no longer waits for an answer about it.
 	p.m.withdraw(p.t, func(a ask) bool { return a.call == u.ID })
 	output := u.Output.Output
+	if p.run.two {
+		output = openCode2Output(u)
+	}
 	if output == "" {
 		output = u.Output.Error
 	}
@@ -921,7 +943,7 @@ func (p *openCodeTurn) mustAsk(tool string) bool {
 	switch {
 	case p.mode == "accept-all":
 		return false
-	case tool == "bash":
+	case tool == p.run.shell:
 		return true
 	}
 	return p.mode != "accept-edits" && slices.Contains(openCodeEdits, tool)
@@ -1075,9 +1097,10 @@ func (p *openCodeTurn) Request(id json.RawMessage, method string, params json.Ra
 		if len(input) == 0 {
 			input = c.input
 		}
-		c.asked = c.asked || (v.Call.Kind == "execute" && c.name == "bash") || (v.Call.Kind == "edit" && slices.Contains(openCodeEdits, c.name))
+		c.asked = c.asked || (v.Call.Kind == "execute" && c.name == p.run.shell) || (v.Call.Kind == "edit" && slices.Contains(openCodeEdits, c.name))
 	}
-	if command, ok := input["command"].(string); ok && v.Call.Kind == "execute" && p.mode != "accept-all" &&
+	// Version 2 shows the command as the model wrote it: its plugin alone sees the line.
+	if command, ok := input["command"].(string); ok && !p.run.two && v.Call.Kind == "execute" && p.mode != "accept-all" &&
 		!strings.HasPrefix(command, p.run.mark+"\n") {
 		refuseAsk(p.client, a)
 		p.stray("a shell request without its line")
@@ -1100,7 +1123,14 @@ func (p *openCodeTurn) Request(id json.RawMessage, method string, params json.Ra
 		p.tool(openCodeUpdate{ID: a.call, Input: input})
 	}
 	kind, plain := v.Call.Kind, p.plain(input)
-	a.request = func(masker *mask.Masker) string { return openCodeRequest(kind, a.title, plain, masker) }
+	a.request = func(masker *mask.Masker) string {
+		if p.run.two && kind == "edit" {
+			if text, ok := openCode2Request(plain, masker); ok {
+				return text
+			}
+		}
+		return openCodeRequest(kind, a.title, plain, masker)
+	}
 	p.flush()
 	a.id = newAskID()
 	p.t.asks = append(p.t.asks, a)
@@ -1246,7 +1276,7 @@ func probeOpenCode(ctx context.Context, home string, find func() (string, error)
 		return agent
 	}
 	agent.Version = openCodeVersion(ctx, path, dir)
-	if openCodeTooNew(agent.Version) != "" {
+	if !openCodeDriven(agent.Version, openCodeOS) {
 		agent.unsaid = false
 		return agent
 	}
@@ -1254,6 +1284,12 @@ func probeOpenCode(ctx context.Context, home string, find func() (string, error)
 	var listed []openCodeModel
 	var settings openCodeMember
 	var credentialed *int
+	if openCodeOther(agent.Version) {
+		var said bool
+		listed, settings.Model, credentialed, said = probeOpenCode2(ctx, path, dir)
+		agent.unsaid = !said
+		return agent.withOpenCode(listed, settings.Model, credentialed)
+	}
 	all.Go(func() {
 		if out, err := openCodeSays(ctx, path, dir, openCodeEnv(), "models", "--verbose"); err == nil {
 			listed, agent.unsaid = openCodeListed(out), false
@@ -1266,7 +1302,12 @@ func probeOpenCode(ctx context.Context, home string, find func() (string, error)
 	})
 	all.Go(func() { credentialed = openCodeCredentials(ctx, path, dir) })
 	all.Wait()
-	agent.Models = openCodeModels(listed, settings.Model)
+	return agent.withOpenCode(listed, settings.Model, credentialed)
+}
+
+// withOpenCode is the agent with the models it listed and whether someone is signed in.
+func (agent MachineAgent) withOpenCode(listed []openCodeModel, mine string, credentialed *int) MachineAgent {
+	agent.Models = openCodeModels(listed, mine)
 	// Signed in: a sign-in or a key it counts, or a model of a provider other than OpenCode's own free ones.
 	own := slices.ContainsFunc(listed, func(m openCodeModel) bool { return !strings.HasPrefix(m.id, "opencode/") })
 	if own || (credentialed != nil && len(listed) > 0) {

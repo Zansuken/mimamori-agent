@@ -37,11 +37,17 @@ What each `mima` release changes in what leaves the machine, and how it behaves.
 - **A helper's short closing note no longer hides its report (MIM-269, decision 0127 as amended).** With Claude Code, when a
   result's last text has 1,000 characters at most and an earlier one has 2,000 at least and 4 times as many, the lead gets
   both, the long one first.
-- **OpenCode 2 is said to be a version `mima` can't drive yet (MIM-264, decision 0107 as amended).** No turn starts with
-  it: a thread, a message, a helper, a resume, a change of agent or a switch at a limit. OpenCode 1 works as before.
-  - `mima` asks OpenCode its version first, and a version 2 nothing else: some of its commands start a server that stays.
-  - Nothing new on the wire: the version was sent already, and is now read as OpenCode 2 writes it. With a version 2 the
-    machine says no model of OpenCode's, nor whether someone is signed in.
+- **OpenCode 2 is driven where it was tried: 2.7 on Windows (MIM-264, decision 0107 as amended).** In the four modes. On any
+  other version 2, or on macOS and Linux, no turn starts with it: a thread, a message, a helper, a resume, a change of agent
+  or a switch at a limit. OpenCode 1 works as before.
+  - Nothing goes to the model until a plugin of `mima`'s, loaded in that very OpenCode, has said back the turn's agent,
+    model and rules. What you once allowed for good in OpenCode is asked for again when the mode asks.
+  - Not offered on version 2: a web fetch, going back to an earlier message, a message during a turn, thinking levels.
+  - OpenCode's own memory, an experiment of version 2, is off in what `mima` runs (decision 0133).
+  - `mima` asks OpenCode its version first. No server is left behind by what it asks a version 2.
+  - `mima install` adds no live view plugin for a version 2, and `mima status` says so (decision 0106 as amended).
+  - Nothing new on the wire: the version was sent already, and is now read as OpenCode 2 writes it. Of a version 2 it can't
+    drive, the machine says no model, nor whether someone is signed in.
 - **A member sees all the open pull requests of their projects in one list (MIM-168, decision 0138).**
   - New on the wire, only when the machine's owner opens the page or refreshes it: for each linked project on GitHub, up
     to 30 open pull requests, each with its number, masked title, address, author's login, draft or not, when it was

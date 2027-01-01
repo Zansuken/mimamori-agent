@@ -65,6 +65,9 @@ func TestMain(m *testing.M) {
 	if record := os.Getenv("MIMA_FAKE_GROK"); record != "" {
 		os.Exit(playGrok(record))
 	}
+	if record := os.Getenv("MIMA_FAKE_OPENCODE2"); record != "" {
+		os.Exit(playOpenCode2(record))
+	}
 	if record := os.Getenv("MIMA_FAKE_OPENCODE"); record != "" {
 		os.Exit(playOpenCode(record))
 	}
