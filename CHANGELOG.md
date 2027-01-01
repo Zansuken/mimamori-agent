@@ -17,6 +17,7 @@ What each `mima` release changes in what leaves the machine, and how it behaves.
     characters at most, the last 4 long ones, gone with the thread.
   - Nothing new on the wire but the part's number, in the lead's own call. The lead's entry of a later part says which one
     was read, in the place of its text. The server is asked about a read as before, without the part.
+  - The later parts are of the report the lead began, even when its helper has ended another turn since.
 - **A helper's short closing note no longer hides its report (MIM-269, decision 0127 as amended).** With Claude Code, when a
   result's last text has 1,000 characters at most and an earlier one has 2,000 at least and 4 times as many, the lead gets
   both, the long one first.

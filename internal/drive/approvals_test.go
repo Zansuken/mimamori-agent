@@ -124,6 +124,8 @@ func playAsks(prompt string, stdin *bufio.Reader) int {
 		text("LATER: the task ended, all green.")
 	case "long-report":
 		text(wordy("LONG REPORT", 25_000))
+	case "second-report":
+		text(wordy("SECOND REPORT", 22_000))
 	case "noted-report":
 		// The report, more tools, then a short note: one result.
 		text("Looking at the files.")

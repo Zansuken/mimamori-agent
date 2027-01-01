@@ -157,13 +157,17 @@ type state struct {
 	Parts  []string      `json:"parts,omitempty"`
 	Banked bool          `json:"banked,omitempty"`
 	Last   *helperResult `json:"last,omitempty"`
-	// Long is the text before the one that stands that may be its report, and Longest the length of the longest of them, for
-	// a turn of Claude Code's that ends with a short note (reports.go).
+	// Long is the text before the one that stands that may be its report, Longest the length of the longest of them, and Top
+	// that one when it isn't Long, for a turn of Claude Code's that ends with a short note (reports.go).
 	Long    string `json:"long,omitempty"`
+	Top     string `json:"top,omitempty"`
 	Longest int    `json:"longest,omitempty"`
 	// A lead's: its helpers' results it has not had, and Held, that they wait for its owner's next message.
 	Results []helperResult `json:"results,omitempty"`
-	Held    bool           `json:"held,omitempty"`
+	// Given is, by helper, the kept report its agent was last given the first part of: later parts are of that one
+	// (reports.go). 0 is one that could not be kept.
+	Given map[int]int `json:"given,omitempty"`
+	Held  bool        `json:"held,omitempty"`
 	// Sending are the prompts of the messages given to the agent that it said nothing of yet (decision 0114): a daemon
 	// that ends now leaves them unsure.
 	Sending []Entry `json:"sending,omitempty"`
@@ -965,8 +969,10 @@ func (m *Manager) begin(t *thread, msg message) {
 func (m *Manager) run(t *thread, msg message) {
 	defer m.turns.Done()
 	for {
+		t.left.look()
 		status, failure := m.turn(t, msg)
 		loose, left := m.ending(t, status)
+		t.left.look()
 		m.mu.Lock()
 		t.rewinding = false
 		t.cmd, t.done, t.stdin, t.asks, t.acp, t.prompting, t.denied = nil, nil, nil, nil, nil, false, false
@@ -1053,7 +1059,8 @@ func (m *Manager) run(t *thread, msg message) {
 		}
 		// What it said before the next turn begins is still its report to the lead (decision 0127).
 		if status == StatusStopped || msg.back != nil {
-			t.state.Parts, t.state.Long, t.state.Longest = nil, "", 0
+			t.state.Parts = nil
+			t.forgetLong()
 		} else {
 			m.bank(t)
 		}
@@ -1335,7 +1342,8 @@ func (m *Manager) emit(t *thread, entry Entry) {
 		case KindPrompt:
 			// One sent into the turn starts none: what the agent said before it may be its last word (decision 0114).
 			if entry.Sent == "" {
-				t.state.Reply, t.state.Banked, t.state.Long, t.state.Longest = "", false, "", 0
+				t.state.Reply, t.state.Banked = "", false
+				t.forgetLong()
 			}
 		case KindText, KindPlan:
 			t.spoke(entry.Text)

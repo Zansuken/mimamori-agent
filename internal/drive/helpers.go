@@ -501,6 +501,10 @@ func (m *Manager) AnswerHelper(lead string, answer HelperAnswer) {
 	case a.Action == helperRead:
 		// Read now, it needs no turn of its own later.
 		m.drop(t, h.state.Number)
+		if !h.busy && h.state.Last != nil {
+			t.given(*h.state.Last)
+			m.save(t)
+		}
 		m.resolve(t, a, helperReply{Text: m.readHelper(h)})
 	default:
 		m.drop(t, h.state.Number)
@@ -914,6 +918,7 @@ func (m *Manager) prompted(t *thread) {
 		return
 	}
 	t.state.Results = slices.DeleteFunc(slices.Clone(t.state.Results), func(r helperResult) bool { return slices.Contains(t.telling, r) })
+	t.given(t.telling...)
 	t.telling = nil
 	m.save(t)
 }

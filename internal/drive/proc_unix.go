@@ -27,8 +27,12 @@ func killTree(cmd *exec.Cmd, done <-chan struct{}) {
 	_ = syscall.Kill(pgid, syscall.SIGKILL)
 }
 
-// groupAlive says whether a process of the group that a turn's process led is still there, that one aside once it ended.
-func groupAlive(pid int) bool { return syscall.Kill(-pid, 0) == nil }
+// groupAlive says whether the group that a turn's process led still has a process, once that one has ended and was waited
+// for. While a group has one, its id is given to no new process (POSIX): a process with that id means that the group
+// ended, and that this one is another program's. Signal 0 reaches nothing: it only asks.
+func groupAlive(pid int) bool {
+	return syscall.Kill(pid, 0) == syscall.ESRCH && syscall.Kill(-pid, 0) == nil
+}
 
 // afterStart has nothing to do: the process group already holds what the process starts.
 func afterStart(*exec.Cmd) {}

@@ -35,12 +35,24 @@ type leftRunning struct {
 
 // processEnded notes a turn's process that just ended, when something it started is still there.
 func (l *leftRunning) processEnded(pid int) {
-	if !groupAlive(pid) {
-		return
-	}
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	l.groups = append(slices.DeleteFunc(l.groups, func(one int) bool { return one == pid || !groupAlive(one) }), pid)
+	l.drop()
+	if groupAlive(pid) && !slices.Contains(l.groups, pid) {
+		l.groups = append(l.groups, pid)
+	}
+}
+
+// look forgets the groups that ended, as each turn starts and ends: an id may be given to another program later.
+func (l *leftRunning) look() {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	l.drop()
+}
+
+// drop is look, with the list held.
+func (l *leftRunning) drop() {
+	l.groups = slices.DeleteFunc(l.groups, func(one int) bool { return !groupAlive(one) })
 }
 
 func (l *leftRunning) hadTasks(n int) {
@@ -53,7 +65,7 @@ func (l *leftRunning) hadTasks(n int) {
 func (l *leftRunning) now() (still bool, tasks int) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	l.groups = slices.DeleteFunc(l.groups, func(one int) bool { return !groupAlive(one) })
+	l.drop()
 	return len(l.groups) > 0, l.tasks
 }
 

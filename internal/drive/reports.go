@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -59,24 +60,41 @@ func (t *thread) spoke(text string) {
 	if agentOf(t) == AgentClaude && !t.state.Banked {
 		// What stood until now is an earlier text of the same result: the report, if the last one is a closing note.
 		if n := Length(t.state.Reply); n >= reportLeast && 2*n >= t.state.Longest {
-			t.state.Long, t.state.Longest = t.state.Reply, max(t.state.Longest, n)
+			switch {
+			case n >= t.state.Longest:
+				t.state.Top, t.state.Longest = "", n
+			case t.state.Top == "":
+				t.state.Top = t.state.Long
+			}
+			t.state.Long = t.state.Reply
 		}
 	}
 	t.state.Reply, t.state.Banked = text, false
 }
 
-// closes gives the report before a closing note with the note, when the text that stands at a result is one. Called with
-// the lock held, at a result of Claude Code's alone.
+// closes gives the report before a closing note with the note, when the text that stands at a result is one: the nearest
+// long text, or the longest when that one is not long enough beside the note. Called with the lock held, at a result of
+// Claude Code's alone.
 func (t *thread) closes() {
-	if n := Length(t.state.Reply); !t.state.Banked && n > 0 && n <= closingMost && t.state.Longest > 0 && Length(t.state.Long) >= reportTimes*n {
-		t.state.Reply = t.state.Long + closingMark + t.state.Reply
+	n := Length(t.state.Reply)
+	if t.state.Banked || n == 0 || n > closingMost {
+		return
+	}
+	for _, long := range []string{t.state.Long, t.state.Top} {
+		if long != "" && Length(long) >= reportTimes*n {
+			t.state.Reply = long + closingMark + t.state.Reply
+			return
+		}
 	}
 }
+
+// forgetLong lets go of the texts that stood for a closing note. Called with the lock held.
+func (t *thread) forgetLong() { t.state.Long, t.state.Top, t.state.Longest = "", "", 0 }
 
 // bank notes the text that stands as the one at an agent's result: the report, or an answer after it. Called with the
 // lock held, on a thread that has a lead.
 func (m *Manager) bank(t *thread) {
-	t.state.Long, t.state.Longest = "", 0
+	t.forgetLong()
 	if t.state.Lead == "" || t.state.Reply == "" || t.state.Banked {
 		return
 	}
@@ -99,7 +117,8 @@ func (m *Manager) leadReply(t *thread) string {
 	if !t.state.Banked && t.state.Reply != "" && len(parts) > 0 {
 		parts = append(slices.Clone(parts), t.state.Reply)
 	}
-	t.state.Parts, t.state.Banked, t.state.Long, t.state.Longest = nil, false, "", 0
+	t.state.Parts, t.state.Banked = nil, false
+	t.forgetLong()
 	if len(parts) == 0 {
 		return t.state.Reply
 	}
@@ -176,39 +195,73 @@ func (r helperResult) more() string {
 		r.Parts, r.Number)
 }
 
-// readPart is a later part of a helper's last report, for its lead. The lead's thread is told which was read, never the
-// part: its entry is known by the part's own fence (unread). Called with the lock held.
-func (m *Manager) readPart(lead, t *thread, part int) helperReply {
-	last := t.state.Last
-	switch {
-	case last == nil || last.Parts < 2:
-		return refused(fmt.Sprintf("Helper %d's last report has one part. Read it without a part.", t.state.Number))
-	case part > last.Parts:
-		return refused(fmt.Sprintf("Helper %d's last report has %d parts.", t.state.Number, last.Parts))
+// given notes the results a lead's agent was just given, for the later parts it may ask for. One that is whole changes
+// nothing: the agent may still be reading an earlier, longer one. Called with the lock held.
+func (t *thread) given(results ...helperResult) {
+	for _, r := range results {
+		if r.Parts < 2 {
+			continue
+		}
+		next := maps.Clone(t.state.Given)
+		if next == nil {
+			next = map[int]int{}
+		}
+		next[r.Number] = r.Kept
+		t.state.Given = next
 	}
+}
+
+// readPart is a later part of a helper's report, for its lead: of the one its agent was last given the first part of,
+// whatever the helper did since, else of the last one. The lead's thread is told which was read, never the part: its
+// entry is known by the part's own fence (unread). Called with the lock held.
+func (m *Manager) readPart(lead, t *thread, part int) helperReply {
+	number, last := t.state.Number, helperResult{}
+	if t.state.Last != nil {
+		last = *t.state.Last
+	}
+	kept, begun := lead.state.Given[number]
+	if !begun {
+		if last.Parts < 2 {
+			return refused(fmt.Sprintf("Helper %d's last report has one part. Read it without a part.", number))
+		}
+		kept = last.Kept
+	}
+	// A result that is whole is kept under no number.
+	latest := last.Parts > 1 && last.Kept == kept
 	all := m.readReports(t.id)
 	i := len(all) - 1
-	for i >= 0 && all[i].Number != last.Kept {
+	for i >= 0 && all[i].Number != kept {
 		i--
 	}
-	if last.Kept == 0 || i < 0 {
-		return refused(reportGone)
+	if kept == 0 || i < 0 {
+		if latest || kept == 0 {
+			return refused(reportGone)
+		}
+		return refused(fmt.Sprintf("That report is no longer kept on this machine: helper %d has ended another turn since. Read it without a part.", number))
 	}
 	parts, _ := reportParts(all[i].Text)
 	if part > len(parts) {
-		return refused(reportGone)
+		return refused(fmt.Sprintf("Helper %d's report has %d parts.", number, len(parts)))
+	}
+	if !begun {
+		lead.given(last)
+		m.save(lead)
 	}
 	fence := newAskID()[:12]
-	which := fmt.Sprintf("Part %d of %d of helper %d's report", part, last.Parts, t.state.Number)
+	which := fmt.Sprintf("Part %d of %d of helper %d's report", part, len(parts), number)
 	if lead.partsRead == nil {
 		lead.partsRead = map[string]string{}
 	}
 	lead.partsRead[fence] = which + " was read. The helper's thread has the whole report."
 	next := "This is the end of the report."
 	if part < len(parts) {
-		next = fmt.Sprintf("To read on, call read_helper with helper %d and part %d.", t.state.Number, part+1)
+		next = fmt.Sprintf("To read on, call read_helper with helper %d and part %d.", number, part+1)
 	} else if all[i].Cut {
 		next = reportOver
+	}
+	if !latest {
+		// Not "a newer one": undoing going back may have returned the helper to an earlier one (decision 0116).
+		next += fmt.Sprintf(" This is no longer helper %d's last report: for that one, read the helper without a part.", number)
 	}
 	return helperReply{Text: fmt.Sprintf("%s.\n%s\n\n%s\n%s", which, reportNotice, fenced(fence, parts[part-1]), next)}
 }

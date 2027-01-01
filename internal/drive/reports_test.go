@@ -116,7 +116,7 @@ func TestWhatIsKeptOfReportsIsBounded(t *testing.T) {
 	}
 	// Undoing going back may return to one let go since.
 	h.state.Last.Kept = 10
-	if got := s.m.readPart(lead, h, 2); !got.Failed || got.Text != reportGone {
+	if got := s.m.readPart(&thread{id: id}, h, 2); !got.Failed || got.Text != reportGone {
 		t.Errorf("one let go: %+v", got)
 	}
 }
@@ -159,7 +159,14 @@ func TestAClosingNoteComesWithItsReport(t *testing.T) {
 		"a report under the least":                   {"", [][]string{{of("SHORT", reportLeast-1), note}}, note},
 		"a report at the least":                      {"", [][]string{{of("SHORT", reportLeast), note}}, both(of("SHORT", reportLeast), note)},
 		"a note at its most, four times shorter":     {"", [][]string{{of("LONG", 4_000), of("NOTE", 1_000)}}, both(of("LONG", 4_000), of("NOTE", 1_000))},
-		"a note not four times shorter":              {"", [][]string{{of("LONG", 3_999), of("NOTE", 1_000)}}, of("NOTE", 1_000)},
+		"the nearest isn't four times as long, the longest is": {"", [][]string{{of("LONG", 4_000), of("NEAR", 2_000), of("NOTE", 800)}},
+			both(of("LONG", 4_000), of("NOTE", 800))},
+		"the same, two near ones after the longest": {"", [][]string{{of("LONG", 5_000), remark, of("NEAR", 3_000), of("NEARER", 2_600), of("NOTE", 700)}},
+			both(of("LONG", 5_000), of("NOTE", 700))},
+		"the nearest of two of the longest": {"", [][]string{{of("FIRST", 4_000), of("SECOND", 4_000), of("NOTE", 800)}},
+			both(of("SECOND", 4_000), of("NOTE", 800))},
+		"neither is four times as long": {"", [][]string{{of("LONG", 3_100), of("NEAR", 2_000), of("NOTE", 800)}}, of("NOTE", 800)},
+		"a note not four times shorter": {"", [][]string{{of("LONG", 3_999), of("NOTE", 1_000)}}, of("NOTE", 1_000)},
 		"each result by itself": {"", [][]string{{report}, {note}},
 			"[Report]\n" + report + "\n\n[Answer 1 after the report: the agent spoke again once something woke it]\n" + note},
 		"a note, then a later answer": {"", [][]string{{report, note}, {"later"}},
@@ -184,7 +191,7 @@ func TestAClosingNoteComesWithItsReport(t *testing.T) {
 			if got := s.m.leadReply(h); got != c.want {
 				t.Errorf("%d characters, want %d: %.60q … %q", len(got), len(c.want), got, got[max(0, len(got)-60):])
 			}
-			if h.state.Long != "" || h.state.Longest != 0 || h.state.Parts != nil {
+			if h.state.Long != "" || h.state.Top != "" || h.state.Longest != 0 || h.state.Parts != nil {
 				t.Error("something of the turn is left for the next")
 			}
 		})
