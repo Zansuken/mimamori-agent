@@ -75,13 +75,17 @@ func (g Gh) IssuesRepo(ctx context.Context, dir string) (string, *Failure) {
 var (
 	issuesOff    = regexp.MustCompile(`has disabled issues`)
 	noRepository = regexp.MustCompile(`(?i)could not resolve to a repository|http 403|resource protected by organization`)
+	rateLimit    = regexp.MustCompile(`(?i)rate limit|http 429`)
 	noIssue      = regexp.MustCompile(`(?i)could not resolve to an issue`)
 )
+
+// RateLimited says that GitHub asks to wait: its limits answer 403 as a refusal does, or 429.
+func (f *Failure) RateLimited() bool { return f.Code == Failed && rateLimit.MatchString(f.Detail) }
 
 // issuesFailure names what gh said of a failed look at issues.
 func issuesFailure(failure *Failure) *Failure {
 	switch {
-	case failure.Code == GhSignedOut:
+	case failure.Code == GhSignedOut, failure.RateLimited():
 	case issuesOff.MatchString(failure.Detail):
 		return &Failure{IssuesOff, failure.Detail}
 	case noRepository.MatchString(failure.Detail):
@@ -93,7 +97,7 @@ func issuesFailure(failure *Failure) *Failure {
 }
 
 func (g Gh) issue(ctx context.Context, dir, repo string, v any, args ...string) *Failure {
-	out, said, err := g.run(ctx, dir, "", append(append([]string{"issue"}, args...), "--repo="+repo)...)
+	out, said, err := g.look(ctx, dir, append(append([]string{"issue"}, args...), "--repo="+repo)...)
 	if err != nil {
 		return issuesFailure(ghFailure(ctx, said, err))
 	}

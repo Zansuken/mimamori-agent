@@ -35,13 +35,24 @@ type State struct {
 	// Issues are the repository's, the newest first, pull requests among them. IssuesMode is "", off or no-access.
 	Issues     []Issue
 	IssuesMode string
-	// Asked are the arguments of every run that reads issues.
+	// Open are the repository's open pull requests, and OpenTotal how many it says there are, 0 for as many. Renamed is
+	// the owner/name it has now. Slow is how many milliseconds an answer about them takes.
+	Open      []Open
+	OpenTotal int
+	Renamed   string
+	Slow      int
+	// Raw is what every run writes before it fails, whatever it was asked.
+	Raw *Raw
+	// Asked are the arguments of every run that reads issues, or open pull requests.
 	Asked [][]string
 	// Calls are the arguments of every run that changes something.
 	Calls [][]string
 	// Comments are the pull request's: on the code, or a review's when Review is set. gh's user is "me".
 	Comments []Comment
 }
+
+// Raw is what goes to each of its two outputs.
+type Raw struct{ Out, Err string }
 
 // Comment is one of them, written At (RFC 3339). Edited is when it was changed since, and Sent when the review it was
 // drafted in was published. A review without At is pending.
@@ -216,7 +227,79 @@ func Write(dir string, s State) {
 	}
 }
 
-// graphql answers the two calls mima makes: reading what a merge needs, and adding to the merge queue.
+// Open is an open pull request, as GitHub's GraphQL says it. Asked: gh's user is asked for a review.
+type Open struct {
+	Number                   int
+	Title, URL, State        string
+	Author, Created, Updated string
+	Draft, Asked             bool
+	// Decision is GitHub's, Opinions each writer's last one, Checks the rollup's state, "" for none.
+	Decision, Checks string
+	Opinions         []string
+}
+
+func (o Open) asJSON(repo string) map[string]any {
+	var author, rollup, decision any
+	if o.Author != "" {
+		author = map[string]any{"login": o.Author}
+	}
+	if o.Checks != "" {
+		rollup = map[string]any{"state": o.Checks}
+	}
+	if o.Decision != "" {
+		decision = o.Decision
+	}
+	opinions := []map[string]any{}
+	for _, state := range o.Opinions {
+		opinions = append(opinions, map[string]any{"state": state})
+	}
+	return map[string]any{"number": o.Number, "title": o.Title, "state": cmp.Or(o.State, "OPEN"), "isDraft": o.Draft,
+		"url": cmp.Or(o.URL, fmt.Sprintf("https://%s/pull/%d", repo, o.Number)), "author": author, "reviewDecision": decision,
+		"createdAt": cmp.Or(o.Created, "2026-12-23T14:05:12Z"), "updatedAt": cmp.Or(o.Updated, "2026-12-30T09:00:00Z"),
+		"latestOpinionatedReviews": map[string]any{"nodes": opinions},
+		"commits":                  map[string]any{"nodes": []any{map[string]any{"commit": map[string]any{"statusCheckRollup": rollup}}}}}
+}
+
+// openPulls answers the question about a repository's open pull requests. As GitHub does, it follows a renamed
+// repository, and its search doesn't.
+func openPulls(dir string, s State, args []string, fields map[string]string, say func(int, string) int) int {
+	if s.Slow > 0 {
+		// Several may run at once, so none writes the state. One that was stopped never says it was done.
+		mark := func(what string) {
+			_ = os.WriteFile(filepath.Join(dir, fmt.Sprintf("%s-%d", what, os.Getpid())), nil, 0o600)
+		}
+		mark("began")
+		time.Sleep(time.Duration(s.Slow) * time.Millisecond)
+		mark("done")
+	} else {
+		s.Asked = append(s.Asked, args)
+		Write(dir, s)
+	}
+	asked := fields["owner"] + "/" + fields["name"]
+	if s.IssuesMode == "no-access" {
+		fmt.Println(`{"data":{"repository":null}}`)
+		return say(1, "gh: Could not resolve to a Repository with the name '"+asked+"'.")
+	}
+	name := cmp.Or(s.Renamed, asked)
+	most, _ := strconv.Atoi(fields["most"])
+	latest, mine := []any{}, []any{}
+	for _, one := range s.Open {
+		if len(latest) < most && one.State == "" {
+			latest = append(latest, one.asJSON("github.com/"+name))
+		}
+		if len(mine) < most && one.Asked && strings.HasPrefix(fields["asked"], "repo:"+name+" ") {
+			mine = append(mine, one.asJSON("github.com/"+name))
+		}
+	}
+	out, _ := json.Marshal(map[string]any{"data": map[string]any{
+		"repository": map[string]any{"url": "https://github.com/" + name,
+			"pullRequests": map[string]any{"totalCount": cmp.Or(s.OpenTotal, len(s.Open)), "nodes": latest}},
+		"search": map[string]any{"nodes": mine}}})
+	fmt.Println(string(out))
+	return 0
+}
+
+// graphql answers the calls mima makes: the open pull requests, what a merge needs, and adding to the merge queue.
 func graphql(dir string, s State, args []string, say func(int, string) int) int {
 	fields := map[string]string{}
 	for i := 2; i+1 < len(args); i++ {
@@ -224,6 +307,9 @@ func graphql(dir string, s State, args []string, say func(int, string) int) int 
 			name, value, _ := strings.Cut(args[i+1], "=")
 			fields[name] = value
 		}
+	}
+	if fields["asked"] != "" {
+		return openPulls(dir, s, args, fields, say)
 	}
 	if strings.HasPrefix(fields["query"], "mutation") {
 		s.Calls = append(s.Calls, args)
@@ -264,6 +350,10 @@ func Play(dir string) int {
 	say := func(code int, text string) int {
 		_, _ = fmt.Fprintln(os.Stderr, text)
 		return code
+	}
+	if s.Raw != nil {
+		fmt.Println(s.Raw.Out)
+		return say(1, s.Raw.Err)
 	}
 	if s.Mode == "signed-out" {
 		return say(4, "To get started with GitHub CLI, please run:  gh auth login")

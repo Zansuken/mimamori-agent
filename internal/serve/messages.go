@@ -39,7 +39,7 @@ type Link struct {
 // `thread-rewind-undo` (MIM-138), `thread-changes-ack`, `thread-look`,
 // `thread-rest`, `thread-ship` or `thread-ship-ack` (MIM-76), `thread-fetch` or `thread-push` (MIM-109), or
 // `session-find` (MIM-110), `issues-list` or `issue-read` (MIM-111), `skills-list` (MIM-139),
-// or `claude-notes-list` (MIM-254).
+// `claude-notes-list` (MIM-254), or `pulls-list` (MIM-168).
 type Command struct {
 	Type string
 	// Release is a release's: the latest mima, as x.y.z (decision 0124).
@@ -61,6 +61,8 @@ type Command struct {
 	// empty for none.
 	Project string
 	Hash    string
+	// Projects are a pulls-list's (decision 0138).
+	Projects []string
 	// Search is an issues-list's words or number, never logged; Number is the issue an issue-read asks.
 	Search string
 	Number int
@@ -247,6 +249,8 @@ func ParseCommand(text string) (Command, error) {
 		return parseSkillsCommand(text)
 	case "claude-notes-list":
 		return parseClaudeNotesCommand(text)
+	case "pulls-list":
+		return parsePullsCommand(text)
 	case "release":
 		return parseRelease(text)
 	}

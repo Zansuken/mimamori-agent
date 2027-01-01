@@ -272,7 +272,7 @@ func (g Gh) At(ctx context.Context, dir, remote string) (Gh, *Failure) {
 		return g, nil
 	}
 	g.repo = changes.GitHubRepo(ctx, dir, remote)
-	out, said, err := g.run(ctx, dir, "", "repo", "view", g.repo, "--json", "parent")
+	out, said, err := g.look(ctx, dir, "repo", "view", g.repo, "--json", "parent")
 	if err != nil {
 		return g, ghFailure(ctx, said, err)
 	}
@@ -316,6 +316,16 @@ func (g Gh) pr(ctx context.Context, dir, stdin string, args ...string) (string, 
 
 func (g Gh) run(ctx context.Context, dir, stdin string, args ...string) (string, string, error) {
 	return run(changes.Command(ctx, g.Path, dir, quietEnv, args...), stdin)
+}
+
+// look is run for a question whose answer holds what people wrote: said is gh's error output alone, so that none of it
+// passes for a reason.
+func (g Gh) look(ctx context.Context, dir string, args ...string) (out, said string, err error) {
+	var stdout, stderr bytes.Buffer
+	cmd := changes.Command(ctx, g.Path, dir, quietEnv, args...)
+	cmd.Stdout, cmd.Stderr = &stdout, &stderr
+	err = cmd.Run()
+	return stdout.String(), stderr.String(), err
 }
 
 var signedOut = regexp.MustCompile(`(?i)gh auth login|gh auth refresh|bad credentials|http 401`)
