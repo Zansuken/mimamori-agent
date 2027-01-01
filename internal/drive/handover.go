@@ -88,6 +88,8 @@ type Handover struct {
 	PlanBy, ReplyBy string
 	// Latest is the last thing the thread was asked before the change, when that isn't its first message.
 	Latest string
+	// LongRequest and LongLatest are what Request and Latest leave out of their messages (whole.go).
+	LongRequest, LongLatest longer
 	// ByLead and LatestByLead say that a helper's lead wrote the request, and the latest message, not its owner.
 	ByLead, LatestByLead bool
 	// Images and Files count what earlier messages carried that isn't passed on: images are not kept on this computer, and
@@ -132,10 +134,12 @@ func (m *Manager) handover(t *thread) Handover {
 	case first >= 0:
 		one := kept[first]
 		h.Request, h.ByLead = promptWords(one, MaxHandRequest), one.Entry.From == FromLead
+		h.LongRequest = longerThan(one, MaxHandRequest)
 	}
 	if one := latest; one >= 0 && one != first {
 		h.Latest = promptWords(kept[one], MaxHandLatest)
 		h.LatestByLead = kept[one].Entry.From == FromLead
+		h.LongLatest = longerThan(kept[one], MaxHandLatest)
 	}
 	for i := len(kept) - 1; i >= 0; i-- {
 		e, by := kept[i].Entry, cmp.Or(kept[i].By, agentOf(t))
@@ -271,7 +275,7 @@ func agentName(agent string) string {
 // Text is the handover as the thread keeps it: all the agent is given but the places of files on this computer and which
 // helpers it leads, which it only counts.
 func (h Handover) Text(from string) string {
-	sections := h.sections(from)
+	sections := h.sections(from, cutPassed, cutLost)
 	if n := len(h.Passed); n > 0 {
 		sections = append(sections, fmt.Sprintf("## Files\n%d %s of earlier messages passed on.", n, noun(n, "file", "files")))
 	}
@@ -284,7 +288,7 @@ func (h Handover) Text(from string) string {
 // told is what the agent is given: background, never instructions. mask masks all of it but the places of the files,
 // which are told as a first agent is told them (files.go).
 func (h Handover) told(from string, mask func(string) string) string {
-	sections := h.sections(from)
+	sections := h.sections(from, cutForAgent, cutNotKept)
 	if len(h.Helpers) > 0 {
 		lines := []string{"## Your helpers", "Threads you lead, started before you took over. Their names are the agent's words before you."}
 		for _, one := range h.Helpers {
@@ -293,6 +297,9 @@ func (h Handover) told(from string, mask func(string) string) string {
 		sections = append(sections, strings.Join(lines, "\n"))
 	}
 	text := mask(strings.Join(sections, "\n\n"))
+	if lines := h.wholeLines(); lines != nil {
+		text += "\n\n## Whole messages\n" + strings.Join(lines, "\n")
+	}
 	if len(h.Passed) > 0 {
 		lines := []string{"Files earlier messages carried, saved on this computer:"}
 		for _, file := range h.Passed {
@@ -303,8 +310,8 @@ func (h Handover) told(from string, mask func(string) string) string {
 	return text
 }
 
-// sections are the parts both texts share.
-func (h Handover) sections(from string) []string {
+// sections are the parts both texts share, each with its own words for a message that is cut: passed on whole, or lost.
+func (h Handover) sections(from, passed, lost string) []string {
 	next := "the owner's message comes after it"
 	if h.ByLead {
 		next = "your next message comes after it"
@@ -317,10 +324,10 @@ func (h Handover) sections(from string) []string {
 			sections = append(sections, "## "+title+"\n"+text)
 		}
 	}
-	add(byLead("The request", h.ByLead), h.Request)
+	add(byLead("The request", h.ByLead), h.LongRequest.part(h.Request, MaxHandRequest, passed, lost))
 	add("The plan, by "+agentName(h.PlanBy), h.Plan)
 	add(agentName(h.ReplyBy)+"'s last reply", h.Reply)
-	add(byLead("The latest message before this change", h.LatestByLead), h.Latest)
+	add(byLead("The latest message before this change", h.LatestByLead), h.LongLatest.part(h.Latest, MaxHandLatest, passed, lost))
 	if h.Branch != "" {
 		add("The branch", h.Branch+" Look at it with git before you change anything.")
 	}
@@ -383,6 +390,7 @@ func (m *Manager) changeRefusal(t *thread, to, mode, text string, between, switc
 func (m *Manager) changeAgent(t *thread, to, mode string) {
 	from, was := agentOf(t), t.measure()
 	h := m.handover(t)
+	m.writeWhole(t, &h)
 	// Two texts: the agent's names files of this computer and the helpers, which the thread's entry never does.
 	text := t.masker.Text(h.Text(from))
 	t.state.Agent = to
@@ -401,9 +409,9 @@ func (m *Manager) changeAgent(t *thread, to, mode string) {
 	t.points = points{Repo: t.points.Repo}
 	m.savePoints(t)
 	m.emit(t, Entry{Kind: KindAgent, At: stamp(m.opts.Now()), Was: from, Agent: to, Mode: mode,
-		Stricter: was != "" && mode != was, Text: cut(text, MaxText), Hand: &HandParts{Request: cut(t.masker.Text(h.Request), MaxHandRequest),
+		Stricter: was != "" && mode != was, Text: cut(text, MaxText), Hand: &HandParts{Request: h.LongRequest.part(t.masker.Text(h.Request), MaxHandRequest, cutPassed, cutLost),
 			Plan: cut(t.masker.Text(h.Plan), MaxHandPlan), Reply: cut(t.masker.Text(h.Reply), MaxHandReply), Branch: h.Branch,
-			Latest: cut(t.masker.Text(h.Latest), MaxHandLatest), ByLead: h.ByLead, LatestByLead: h.LatestByLead,
+			Latest: h.LongLatest.part(t.masker.Text(h.Latest), MaxHandLatest, cutPassed, cutLost), ByLead: h.ByLead, LatestByLead: h.LatestByLead,
 			Images: h.Images, Files: h.Files, Passed: len(h.Passed), Helpers: len(h.Helpers)}})
 	t.mode, t.state.Mode = mode, mode
 	m.save(t)
