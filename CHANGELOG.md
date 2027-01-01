@@ -2,6 +2,25 @@
 
 What each `mima` release changes in what leaves the machine, and how it behaves.
 
+## 0.1.40
+
+- **A change of agent cuts no long message (MIM-269, decision 0131 as amended).** The new agent had the first 6,000
+  characters of the request and 4,000 of the latest message.
+  - Past them, the whole message, masked, is in a file the agent is told to read: in the folder of the thread's files,
+    for the member only, read-only, gone with the thread. It is no attachment, and is counted nowhere.
+  - The new agent is also told the last commit's short hash, whether changes are not committed, and what an earlier turn
+    may have left running, each only when `mima` knows it. It is told that Mimamori doesn't know whether a check passed.
+  - Nothing new on the wire: the thread's entry is as long as before, and says that the whole message was passed on.
+- **A helper's long report reaches its lead whole, in parts (MIM-269, decision 0113 as amended).** The lead's message holds
+  10,000 characters as before. When the report is longer it says so, and `read_helper` takes a `part`.
+  - The whole report stays on the machine, in the helper's own file beside its state: masked, for the member only, 200,000
+    characters at most, the last 4 long ones, gone with the thread.
+  - Nothing new on the wire but the part's number, in the lead's own call. The lead's entry of a later part says which one
+    was read, in the place of its text. The server is asked about a read as before, without the part.
+- **A helper's short closing note no longer hides its report (MIM-269, decision 0127 as amended).** With Claude Code, when a
+  result's last text has 1,000 characters at most and an earlier one has 2,000 at least and 4 times as many, the lead gets
+  both, the long one first.
+
 ## 0.1.39 (2026-12-31)
 
 - **The machine says which model each of Claude Code's names stands for (MIM-263, decision 0079 as amended).** The
