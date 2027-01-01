@@ -622,7 +622,7 @@ func session(ctx context.Context, opts Options, api, token string, threads *driv
 	// own: a slow gh holds none of them.
 	skillTurns := make(chan struct{}, 2)
 	// And the open pull requests of several projects (decision 0138).
-	pullTurns := make(chan struct{}, pullsAtOnce)
+	pulls := newPullReads()
 
 	ticker := time.NewTicker(opts.PingEvery)
 	defer ticker.Stop()
@@ -740,7 +740,7 @@ func session(ctx context.Context, opts Options, api, token string, threads *driv
 			case command.Type == "pulls-list":
 				// Answered project by project, not confirmed. Nothing of a pull request is logged (decision 0138).
 				opts.Log("pulls: asked")
-				go answerPulls(ctx, opts, command, pullTurns, func(answer PullsListed) {
+				pulls.ask(ctx, opts, command, func(answer PullsListed) {
 					select {
 					case issueAnswers <- answer:
 					case <-ctx.Done():

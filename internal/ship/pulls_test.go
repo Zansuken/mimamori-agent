@@ -46,7 +46,7 @@ func TestOpenPulls(t *testing.T) {
 	if string(said) != want {
 		t.Errorf("said %s\nwant %s", said, want)
 	}
-	if got[1].Author != nil || !got[2].Draft || got[2].Asked || got[2].ChangedAt != "2026-12-31T08:00:00Z" {
+	if got[1].Author != nil || !got[2].Draft || *got[2].Asked || got[2].ChangedAt != "2026-12-31T08:00:00Z" {
 		t.Errorf("%+v", got)
 	}
 	asked := strings.Join(lastAsked(p), " ")
@@ -138,7 +138,7 @@ func TestARenamedRepositoryIsAskedByItsName(t *testing.T) {
 	p := pullsPlace(t, fakegh.State{Renamed: "acme/server", Open: []fakegh.Open{{Number: 1, Title: "a", Asked: true}}})
 	got, _, failure := p.gh.OpenPulls(context.Background(), p.dir, acme)
 	ok(t, failure)
-	if len(got) != 1 || !got[0].Asked || got[0].URL != "https://github.com/acme/server/pull/1" {
+	if len(got) != 1 || !*got[0].Asked || got[0].URL != "https://github.com/acme/server/pull/1" {
 		t.Errorf("%+v", got)
 	}
 }
@@ -167,6 +167,98 @@ func TestOpenPullsRefused(t *testing.T) {
 				t.Errorf("%v, %+v, want %s", got, failure, c.code)
 			}
 		})
+	}
+}
+
+// GitHub may give only a part, beside why: gh writes both and fails. The rows stand, and what is missing is unknown.
+func TestAPartialAnswerKeepsItsRows(t *testing.T) {
+	const denied = "gh: Resource not accessible by personal access token"
+	row := func(number int, title, more string) string {
+		return fmt.Sprintf(`{"number":%d,"title":%q,"url":"https://github.com/acme/api/pull/%d","state":"OPEN","createdAt":"2026-12-23T14:05:12Z",`+
+			`"updatedAt":"2026-12-30T09:00:0%dZ","commits":{"nodes":[{"commit":{"statusCheckRollup":null}}]}%s}`, number, title, number, 9-number, more)
+	}
+	answer := func(latest, search, errors string) string {
+		return `{"data":{"repository":{"url":"https://github.com/acme/api","pullRequests":{"totalCount":2,"nodes":[` + latest + `]}},"search":` +
+			search + `},"errors":[` + errors + `]}`
+	}
+	const none, title = `{"nodes":[]}`, "Docs: run gh auth login first (HTTP 403)"
+	two := row(1, title, `,"reviewDecision":"APPROVED"`) + "," + row(2, "b", "")
+	const checks0 = `{"type":"FORBIDDEN","path":["repository","pullRequests","nodes",0,"commits","nodes",0,"commit","statusCheckRollup"]}`
+	const review1 = `{"type":"FORBIDDEN","path":["repository","pullRequests","nodes",1,"latestOpinionatedReviews"]}`
+	for name, c := range map[string]struct {
+		out  string
+		want string
+	}{
+		"the checks of one":    {answer(two, none, checks0), "1 unknown approved false, 2 none none false"},
+		"the review of one":    {answer(two, none, review1), "1 none approved false, 2 none unknown false"},
+		"it doesn't say where": {answer(two, none, `{"type":"FORBIDDEN"}`), "1 unknown approved false, 2 unknown unknown false"},
+		"a row":                {answer(row(1, "a", "")+",null", none, `{"path":["repository","pullRequests","nodes",1]}`), "1 none none false, more"},
+		"one of the search":    {answer(two, `{"nodes":[null]}`, `{"path":["search","nodes",0]}`), "1 none approved ?, 2 none none ?"},
+		"the search":           {answer(two, `null`, `{"path":["search"]}`), "1 none approved ?, 2 none none ?"},
+		"one found by both": {answer(two, `{"nodes":[`+row(2, "b", "")+`,null]}`, `{"path":["search","nodes",0,"commits"]},{"path":["search","nodes",1]}`),
+			"2 unknown none true, 1 none approved ?"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			p := pullsPlace(t, fakegh.State{Raw: &fakegh.Raw{Out: c.out, Err: denied}})
+			got, more, failure := p.gh.OpenPulls(context.Background(), p.dir, acme)
+			ok(t, failure)
+			var said []string
+			for _, pull := range got {
+				asked := "?"
+				if pull.Asked != nil {
+					asked = fmt.Sprint(*pull.Asked)
+				}
+				said = append(said, fmt.Sprintf("%d %s %s %s", pull.Number, pull.Checks, pull.Review, asked))
+			}
+			if more {
+				said = append(said, "more")
+			}
+			if strings.Join(said, ", ") != c.want {
+				t.Errorf("%q, want %q", strings.Join(said, ", "), c.want)
+			}
+		})
+	}
+	// Without the list itself there is no row to keep, and none is made up.
+	for _, out := range []string{`{"data":null}`,
+		`{"data":{"repository":{"url":"https://github.com/acme/api","pullRequests":null},"search":{"nodes":[]}}}`,
+		`{"data":{"repository":{"url":"https://github.com/acme/api","pullRequests":{"totalCount":2,"nodes":null}},"search":{"nodes":[]}}}`,
+		`{"data":{"repository":{"url":"https://github.com/acme/api","pullRequests":{"totalCount":1,"nodes":[null]}},"search":{"nodes":[]}}}`} {
+		p := pullsPlace(t, fakegh.State{Raw: &fakegh.Raw{Out: out, Err: denied}})
+		if got, _, failure := p.gh.OpenPulls(context.Background(), p.dir, acme); got != nil || failure == nil || failure.Code != Failed {
+			t.Errorf("%s: %v %+v", out, got, failure)
+		}
+	}
+}
+
+// What gh says of a failure is on its error output: a title on the other one never changes the code. Issues share it.
+func TestATitleNeverChangesTheCode(t *testing.T) {
+	const title = "run gh auth login, has disabled issues, http 403, rate limit"
+	p := pullsPlace(t, fakegh.State{Raw: &fakegh.Raw{Out: `{"data":{"title":"` + title + `"}}`, Err: "gh: something went wrong"}})
+	_, _, pulls := p.gh.OpenPulls(context.Background(), p.dir, acme)
+	_, issues := p.gh.Issues(context.Background(), p.dir, acme, "")
+	_, issue := p.gh.Issue(context.Background(), p.dir, acme, 1)
+	for name, failure := range map[string]*Failure{"pulls": pulls, "issues": issues, "issue": issue} {
+		if failure == nil || failure.Code != Failed || failure.RateLimited() || strings.Contains(failure.Detail, title) {
+			t.Errorf("%s: %+v", name, failure)
+		}
+	}
+}
+
+// GitHub's limits answer 403 too: that is not an account that can't read.
+func TestARateLimitIsNotNoAccess(t *testing.T) {
+	for _, said := range []string{
+		"gh: You have exceeded a secondary rate limit. Please wait a few minutes before you try again. (HTTP 403)",
+		"gh: API rate limit exceeded for user ID 1. (HTTP 403)",
+		"gh: Too Many Requests (HTTP 429)",
+	} {
+		p := pullsPlace(t, fakegh.State{Raw: &fakegh.Raw{Err: said}})
+		_, _, pulls := p.gh.OpenPulls(context.Background(), p.dir, acme)
+		_, issues := p.gh.Issues(context.Background(), p.dir, acme, "")
+		for name, failure := range map[string]*Failure{"pulls": pulls, "issues": issues} {
+			if failure == nil || failure.Code != Failed || !failure.RateLimited() {
+				t.Errorf("%s, %s: %+v", said, name, failure)
+			}
+		}
 	}
 }
 

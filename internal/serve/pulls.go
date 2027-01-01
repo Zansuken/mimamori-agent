@@ -59,10 +59,36 @@ func parsePullsCommand(text string) (Command, error) {
 	return Command{Type: ask.Type, ID: ask.Command, Projects: ask.Projects}, nil
 }
 
+// pullReads reads for one question at a time: the machine is one member's, and the room waits for their last one only.
+type pullReads struct {
+	turns chan struct{}
+	// stop ends the question being read.
+	stop context.CancelFunc
+}
+
+func newPullReads() *pullReads {
+	return &pullReads{turns: make(chan struct{}, pullsAtOnce), stop: func() {}}
+}
+
+// ask replaces the question before, whose git and gh are stopped and which says no more, and returns at once. What it
+// returns is closed when nothing of this question runs anymore.
+func (r *pullReads) ask(ctx context.Context, opts Options, command Command, say func(PullsListed)) <-chan struct{} {
+	r.stop()
+	ctx, stop := context.WithCancel(ctx)
+	r.stop = stop
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		defer stop()
+		answerPulls(ctx, opts, command, r.turns, say)
+	}()
+	return done
+}
+
 // answerPulls reads each project on a turn of its own and hands its answer to say as soon as it has it. It returns once
-// all are said. What gh said stays on the machine, and only the codes are logged.
-func answerPulls(ctx context.Context, opts Options, command Command, turns chan struct{}, say func(PullsListed)) {
-	ctx, cancel := context.WithTimeout(ctx, pullsWithin)
+// all are said, or once asked ended, which says nothing. What gh said stays on the machine, and only the codes are logged.
+func answerPulls(asked context.Context, opts Options, command Command, turns chan struct{}, say func(PullsListed)) {
+	ctx, cancel := context.WithTimeout(asked, pullsWithin)
 	defer cancel()
 	var all sync.WaitGroup
 	for _, project := range command.Projects {
@@ -78,6 +104,9 @@ func answerPulls(ctx context.Context, opts Options, command Command, turns chan 
 				answer.Failure = code
 			case <-ctx.Done():
 				answer.Failure = ship.TooSlow
+			}
+			if asked.Err() != nil {
+				return
 			}
 			if answer.Failure != "" {
 				opts.Log("pulls: %s", answer.Failure)
@@ -111,6 +140,8 @@ func readPulls(ctx context.Context, opts Options, project string) (pulls []ship.
 	case ctx.Err() != nil:
 		// Git or gh was stopped: whatever it seemed to say is not why.
 		return nil, false, ship.TooSlow
+	case failure.RateLimited():
+		return nil, false, "rate-limited"
 	}
 	switch failure.Code {
 	case ship.NotOnGitHub, ship.GhSignedOut, ship.NoAccess:

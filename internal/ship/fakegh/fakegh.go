@@ -41,6 +41,8 @@ type State struct {
 	OpenTotal int
 	Renamed   string
 	Slow      int
+	// Raw is what every run writes before it fails, whatever it was asked.
+	Raw *Raw
 	// Asked are the arguments of every run that reads issues, or open pull requests.
 	Asked [][]string
 	// Calls are the arguments of every run that changes something.
@@ -48,6 +50,9 @@ type State struct {
 	// Comments are the pull request's: on the code, or a review's when Review is set. gh's user is "me".
 	Comments []Comment
 }
+
+// Raw is what goes to each of its two outputs.
+type Raw struct{ Out, Err string }
 
 // Comment is one of them, written At (RFC 3339). Edited is when it was changed since, and Sent when the review it was
 // drafted in was published. A review without At is pending.
@@ -258,9 +263,18 @@ func (o Open) asJSON(repo string) map[string]any {
 // openPulls answers the question about a repository's open pull requests. As GitHub does, it follows a renamed
 // repository, and its search doesn't.
 func openPulls(dir string, s State, args []string, fields map[string]string, say func(int, string) int) int {
-	s.Asked = append(s.Asked, args)
-	Write(dir, s)
-	time.Sleep(time.Duration(s.Slow) * time.Millisecond)
+	if s.Slow > 0 {
+		// Several may run at once, so none writes the state. One that was stopped never says it was done.
+		mark := func(what string) {
+			_ = os.WriteFile(filepath.Join(dir, fmt.Sprintf("%s-%d", what, os.Getpid())), nil, 0o600)
+		}
+		mark("began")
+		time.Sleep(time.Duration(s.Slow) * time.Millisecond)
+		mark("done")
+	} else {
+		s.Asked = append(s.Asked, args)
+		Write(dir, s)
+	}
 	asked := fields["owner"] + "/" + fields["name"]
 	if s.IssuesMode == "no-access" {
 		fmt.Println(`{"data":{"repository":null}}`)
@@ -336,6 +350,10 @@ func Play(dir string) int {
 	say := func(code int, text string) int {
 		_, _ = fmt.Fprintln(os.Stderr, text)
 		return code
+	}
+	if s.Raw != nil {
+		fmt.Println(s.Raw.Out)
+		return say(1, s.Raw.Err)
 	}
 	if s.Mode == "signed-out" {
 		return say(4, "To get started with GitHub CLI, please run:  gh auth login")

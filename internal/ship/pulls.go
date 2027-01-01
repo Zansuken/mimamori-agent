@@ -38,8 +38,9 @@ type OpenPull struct {
 	ChangedAt string  `json:"changedAt"`
 	Checks    string  `json:"checks"`
 	Review    string  `json:"review"`
-	// Asked says that the review of whoever is signed in to gh is asked for, directly or through a team.
-	Asked bool `json:"asked"`
+	// Asked says that the review of whoever is signed in to gh is asked for, directly or through a team; nil when GitHub
+	// didn't say.
+	Asked *bool `json:"asked"`
 }
 
 // openPullsQuery reads the latest ones, and those GitHub finds for review-requested:@me: no reviewer is named, and no
@@ -58,6 +59,9 @@ type ghOpenPull struct {
 	Author               *struct{ Login string }
 	ReviewDecision       string
 
+	// GitHub said it couldn't give them: what is missing is not "none".
+	checksLost, reviewLost bool
+
 	LatestOpinionatedReviews struct{ Nodes []struct{ State string } }
 	Commits                  struct {
 		Nodes []struct {
@@ -72,7 +76,10 @@ func (p ghOpenPull) checks() string {
 		return "unknown"
 	}
 	rollup := p.Commits.Nodes[0].Commit.StatusCheckRollup
-	if rollup == nil {
+	switch {
+	case rollup == nil && p.checksLost:
+		return "unknown"
+	case rollup == nil:
 		return "none"
 	}
 	switch rollup.State {
@@ -97,6 +104,9 @@ func (p ghOpenPull) review() string {
 	case "REVIEW_REQUIRED":
 		return "waiting"
 	case "":
+		if p.reviewLost {
+			return "unknown"
+		}
 	default:
 		return "unknown"
 	}
@@ -118,16 +128,52 @@ var (
 	login    = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_-]{0,93}(\[bot\])?$`)
 )
 
-// ghOpenPulls is what one question brings.
+// ghOpenPulls is what one question brings. A row GitHub couldn't give is null, among the others.
 type ghOpenPulls struct {
 	Repository *struct {
 		URL          string
-		PullRequests struct {
+		PullRequests *struct {
 			TotalCount int
-			Nodes      []ghOpenPull
+			Nodes      []*ghOpenPull
 		}
 	}
-	Search struct{ Nodes []ghOpenPull }
+	Search struct{ Nodes []*ghOpenPull }
+}
+
+// lose marks the rows an error of GitHub's bears on, by its path: all of them when it names none.
+func (a *ghOpenPulls) lose(path []any) {
+	word := func(at int) string {
+		if at >= len(path) {
+			return ""
+		}
+		name, _ := path[at].(string)
+		return name
+	}
+	rows := slices.Concat(a.Repository.PullRequests.Nodes, a.Search.Nodes)
+	switch word(0) {
+	case "repository":
+		rows = a.Repository.PullRequests.Nodes
+	case "search":
+		rows = a.Search.Nodes
+	}
+	checks, review := true, true
+	for at := range path {
+		if word(at) != "nodes" || at+1 >= len(path) {
+			continue
+		}
+		if row, ok := path[at+1].(float64); ok && row >= 0 && int(row) < len(rows) {
+			rows = rows[int(row) : int(row)+1]
+		}
+		if field := word(at + 2); field != "" {
+			checks, review = field == "commits", field == "latestOpinionatedReviews" || field == "reviewDecision"
+		}
+		break
+	}
+	for _, row := range rows {
+		if row != nil {
+			row.checksLost, row.reviewLost = row.checksLost || checks, row.reviewLost || review
+		}
+	}
 }
 
 func (g Gh) askOpenPulls(ctx context.Context, dir, repo string) (*ghOpenPulls, *Failure) {
@@ -135,16 +181,25 @@ func (g Gh) askOpenPulls(ctx context.Context, dir, repo string) (*ghOpenPulls, *
 	if len(parts) != 3 || !repoName.MatchString(parts[1]) || !repoName.MatchString(parts[2]) {
 		return nil, &Failure{NotOnGitHub, ""}
 	}
-	out, said, err := g.run(ctx, dir, "", "api", "graphql", "--hostname", parts[0], "-f", "owner="+parts[1], "-f", "name="+parts[2],
+	out, said, err := g.look(ctx, dir, "api", "graphql", "--hostname", parts[0], "-f", "owner="+parts[1], "-f", "name="+parts[2],
 		"-f", "asked=repo:"+parts[1]+"/"+parts[2]+" is:pr is:open review-requested:@me sort:updated-desc",
 		"-F", "most="+strconv.Itoa(MaxOpenPulls), "-f", "query="+openPullsQuery)
-	if err != nil {
-		return nil, issuesFailure(ghFailure(ctx, said, err))
+	var answer struct {
+		Data   ghOpenPulls
+		Errors []struct{ Path []any }
 	}
-	var answer struct{ Data ghOpenPulls }
-	if err := json.Unmarshal([]byte(out), &answer); err != nil || answer.Data.Repository == nil ||
-		!repoURL.MatchString(answer.Data.Repository.URL) {
+	unread := json.Unmarshal([]byte(out), &answer)
+	found := answer.Data.Repository
+	listed := unread == nil && found != nil && repoURL.MatchString(found.URL) && found.PullRequests != nil && found.PullRequests.Nodes != nil
+	switch {
+	case err != nil && (!listed || ctx.Err() != nil):
+		return nil, issuesFailure(ghFailure(ctx, said, err))
+	case !listed:
 		return nil, &Failure{Failed, "gh's answer can't be read"}
+	}
+	// gh fails when GitHub gives only a part, and writes that part: a token that can't read the checks still lists the rest.
+	for _, one := range answer.Errors {
+		answer.Data.lose(one.Path)
 	}
 	return &answer.Data, nil
 }
@@ -170,8 +225,10 @@ func (g Gh) OpenPulls(ctx context.Context, dir, repo string) ([]OpenPull, bool, 
 	repository := found.Repository
 	var masker mask.Masker
 	pulls := []OpenPull{}
-	add := func(rows []ghOpenPull, asked bool) bool {
-		slices.SortStableFunc(rows, func(a, b ghOpenPull) int { return b.UpdatedAt.Compare(a.UpdatedAt) })
+	missing := func(row *ghOpenPull) bool { return row == nil }
+	add := func(rows []*ghOpenPull, asked *bool) bool {
+		rows = slices.DeleteFunc(slices.Clone(rows), missing)
+		slices.SortStableFunc(rows, func(a, b *ghOpenPull) int { return b.UpdatedAt.Compare(a.UpdatedAt) })
 		for _, p := range rows {
 			url := repository.URL + "/pull/" + strconv.Itoa(p.Number)
 			if p.Number < 1 || p.Number > 1<<31-1 || p.URL != url || len(url) > maxOpenPullURL || p.CreatedAt.IsZero() || p.UpdatedAt.IsZero() {
@@ -191,7 +248,17 @@ func (g Gh) OpenPulls(ctx context.Context, dir, repo string) ([]OpenPull, bool, 
 		}
 		return true
 	}
-	if !add(found.Search.Nodes, true) || !add(repository.PullRequests.Nodes, false) {
+	yes, no := true, false
+	others := &no
+	if found.Search.Nodes == nil || slices.ContainsFunc(found.Search.Nodes, missing) {
+		// One it couldn't give may be any of the others.
+		others = nil
+	}
+	if !add(found.Search.Nodes, &yes) || !add(repository.PullRequests.Nodes, others) {
+		return nil, false, unreadable
+	}
+	if len(pulls) == 0 && slices.ContainsFunc(found.Repository.PullRequests.Nodes, missing) {
+		// Some are open and GitHub gave none of them: that is not an empty list.
 		return nil, false, unreadable
 	}
 	pulls = pulls[:min(len(pulls), MaxOpenPulls)]

@@ -20,18 +20,22 @@ import (
 
 // Ironclad rule 5: what the machine answers about a project's pull requests is the fixture packages/protocol checks.
 func TestPullsAnswersMatchTheContract(t *testing.T) {
-	maya := "maya-o"
+	maya, asked, not := "maya-o", true, false
 	first := ship.OpenPull{Number: 12, Title: "The parser keeps the last line", URL: "https://github.com/acme/api/pull/12", Author: &maya,
-		OpenedAt: "2026-12-23T14:05:12Z", ChangedAt: "2026-12-30T09:00:00Z", Checks: "passed", Review: "waiting", Asked: true}
+		OpenedAt: "2026-12-23T14:05:12Z", ChangedAt: "2026-12-30T09:00:00Z", Checks: "passed", Review: "waiting", Asked: &asked}
 	other := first
 	other.Number, other.URL, other.Author, other.Draft = 9, "https://github.com/acme/api/pull/9", nil, true
-	other.Checks, other.Review, other.Asked = "none", "none", false
-	list, none, yes, no := []ship.OpenPull{first, other}, []ship.OpenPull{}, true, false
+	other.Checks, other.Review, other.Asked = "none", "none", &not
+	half := first
+	half.Checks, half.Review, half.Asked = "unknown", "unknown", nil
+	list, none, part, yes, no := []ship.OpenPull{first, other}, []ship.OpenPull{}, []ship.OpenPull{half}, true, false
 	const project = "prj_8c1d2e3f4a5b"
 	for name, message := range map[string]PullsListed{
-		"pulls":        {Type: "pulls", Command: commandUUID, Project: project, Pulls: &list, More: &yes},
-		"pulls-none":   {Type: "pulls", Command: commandUUID, Project: project, Pulls: &none, More: &no},
-		"pulls-failed": {Type: "pulls", Command: commandUUID, Project: project, Failure: ship.GhSignedOut},
+		"pulls":         {Type: "pulls", Command: commandUUID, Project: project, Pulls: &list, More: &yes},
+		"pulls-none":    {Type: "pulls", Command: commandUUID, Project: project, Pulls: &none, More: &no},
+		"pulls-failed":  {Type: "pulls", Command: commandUUID, Project: project, Failure: ship.GhSignedOut},
+		"pulls-partial": {Type: "pulls", Command: commandUUID, Project: project, Pulls: &part, More: &no},
+		"pulls-limited": {Type: "pulls", Command: commandUUID, Project: project, Failure: "rate-limited"},
 	} {
 		got, err := json.Marshal(message)
 		if err != nil {
@@ -144,7 +148,7 @@ func readAll(t *testing.T, opts Options, projects ...string) map[string]PullsLis
 	opts.Log = func(string, ...any) {}
 	said := map[string]PullsListed{}
 	var mutex sync.Mutex
-	answerPulls(context.Background(), opts, Command{ID: commandUUID, Projects: projects}, make(chan struct{}, pullsAtOnce), func(answer PullsListed) {
+	<-newPullReads().ask(context.Background(), opts, Command{ID: commandUUID, Projects: projects}, func(answer PullsListed) {
 		mutex.Lock()
 		defer mutex.Unlock()
 		said[answer.Project] = answer
@@ -163,8 +167,80 @@ func TestPullsFailuresAreCodes(t *testing.T) {
 		t.Errorf("%+v", got)
 	}
 	fakegh.Write(os.Getenv("MIMA_FAKE_GH"), fakegh.State{Mode: "rate-limited"})
-	if got := readAll(t, Options{Home: home, Gh: gh}, "prj_1")["prj_1"]; got.Failure != ship.Failed {
+	if got := readAll(t, Options{Home: home, Gh: gh}, "prj_1")["prj_1"]; got.Failure != "rate-limited" {
 		t.Errorf("%+v", got)
+	}
+}
+
+// Questions nobody waits for anymore take no time from the one that is waited for, which ends with every list.
+func TestANewQuestionReplacesTheOneBefore(t *testing.T) {
+	within := pullsWithin
+	t.Cleanup(func() { pullsWithin = within })
+	pullsWithin = 8 * time.Second
+	home := t.TempDir()
+	var projects []string
+	for n := range 8 {
+		projects = append(projects, fmt.Sprintf("prj_%d", n))
+	}
+	opts := Options{Home: home, Gh: linkedRepos(t, home, fakegh.State{Slow: 700}, projects...), Log: func(string, ...any) {}}
+	reads := newPullReads()
+	var mutex sync.Mutex
+	said := map[int][]PullsListed{}
+	ask := func(question int) <-chan struct{} {
+		return reads.ask(context.Background(), opts, Command{ID: commandUUID, Projects: projects}, func(answer PullsListed) {
+			mutex.Lock()
+			defer mutex.Unlock()
+			said[question] = append(said[question], answer)
+		})
+	}
+	var all []<-chan struct{}
+	for question := range 5 {
+		all = append(all, ask(question))
+		time.Sleep(50 * time.Millisecond)
+	}
+	for _, done := range all {
+		<-done
+	}
+	for question, answers := range said {
+		if question != 4 {
+			t.Errorf("question %d was replaced, and said %+v", question, answers)
+		}
+	}
+	if len(said[4]) != len(projects) {
+		t.Errorf("%d answers", len(said[4]))
+	}
+	for _, answer := range said[4] {
+		if answer.Failure != "" {
+			t.Errorf("%s: %s", answer.Project, answer.Failure)
+		}
+	}
+}
+
+// The gh of a replaced question is stopped, not left to end by itself.
+func TestAReplacedQuestionLeavesNoGh(t *testing.T) {
+	home := t.TempDir()
+	const slow = 4 * time.Second
+	opts := Options{Home: home, Gh: linkedRepos(t, home, fakegh.State{Slow: int(slow.Milliseconds())}, "prj_1"), Log: func(string, ...any) {}}
+	marks := func(what string) int {
+		found, _ := filepath.Glob(filepath.Join(os.Getenv("MIMA_FAKE_GH"), what+"-*"))
+		return len(found)
+	}
+	reads := newPullReads()
+	first := reads.ask(context.Background(), opts, Command{ID: commandUUID, Projects: []string{"prj_1"}}, func(PullsListed) {})
+	for deadline := time.Now().Add(20 * time.Second); marks("began") == 0; time.Sleep(20 * time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Fatal("gh was never started")
+		}
+	}
+	began := time.Now()
+	<-reads.ask(context.Background(), opts, Command{ID: commandUUID, Projects: []string{"prj_other"}}, func(PullsListed) {})
+	<-first
+	if took := time.Since(began); took > slow-time.Second {
+		t.Errorf("stopped after %s", took)
+	}
+	time.Sleep(slow + 500*time.Millisecond - time.Since(began))
+	if marks("done") > 0 {
+		t.Error("gh went on after its question was replaced")
 	}
 }
 

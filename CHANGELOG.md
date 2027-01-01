@@ -48,7 +48,10 @@ What each `mima` release changes in what leaves the machine, and how it behaves.
     opened and last changed, its checks and its review in one word, and whether the owner's review is asked for; and
     whether there are more. Else one code. Never a description, a comment, a branch, a file or a diff.
   - `mima` reads them with the member's own `gh`, 20 projects at most, 4 at once, 30 seconds in all. It writes nothing on
-    GitHub, keeps nothing, and logs nothing of a pull request.
+    GitHub, keeps nothing, and logs nothing of a pull request. A new question stops the one before, its `gh` with it.
+  - When GitHub gives only a part, as to a token that can't read the checks, the rows stay and the rest is `unknown`.
+  - For issues too (decision 0103): why `gh` failed is read on its error output alone, never in a title, and a limit of
+    GitHub's is no longer said to be a repository the account can't read.
   - An older server never asks.
 
 ## 0.1.39 (2026-12-31)
