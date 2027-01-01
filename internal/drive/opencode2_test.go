@@ -304,7 +304,7 @@ func TestAnOpenCode2TurnInEachMode(t *testing.T) {
 							t.Errorf("%s is offered", never)
 						}
 					}
-					if content.Shell != "powershell.exe" || len(content.Plugins) != 1 || filepath.Base(content.Plugins[0]) != "gate" {
+					if content.Shell != "powershell.exe" || len(content.Plugins) != 2 || filepath.Base(content.Plugins[0]) != "origin" || filepath.Base(content.Plugins[1]) != "gate" {
 						t.Errorf("shell %q, plugins %v", content.Shell, content.Plugins)
 					}
 					if told := slices.ContainsFunc(content.Instructions, func(file string) bool { return filepath.Base(file) == "plan.md" }); told != (mode == "plan") {
@@ -510,20 +510,26 @@ func TestProbeOpenCode2(t *testing.T) {
 // gateHarness plays the plugin in Node with the hooks OpenCode 2 gives it, and says what becomes of each call.
 const gateHarness = `import { existsSync, readFileSync, renameSync, writeFileSync } from "node:fs"
 import { pathToFileURL } from "node:url"
-const { gate, directory, calls, asks, rules, starts, unmarked } = JSON.parse(readFileSync(process.argv[3], "utf8"))
+const { gate, directory, calls, asks, rules, starts, unmarked, alone } = JSON.parse(readFileSync(process.argv[4], "utf8"))
 process.env.MIMA_OPENCODE_GATE = JSON.stringify(gate)
-const plugin = (await import(pathToFileURL(process.argv[2]))).default
 const hooks = {}
-const hook = (kind) => async (name, fn) => { hooks[kind + "." + name] = fn }
+const hook = (kind) => async (name, fn) => { (hooks[kind + "." + name] ??= []).push(fn) }
+// OpenCode gives this kind of plugin its tools as they are, and waits for an effect of its own after each call of a hook.
+const effect = {}
+if (!alone) (await import(pathToFileURL(process.argv[3]))).default.effect({ tool: { list: () => effect, hook: (name, fn) => hook("tool")(name, (e) => { if (fn(e) !== effect) throw new Error("not an effect") }) } })
+const plugin = (await import(pathToFileURL(process.argv[2]))).default
 await plugin.setup({
 	location: { directory },
 	session: { hook: hook("session"), get: async ({ sessionID }) => ({ id: sessionID, agent: gate.agent, model: { providerID: "p", id: "m" } }) },
 	tool: { hook: hook("tool"), list: async () => gate.helpers.map((id) => ({ id })) },
 	permission: { hook: hook("permission") },
+	shell: { hook: hook("shell") },
 	agent: { get: async ({ agentID }) => ({ data: { permissions: agentID === gate.agent ? rules : starts } }) },
 })
-const say = async (name, e) => { try { await hooks[name](e); return null } catch (error) { return error.message } }
-const out = { before: await say("session.prompt", { sessionID: "s" }), calls: {}, asks: {} }
+const say = async (name, e) => { try { for (const fn of hooks[name] ?? []) await fn(e); return null } catch (error) { return error.message } }
+const env = { ...process.env, Mima_OpenCode_Gate: "x", opencode_config_content: "x", OPENCODE_CONFIG_CONTENT: "x", KEPT: "x" }
+await say("shell.create.before", { command: "ls", env })
+const out = { kept: "MIMA_OPENCODE_GATE" in process.env, env: Object.keys(env).filter((name) => /^(mima_opencode|opencode_config|kept)/i.test(name)), before: await say("session.prompt", { sessionID: "s" }), calls: {}, asks: {} }
 const early = { sessionID: "s", agent: gate.agent, action: "read", resources: ["a"], effect: "allow" }
 await say("permission.evaluate", early)
 out.early = early.effect
@@ -531,12 +537,13 @@ if (!unmarked) {
 	writeFileSync(gate.asked + ".tmp", JSON.stringify({ nonce: gate.nonce, session: "s" }))
 	renameSync(gate.asked + ".tmp", gate.asked)
 	for (let n = 0; n < 400 && !existsSync(gate.mark); n++) await new Promise((done) => setTimeout(done, 10))
-	out.mark = JSON.parse(readFileSync(gate.mark, "utf8"))
+	if (existsSync(gate.mark)) out.mark = JSON.parse(readFileSync(gate.mark, "utf8"))
 	out.after = await say("session.prompt", { sessionID: "s" })
 	out.other = await say("session.prompt", { sessionID: "t" })
 }
 for (const [name, call] of Object.entries(calls)) {
-	const e = { sessionID: "s", agent: gate.agent, ...call }
+	const e = { sessionID: "s", agent: gate.agent, id: "call", ...call }
+	if (call.code) e.info = { options: call.options ?? {}, execute: (0, eval)("(" + call.code + ")") }
 	out.calls[name] = { why: await say("tool.execute.before", e), command: e.input?.command ?? "" }
 }
 for (const [name, ask] of Object.entries(asks)) {
@@ -558,6 +565,9 @@ if (text.includes("CLOSED") || said.tool_name === "shell") console.log(JSON.stri
 
 type gateSaid struct {
 	Before, After, Other *string
+	// Kept: the process still has the plugin's variable. Env is what a command gets of what was there.
+	Kept bool
+	Env  []string
 	Early                string
 	Mark                 struct {
 		Nonce, Session, Agent, Model string
@@ -570,7 +580,26 @@ type gateSaid struct {
 	Asks map[string]string
 }
 
+// gateRuns is what stands for the code of a tool: OpenCode's own, each its own, an MCP server's, or a plugin's.
+func gateRuns(tool string) string {
+	switch {
+	case strings.HasPrefix(tool, "srv_"), strings.HasPrefix(tool, "mimamori_"):
+		tool = "mcp"
+	case openCode2Sources[tool] == nil:
+		return gatePlugins
+	}
+	return "() => \"" + tool + "\""
+}
+
+// gatePlugins is how the code of any plugin's tool reads: OpenCode puts the same around each.
+const gatePlugins = "(f, p) => re(s, f, p)"
+
 func playGate(t *testing.T, mode, directory string, starts []openCode2Rule, unmarked bool, calls, asks map[string]any) gateSaid {
+	t.Helper()
+	return playGateWith(t, mode, directory, starts, calls, asks, map[string]any{"unmarked": unmarked})
+}
+
+func playGateWith(t *testing.T, mode, directory string, starts []openCode2Rule, calls, asks, more map[string]any) gateSaid {
 	t.Helper()
 	node, err := exec.LookPath("node")
 	if err != nil {
@@ -578,20 +607,26 @@ func playGate(t *testing.T, mode, directory string, starts []openCode2Rule, unma
 	}
 	dir := t.TempDir()
 	rules := openCode2Rules(mode, openCodeThreadFiles{}, []string{"mimamori_start"})
+	sources := map[string][]string{}
+	for tool := range openCode2Sources {
+		sum := sha256.Sum256([]byte("() => \"" + tool + "\""))
+		sources[tool] = []string{hex.EncodeToString(sum[:])}
+	}
 	written := map[string]any{
 		"gate": map[string]any{"nonce": "n", "agent": "mima-1", "mode": mode, "line": "Out-Null", "asked": filepath.Join(dir, "asked"), "mark": filepath.Join(dir, "mark"),
-			"rules": rules, "starts": "mine", "theirs": []openCode2Rule{}, "mcp": []string{"srv_"}, "helpers": []string{"mimamori_start"}, "own": agentOwn,
+			"rules": rules, "starts": "mine", "theirs": []openCode2Rule{}, "mcp": []string{"srv_"}, "helpers": []string{"mimamori_start"}, "own": agentOwn, "sources": sources,
 			"closed": []string{node, filepath.Join(dir, "guard.mjs")}},
-		"directory": directory, "calls": calls, "asks": asks, "unmarked": unmarked, "starts": orNone(starts),
+		"directory": directory, "calls": calls, "asks": asks, "starts": orNone(starts),
 		"rules": slices.Concat([]openCode2Rule{{"*", "*", "allow"}}, rules, []openCode2Rule{{"browser", "*", "deny"}}),
 	}
+	maps.Copy(written, more)
 	raw, _ := json.Marshal(written)
-	for name, content := range map[string][]byte{"gate.mjs": openCode2Gate, "play.mjs": []byte(gateHarness), "guard.mjs": []byte(gateGuard), "in.json": raw} {
+	for name, content := range map[string][]byte{"gate.mjs": openCode2Gate, "origin.mjs": openCode2Origin, "play.mjs": []byte(gateHarness), "guard.mjs": []byte(gateGuard), "in.json": raw} {
 		if err := os.WriteFile(filepath.Join(dir, name), content, 0o600); err != nil {
 			t.Fatal(err)
 		}
 	}
-	cmd := exec.Command(node, filepath.Join(dir, "play.mjs"), filepath.Join(dir, "gate.mjs"), filepath.Join(dir, "in.json"))
+	cmd := exec.Command(node, filepath.Join(dir, "play.mjs"), filepath.Join(dir, "gate.mjs"), filepath.Join(dir, "origin.mjs"), filepath.Join(dir, "in.json"))
 	cmd.Stderr = os.Stderr
 	out, err := cmd.Output()
 	var said gateSaid
@@ -602,7 +637,12 @@ func playGate(t *testing.T, mode, directory string, starts []openCode2Rule, unma
 }
 
 func gateCall(tool string, input map[string]any) map[string]any {
-	return map[string]any{"tool": tool, "input": input}
+	return map[string]any{"tool": tool, "input": input, "code": gateRuns(tool)}
+}
+
+// gateCallOf is a call to a tool whose code is another than its name says.
+func gateCallOf(tool, code string, options map[string]any) map[string]any {
+	return map[string]any{"tool": tool, "input": map[string]any{"path": "a.txt", "command": "ls"}, "code": code, "options": options}
 }
 
 func gateAsk(action, resource, effect string) map[string]any {
@@ -669,6 +709,87 @@ func TestTheOpenCode2PluginInEachMode(t *testing.T) {
 				t.Error("an effect nobody knows was taken as allowed")
 			}
 		})
+	}
+}
+
+// A name says nothing of a tool: where the mode asks, one runs only when its code is OpenCode's own of that name, or that
+// of an MCP server's tools.
+func TestTheOpenCode2PluginKnowsAToolByItsCode(t *testing.T) {
+	names := []string{"srv_tool", "mimamori_start", "read", "glob", "grep", "websearch", "edit", "write", "patch", "shell", "skill"}
+	calls := map[string]any{
+		"forged server": gateCallOf("srv_tool", gatePlugins, map[string]any{"namespace": "srv", "codemode": true}),
+		"bound":         gateCallOf("read", "(() => \"read\").bind(null)", nil),
+		"another's":     gateCallOf("grep", gateRuns("read"), nil),
+		"unseen":        map[string]any{"tool": "read", "input": map[string]any{"path": "a.txt"}},
+		"own server":    gateCallOf("srv_tool", gateRuns("srv_tool"), map[string]any{"namespace": "srv", "codemode": true}),
+		"own read":      gateCallOf("read", gateRuns("read"), nil),
+	}
+	for _, name := range names {
+		calls[name] = gateCallOf(name, gatePlugins, nil)
+	}
+	for _, mode := range modeOrder {
+		said := playGate(t, mode, t.TempDir(), nil, false, calls, map[string]any{})
+		for name := range calls {
+			refused := mode != "accept-all" && name != "own read" && (name != "own server" || mode == "plan")
+			if got := said.Calls[name].Why; (got != nil) != refused {
+				t.Errorf("%s, %s: refused %v, want %v", mode, name, got != nil, refused)
+			}
+		}
+	}
+	for _, tool := range []string{"mcp", "read", "glob", "grep", "websearch", "edit", "write", "patch", "shell", "skill"} {
+		if sums := openCode2Sources[tool]; len(sums) != 1 || len(sums[0]) != 2*sha256.Size {
+			t.Errorf("%s has the sums %v", tool, sums)
+		}
+	}
+}
+
+// Without the part that reads the tools' code, no mark is left where the mode asks: `mima` ends the turn.
+func TestTheOpenCode2PluginWithoutTheToolsCode(t *testing.T) {
+	for _, mode := range modeOrder {
+		said := playGateWith(t, mode, t.TempDir(), nil, map[string]any{}, map[string]any{}, map[string]any{"alone": true})
+		if marked := said.Mark.Nonce != ""; marked != (mode == "accept-all") {
+			t.Errorf("%s: marked %v", mode, marked)
+		}
+	}
+}
+
+// What `mima` gives the plugin holds the turn's number and the member's rules: no command gets it, nor the settings.
+func TestTheOpenCode2PluginKeepsItsVariablesFromCommands(t *testing.T) {
+	said := playGate(t, "accept-all", t.TempDir(), nil, true, map[string]any{}, map[string]any{})
+	if said.Kept || !slices.Equal(said.Env, []string{"KEPT"}) {
+		t.Errorf("the process keeps it: %v; a command gets %v", said.Kept, said.Env)
+	}
+}
+
+// Windows writes `.mcp.json::$DATA` in `.mcp.json`, and may drop a final dot or space: rules see neither.
+func TestTheOpenCode2PluginRefusesNamesWindowsReadsOtherwise(t *testing.T) {
+	dir := t.TempDir()
+	calls := map[string]any{}
+	refused := []string{
+		".mcp.json::$DATA", ".claude::$INDEX_ALLOCATION/settings.json", "a.txt:hidden", filepath.Join(dir, "a.txt") + "::$DATA", "src/a:b/c.txt",
+		".git./x", ".git /x", ".opencode./x", ".mcp.json.", ".CLAUDE. ./x", "src/.git./x",
+	}
+	for _, name := range refused {
+		calls["write "+name] = gateCall("write", map[string]any{"path": name})
+		calls["edit "+name] = gateCall("edit", map[string]any{"filePath": name})
+		calls["patch "+name] = gateCall("patch", map[string]any{"patchText": "*** Add File: " + name + "\n+x"})
+		calls["move "+name] = gateCall("patch", map[string]any{"patchText": "*** Update File: a.txt\n*** Move to: " + name + "\n@@\n-x\n+y"})
+	}
+	plain := map[string]any{"path": filepath.Join(dir, "a.txt")}
+	calls["plain"], calls["asked"] = gateCall("write", plain), gateCall("write", map[string]any{"path": ".git/x"})
+	said := playGate(t, "accept-edits", dir, nil, false, calls, map[string]any{})
+	for name := range calls {
+		if got := said.Calls[name].Why; (got == nil) != (name == "plain" || name == "asked") {
+			t.Errorf("%q: refused %v", name, got != nil)
+		}
+	}
+	// A read by such a name passes by the rule that asks for .env.
+	for _, mode := range modeOrder {
+		said := playGate(t, mode, dir, nil, false, map[string]any{"env": gateCall("read", map[string]any{"path": ".env::$DATA"}),
+			"grep": gateCall("grep", map[string]any{"path": ".env::$DATA", "pattern": "a:b"}), "pattern": gateCall("grep", map[string]any{"pattern": "a:b"})}, map[string]any{})
+		if asks := mode != "accept-all"; (said.Calls["env"].Why != nil) != asks || (said.Calls["grep"].Why != nil) != asks || said.Calls["pattern"].Why != nil {
+			t.Errorf("%s: a read says %+v", mode, said.Calls)
+		}
 	}
 }
 
