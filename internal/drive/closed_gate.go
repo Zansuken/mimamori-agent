@@ -80,7 +80,7 @@ func (c closure) answer(tool string, input json.RawMessage, cwd string, quotes b
 		if hint := c.hint(tool, input, cwd); hint != "" {
 			said = closedFirst + " " + hint
 		}
-		if quotes {
+		if quotes && len(input) <= maxQuoted {
 			said = c.partOf(said, tool, input, cwd)
 		}
 		return said

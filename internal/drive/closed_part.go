@@ -1,7 +1,9 @@
 package drive
 
 import (
+	"bytes"
 	"encoding/json"
+	"maps"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -27,6 +29,9 @@ const (
 	partTime = 2 * time.Second
 	// maxPieces is how many pieces are each tried alone. More are only searched by halves.
 	maxPieces = 64
+	// maxQuoted is the size of a call, in bytes, above which no part is looked for: on a busy machine, the search took a
+	// second at this size and up to five at eight times as much, of the nine the whole answer has.
+	maxQuoted = 32_000
 )
 
 // told is what an agent is told of a call that doesn't run, with the part the judge stopped at, or "" for one that the
@@ -76,15 +81,16 @@ type partSearch struct {
 	leaves    []leaf
 }
 
-// leaf is a text among a call's arguments. put writes another in its place.
+// leaf is a text among a call's arguments, under these names, the nearest last. put writes another in its place.
 type leaf struct {
 	key, text string
+	names     []string
 	put       func(string)
 }
 
 // find is the part of the call, "" when it can't be told. alone: the call holds nothing else it could be.
 func (s *partSearch) find() (part string, alone bool) {
-	s.gather("", s.args, nil)
+	s.gather(nil, s.args, nil)
 	judged := slices.DeleteFunc(slices.Clone(s.leaves), func(one leaf) bool { return slices.Contains(wordKeys, keyName(one.key)) })
 	at := 0
 	switch len(judged) {
@@ -123,19 +129,24 @@ func runsText(key string) bool {
 }
 
 // gather lists the texts of the arguments, each with how to change it in place.
-func (s *partSearch) gather(key string, value any, put func(any)) {
+func (s *partSearch) gather(names []string, value any, put func(any)) {
 	switch value := value.(type) {
 	case string:
 		if strings.TrimSpace(value) != "" {
-			s.leaves = append(s.leaves, leaf{key, value, func(text string) { put(text) }})
+			key := ""
+			if len(names) > 0 {
+				key = names[len(names)-1]
+			}
+			s.leaves = append(s.leaves, leaf{key, value, names, func(text string) { put(text) }})
 		}
 	case []any:
 		for at, item := range value {
-			s.gather(key, item, func(changed any) { value[at] = changed })
+			s.gather(names, item, func(changed any) { value[at] = changed })
 		}
 	case map[string]any:
-		for inner, item := range value {
-			s.gather(inner, item, func(changed any) { value[inner] = changed })
+		// In one order, so that the same call is always told the same.
+		for _, inner := range slices.Sorted(maps.Keys(value)) {
+			s.gather(append(slices.Clone(names), inner), value[inner], func(changed any) { value[inner] = changed })
 		}
 	}
 }
@@ -346,9 +357,37 @@ func unseen(r rune) bool {
 	return r == utf8.RuneError || !unicode.IsPrint(r) || unicode.Is(unicode.Variation_Selector, r)
 }
 
+// jsonOf is a value as compact JSON, its signs as they are.
+func jsonOf(value any) string {
+	var out bytes.Buffer
+	to := json.NewEncoder(&out)
+	to.SetEscapeHTML(false)
+	_ = to.Encode(value)
+	return strings.TrimSpace(out.String())
+}
+
 // shown is a part as the refusal quotes it: masked as the whole call is, on one line, cut. "" when a secret may be left.
 func (s *partSearch) shown(part string) string {
+	// As the thread shows the call: a value may be a secret by its argument's name alone.
 	var masker mask.Masker
+	call := jsonOf(s.args)
+	seen := masker.Text(call)
+	for _, one := range s.leaves {
+		if !strings.Contains(one.text, part) && !strings.Contains(part, one.text) {
+			continue
+		}
+		text := jsonOf(one.text)
+		alone := mask.Text(text)
+		if strings.Count(seen, alone) < strings.Count(call, text) {
+			return ""
+		}
+		// The masker doesn't look at a name inside another argument's value.
+		for _, name := range one.names {
+			if name = jsonOf(name) + ":"; mask.Text(name+text) != name+alone {
+				return ""
+			}
+		}
+	}
 	safe := false
 	for _, one := range s.leaves {
 		// What the call says around a secret is how it is known for one, and the masker then knows it alone.

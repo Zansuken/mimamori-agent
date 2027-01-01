@@ -47,7 +47,7 @@ const (
 	hintInline   = "It couldn't tell what the script given inline opens. Make the change with your edit tool, or save the " +
 		"script as a file in your worktree and run that file."
 	hintFullPath = "A cd in it may not happen, and a path with .. would then start from where the command began, from " +
-		"where it leads into that folder. Give each cd the full path of where it goes."
+		"where it leads into that folder. Give each cd the full path of where it goes, and write each path with .. in full too."
 )
 
 // parts of a call that are data, and how sure that is.
@@ -514,10 +514,94 @@ func (c closure) hint(tool string, input json.RawMessage, cwd string) string {
 			return hintInline
 		}
 	}
-	if passes(text, true) {
+	// The form is offered once the judge has passed the call written so (MIM-268), and not looked for in a very long one.
+	if len(input) <= maxQuoted && passes(text, true) && passes(c.inFull(text, startOf(args, cwd, c.Dir)), false) {
 		return hintFullPath
 	}
 	return ""
+}
+
+// startOf is the folder a command begins in.
+func startOf(args map[string]any, cwd, dir string) string {
+	if cwd == "" || !filepath.IsAbs(cwd) {
+		cwd = dir
+	}
+	for name, value := range args {
+		if to, ok := value.(string); ok && to != "" && slices.Contains(folderKeys, keyName(name)) {
+			if filepath.IsAbs(to) {
+				return to
+			}
+			return filepath.Join(cwd, to)
+		}
+	}
+	return cwd
+}
+
+// goesUp is a path with `..` in it, or an option's value that is one.
+var goesUp = regexp.MustCompile(`(?:^|/|^-[^=/]*=)\.\.(?:/|$)`)
+
+// inFull is a command as hintFullPath says to write it: each `cd`, and each path with `..`, from the folder it is meant
+// from, every `cd` before it having happened. What can't be written so is left as it is.
+func (c closure) inFull(text, folder string) string {
+	runes := []rune(text)
+	var out strings.Builder
+	at := 0
+	write := func(w word, from string) (string, bool) {
+		name := w.text()
+		option, value, ok := strings.Cut(name, "=")
+		if ok && goesUp.MatchString(value) && strings.HasPrefix(option, "-") {
+			name, option = value, option+"="
+		} else {
+			option = ""
+		}
+		if from == "" || !w.plain() || name == "" || name[0] == '~' || w.from < at || w.to > len(runes) {
+			return "", false
+		}
+		full := name
+		if !filepath.IsAbs(name) {
+			full = filepath.Join(from, name)
+		}
+		said := option + filepath.ToSlash(full)
+		if bare := string(runes[w.from:w.to]) == w.text() && plainPath.MatchString(filepath.ToSlash(from)); !bare && !plainPath.MatchString(said) {
+			if strings.ContainsAny(said, "\"$`\\!") {
+				return "", false
+			}
+			said = `"` + said + `"`
+		}
+		out.WriteString(string(runes[at:w.from]) + said)
+		at = w.to
+		return full, true
+	}
+	var outer []string
+	for _, one := range cutScript(text, unixShell).steps {
+		goes := len(one.words) > 0 && slices.Contains(moves, strings.ToLower(one.words[0].text()))
+		to := folder
+		if len(one.words) > 0 && slices.Contains(backs, strings.ToLower(one.words[0].text())) {
+			to = ""
+		}
+		if goes {
+			to = ""
+		}
+		for nth, w := range one.words {
+			name := w.text()
+			switch {
+			case goes && nth > 0 && !w.target && !strings.HasPrefix(name, "-") && to == "":
+				to, _ = write(w, folder)
+			case goesUp.MatchString(name):
+				write(w, folder)
+			}
+		}
+		folder = to
+		switch one.op {
+		case "(":
+			outer = append(outer, folder)
+		case ")":
+			if len(outer) > 0 {
+				folder, outer = outer[len(outer)-1], outer[:len(outer)-1]
+			}
+		}
+	}
+	return out.String() + string(runes[at:])
 }
 
 // fresh is the closure with a look of its own, ending when the call's does.

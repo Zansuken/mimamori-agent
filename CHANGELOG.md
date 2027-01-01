@@ -8,6 +8,9 @@ What each `mima` release changes in what leaves the machine, and how it behaves.
   agent whose command had ten steps couldn't tell which one was the matter.
   - The quote is the agent's own text, masked, on one line of 80 characters at most: never a closed path it didn't
     write, where a link leads, or whether something exists. When the part can't be told, the refusal says so.
+  - An argument whose name says it is a secret is never quoted, and a call above 32,000 bytes gets its reason alone.
+  - After a `cd` that may not happen, the agent is told to write each path with `..` in full too: giving the `cd` its
+    full path wasn't enough. That is said only where the call then passes.
   - Nothing new leaves the machine but those words, in the thread's entry that already held the command.
   - What is refused and what runs is the same as in 0.1.39, on every system.
 
