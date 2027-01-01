@@ -621,6 +621,8 @@ func session(ctx context.Context, opts Options, api, token string, threads *driv
 	// So are an agent's list of commands and skills (decision 0111) and Claude Code's own notes (0133), on turns of their
 	// own: a slow gh holds none of them.
 	skillTurns := make(chan struct{}, 2)
+	// And the open pull requests of several projects (decision 0138).
+	pullTurns := make(chan struct{}, pullsAtOnce)
 
 	ticker := time.NewTicker(opts.PingEvery)
 	defer ticker.Stop()
@@ -735,6 +737,15 @@ func session(ctx context.Context, opts Options, api, token string, threads *driv
 					case <-ctx.Done():
 					}
 				}()
+			case command.Type == "pulls-list":
+				// Answered project by project, not confirmed. Nothing of a pull request is logged (decision 0138).
+				opts.Log("pulls: asked")
+				go answerPulls(ctx, opts, command, pullTurns, func(answer PullsListed) {
+					select {
+					case issueAnswers <- answer:
+					case <-ctx.Done():
+					}
+				})
 			case command.Type == "thread-queue":
 				// Answered by what waits, not confirmed: nothing of it is logged (decision 0130).
 				// Written here: only this loop empties issueAnswers, so it would wait on itself for good.

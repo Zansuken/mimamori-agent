@@ -1,0 +1,20 @@
+{
+	"type": "pulls",
+	"command": "6f1d2c3b-4a59-4e8d-9c7b-1a2b3c4d5e6f",
+	"project": "prj_8c1d2e3f4a5b",
+	"pulls": [
+		{
+			"number": 12,
+			"title": "The parser keeps the last line",
+			"url": "https://github.com/acme/api/issues/12",
+			"author": "maya-o",
+			"draft": false,
+			"openedAt": "2026-12-23T14:05:12Z",
+			"changedAt": "2026-12-30T09:00:00Z",
+			"checks": "passed",
+			"review": "waiting",
+			"asked": true
+		}
+	],
+	"more": false
+}

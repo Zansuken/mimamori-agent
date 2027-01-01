@@ -35,7 +35,13 @@ type State struct {
 	// Issues are the repository's, the newest first, pull requests among them. IssuesMode is "", off or no-access.
 	Issues     []Issue
 	IssuesMode string
-	// Asked are the arguments of every run that reads issues.
+	// Open are the repository's open pull requests, and OpenTotal how many it says there are, 0 for as many. Renamed is
+	// the owner/name it has now. Slow is how many milliseconds an answer about them takes.
+	Open      []Open
+	OpenTotal int
+	Renamed   string
+	Slow      int
+	// Asked are the arguments of every run that reads issues, or open pull requests.
 	Asked [][]string
 	// Calls are the arguments of every run that changes something.
 	Calls [][]string
@@ -216,7 +222,70 @@ func Write(dir string, s State) {
 	}
 }
 
-// graphql answers the two calls mima makes: reading what a merge needs, and adding to the merge queue.
+// Open is an open pull request, as GitHub's GraphQL says it. Asked: gh's user is asked for a review.
+type Open struct {
+	Number                   int
+	Title, URL, State        string
+	Author, Created, Updated string
+	Draft, Asked             bool
+	// Decision is GitHub's, Opinions each writer's last one, Checks the rollup's state, "" for none.
+	Decision, Checks string
+	Opinions         []string
+}
+
+func (o Open) asJSON(repo string) map[string]any {
+	var author, rollup, decision any
+	if o.Author != "" {
+		author = map[string]any{"login": o.Author}
+	}
+	if o.Checks != "" {
+		rollup = map[string]any{"state": o.Checks}
+	}
+	if o.Decision != "" {
+		decision = o.Decision
+	}
+	opinions := []map[string]any{}
+	for _, state := range o.Opinions {
+		opinions = append(opinions, map[string]any{"state": state})
+	}
+	return map[string]any{"number": o.Number, "title": o.Title, "state": cmp.Or(o.State, "OPEN"), "isDraft": o.Draft,
+		"url": cmp.Or(o.URL, fmt.Sprintf("https://%s/pull/%d", repo, o.Number)), "author": author, "reviewDecision": decision,
+		"createdAt": cmp.Or(o.Created, "2026-12-23T14:05:12Z"), "updatedAt": cmp.Or(o.Updated, "2026-12-30T09:00:00Z"),
+		"latestOpinionatedReviews": map[string]any{"nodes": opinions},
+		"commits":                  map[string]any{"nodes": []any{map[string]any{"commit": map[string]any{"statusCheckRollup": rollup}}}}}
+}
+
+// openPulls answers the question about a repository's open pull requests. As GitHub does, it follows a renamed
+// repository, and its search doesn't.
+func openPulls(dir string, s State, args []string, fields map[string]string, say func(int, string) int) int {
+	s.Asked = append(s.Asked, args)
+	Write(dir, s)
+	time.Sleep(time.Duration(s.Slow) * time.Millisecond)
+	asked := fields["owner"] + "/" + fields["name"]
+	if s.IssuesMode == "no-access" {
+		fmt.Println(`{"data":{"repository":null}}`)
+		return say(1, "gh: Could not resolve to a Repository with the name '"+asked+"'.")
+	}
+	name := cmp.Or(s.Renamed, asked)
+	most, _ := strconv.Atoi(fields["most"])
+	latest, mine := []any{}, []any{}
+	for _, one := range s.Open {
+		if len(latest) < most && one.State == "" {
+			latest = append(latest, one.asJSON("github.com/"+name))
+		}
+		if len(mine) < most && one.Asked && strings.HasPrefix(fields["asked"], "repo:"+name+" ") {
+			mine = append(mine, one.asJSON("github.com/"+name))
+		}
+	}
+	out, _ := json.Marshal(map[string]any{"data": map[string]any{
+		"repository": map[string]any{"url": "https://github.com/" + name,
+			"pullRequests": map[string]any{"totalCount": cmp.Or(s.OpenTotal, len(s.Open)), "nodes": latest}},
+		"search": map[string]any{"nodes": mine}}})
+	fmt.Println(string(out))
+	return 0
+}
+
+// graphql answers the calls mima makes: the open pull requests, what a merge needs, and adding to the merge queue.
 func graphql(dir string, s State, args []string, say func(int, string) int) int {
 	fields := map[string]string{}
 	for i := 2; i+1 < len(args); i++ {
@@ -224,6 +293,9 @@ func graphql(dir string, s State, args []string, say func(int, string) int) int 
 			name, value, _ := strings.Cut(args[i+1], "=")
 			fields[name] = value
 		}
+	}
+	if fields["asked"] != "" {
+		return openPulls(dir, s, args, fields, say)
 	}
 	if strings.HasPrefix(fields["query"], "mutation") {
 		s.Calls = append(s.Calls, args)
