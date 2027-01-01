@@ -156,6 +156,24 @@ func openCodeVersion(ctx context.Context, path, dir string) *string {
 	return version(said)
 }
 
+// A silent npm installation of version 2 must not start a persistent server on version 1's path.
+func openCodeNewPackage(path string) bool {
+	dir := filepath.Dir(filepath.Dir(path))
+	pkg := strings.ToLower(filepath.Base(dir))
+	if strings.EqualFold(filepath.Base(filepath.Dir(dir)), "@opencode") && (pkg == "cli" || strings.HasPrefix(pkg, "cli-")) {
+		return true
+	}
+	if strings.EqualFold(filepath.Ext(path), ".exe") {
+		return false
+	}
+	info, err := os.Stat(path)
+	if err != nil || info.Size() > 65536 {
+		return false
+	}
+	script, err := os.ReadFile(path)
+	return err == nil && strings.Contains(strings.ReplaceAll(string(script), "\\", "/"), "@opencode/cli")
+}
+
 // openCodeAsked asks the program its version, within a probe's time.
 func openCodeAsked(ctx context.Context, path, dir string) *string {
 	asking, done := context.WithTimeout(ctx, probeWait)
@@ -203,7 +221,7 @@ type openCodeRun struct {
 func (d openCode) prepare(ctx context.Context, t *thread, path, dir string, msg message) (openCodeRun, string) {
 	m, mode, model := d.m, msg.mode, msg.model
 	run := openCodeRun{shell: "bash"}
-	if said := openCodeAsked(ctx, path, dir); !openCodeDriven(said, openCodeOS) {
+	if said := openCodeAsked(ctx, path, dir); !openCodeDriven(said, openCodeOS) || said == nil && openCodeNewPackage(path) {
 		m.opts.Log("thread %s: this version of OpenCode is not driven", t.id)
 		return run, openCodeNotDriven
 	} else if openCodeOther(said) {
@@ -362,7 +380,7 @@ func (d openCode) turn(t *thread, msg message, dir string) (string, string) {
 		return StatusFailed, openCodeNoMode
 	}
 	// OpenCode runs such a message as a command, whose template may run a shell without asking.
-	if strings.HasPrefix(strings.TrimSpace(msg.text), "/") {
+	if isCommand(msg.text) {
 		return StatusFailed, openCodeSlash
 	}
 	images, err := m.download(t, msg)
@@ -1276,7 +1294,7 @@ func probeOpenCode(ctx context.Context, home string, find func() (string, error)
 		return agent
 	}
 	agent.Version = openCodeVersion(ctx, path, dir)
-	if !openCodeDriven(agent.Version, openCodeOS) {
+	if !openCodeDriven(agent.Version, openCodeOS) || agent.Version == nil && openCodeNewPackage(path) {
 		agent.unsaid = false
 		return agent
 	}

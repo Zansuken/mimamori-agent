@@ -37,7 +37,7 @@ What each `mima` release changes in what leaves the machine, and how it behaves.
 - **A helper's short closing note no longer hides its report (MIM-269, decision 0127 as amended).** With Claude Code, when a
   result's last text has 1,000 characters at most and an earlier one has 2,000 at least and 4 times as many, the lead gets
   both, the long one first.
-- **OpenCode 2 is driven where it was tried: 2.7 on Windows (MIM-264, decision 0107 as amended).** In the four modes. On any
+- **OpenCode 2 is driven where it was tried: 2.7.0 on Windows (MIM-264, decision 0107 as amended).** In the four modes. On any
   other version 2, or on macOS and Linux, no turn starts with it: a thread, a message, a helper, a resume, a change of agent
   or a switch at a limit. OpenCode 1 works as before.
   - Nothing goes to the model until a plugin of `mima`'s, loaded in that very OpenCode, has said back the turn's agent,

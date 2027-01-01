@@ -10,7 +10,6 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
-	"regexp"
 	"runtime"
 	"slices"
 	"strconv"
@@ -29,6 +28,26 @@ import (
 //go:embed opencode2_gate.mjs
 var openCode2Gate []byte
 
+//go:embed opencode2_origin.mjs
+var openCode2Origin []byte
+
+// SHA-256 of the raw execute functions seen in @opencode/cli-windows-x64 2.7.0.
+// A new build needs its own trial before we trust its tools.
+var openCode2Sources = map[string][]string{
+	"edit":      {"95f81a41329e5dee5c57a9cca772439ba62f9695b8607516dc4518ca057bc1bf"},
+	"glob":      {"a84551d261a95fcb6c854f9951a2981859384967f1f072a1ba33be8d542c8351"},
+	"grep":      {"61b83f9a61c73dd2fab9077618923bf3c24fe52fdb6dd0a869d8d533aab4e5e8"},
+	"mcp":       {"0e849cf37fde3c8c9c41aac494a8aa40c2e4093a43c227ab1ea07e75ca8a5142"},
+	"patch":     {"2d1610a2031b3d9ddec37eadce84403721291d8a7123ada5f1c15f3ca1414aa5"},
+	"read":      {"05b8898cb542d532404690f6521b6a1aaa6569efbd51647cca8a753c933d93c1"},
+	"shell":     {"1ba055955ee91fdc9b3566a408675f96ef964d57fe48046d0ce5b53f06a66c9e"},
+	"skill":     {"a254a2b10d7ada7e787455bfe8a42baa50db373ca06bbdd7f8de83f8b46aa430"},
+	"websearch": {"22914d78c6082f05e99d81934ffc0364a99d2c3f027fd0f30a5caca5f64be9f2"},
+	"write":     {"1f0cff194c2b4815619b7517e97627a4d52a3d2dea02da05ada4dadde576a501"},
+}
+
+const openCodeBadSettings = "mima couldn't read OPENCODE_CONFIG_CONTENT. Use JSON without comments. Nothing ran."
+
 const openCode2Package = `{"name":"mimamori-gate","version":"1.0.0","type":"module","exports":"./index.js"}
 `
 
@@ -45,10 +64,10 @@ const openCodeFirstOther = 2
 // apps/app/src/shared/thread-agents.ts, held to this one by testdata/contract/opencode-versions.json. Adding one is a line
 // here and there, and its trial.
 var openCodeTried = []struct {
-	version *regexp.Regexp
+	version string
 	goos    string
 }{
-	{regexp.MustCompile(`^2\.7\.[0-9]+$`), "windows"},
+	{"2.7.0", "windows"},
 }
 
 // openCodeOS is this machine's system; a test may say another.
@@ -70,7 +89,7 @@ func openCodeDriven(said *string, goos string) bool {
 		return true
 	}
 	for _, tried := range openCodeTried {
-		if tried.goos == goos && tried.version.MatchString(*said) {
+		if tried.goos == goos && tried.version == *said {
 			return true
 		}
 	}
@@ -171,7 +190,7 @@ func openCode2Settings(own string) (map[string]any, error) {
 	if strings.TrimSpace(own) != "" {
 		decoder := json.NewDecoder(strings.NewReader(own))
 		decoder.UseNumber()
-		if err := decoder.Decode(&content); err != nil {
+		if err := decoder.Decode(&content); err != nil || content == nil || !json.Valid([]byte(own)) {
 			// Its words may hold the member's keys.
 			return nil, errors.New("OPENCODE_CONFIG_CONTENT is not JSON")
 		}
@@ -291,14 +310,20 @@ func (d openCode) prepare2(ctx context.Context, t *thread, path, dir string, msg
 		}
 		return run, openCodeUnheld
 	}
+	if _, err := openCode2Settings(os.Getenv("OPENCODE_CONFIG_CONTENT")); err != nil {
+		return run, openCodeBadSettings
+	}
 	plugin := filepath.Join(own, "gate")
-	for name, content := range map[string][]byte{"package.json": []byte(openCode2Package), "index.js": openCode2Gate} {
-		// Another thread's OpenCode may be reading it: written only when it isn't this one, and whole at once.
-		if had, err := os.ReadFile(filepath.Join(plugin, name)); err == nil && bytes.Equal(had, content) {
-			continue
-		}
-		if err := writeAtomic(plugin, filepath.Join(plugin, name), content); err != nil {
-			return failed("the OpenCode plugin was not written", err)
+	for id, code := range map[string][]byte{"gate": openCode2Gate, "origin": openCode2Origin} {
+		folder := filepath.Join(own, id)
+		for name, content := range map[string][]byte{"package.json": []byte(strings.Replace(openCode2Package, "mimamori-gate", "mimamori-"+id, 1)), "index.js": code} {
+			// Another thread's OpenCode may be reading it: written only when it isn't this one, and whole at once.
+			if had, err := os.ReadFile(filepath.Join(folder, name)); err == nil && bytes.Equal(had, content) {
+				continue
+			}
+			if err := writeAtomic(folder, filepath.Join(folder, name), content); err != nil {
+				return failed("the OpenCode plugin was not written", err)
+			}
 		}
 	}
 	out, err := openCode2Says(ctx, path, dir, "debug", "config")
@@ -338,7 +363,7 @@ func (d openCode) prepare2(ctx context.Context, t *thread, path, dir string, msg
 	}
 	gate, err := json.Marshal(map[string]any{
 		"nonce": run.nonce, "agent": run.agent, "mode": msg.mode, "line": run.mark, "asked": run.asked, "mark": run.loaded,
-		"rules": run.rules, "starts": member.agent, "theirs": orNone(member.rules), "mcp": orNone(member.servers), "helpers": tools, "own": agentOwn,
+		"rules": run.rules, "starts": member.agent, "theirs": orNone(member.rules), "mcp": orNone(member.servers), "helpers": tools, "own": agentOwn, "sources": openCode2Sources,
 		"closed": []string{program, "closed-gate", m.closure(t, dir).moving(AgentOpenCode).word()},
 	})
 	if err != nil {
@@ -369,7 +394,7 @@ func openCode2Content(own, agent, model, shell, plugin string, instructions []st
 		content["model"] = model
 	}
 	plugins, _ := content["plugins"].([]any)
-	content["plugins"] = append(plugins, plugin)
+	content["plugins"] = append(plugins, filepath.Join(filepath.Dir(plugin), "origin"), plugin)
 	if len(instructions) > 0 {
 		told, _ := content["instructions"].([]any)
 		for _, file := range instructions {

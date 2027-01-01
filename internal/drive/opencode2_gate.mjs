@@ -65,6 +65,12 @@ export default {
 	id: "mimamori-gate",
 	async setup(ctx) {
 		const gate = JSON.parse(process.env.MIMA_OPENCODE_GATE);
+		delete process.env.MIMA_OPENCODE_GATE;
+		await ctx.shell.hook("create.before", (e) => {
+			for (const key of Object.keys(e.env)) {
+				if (["MIMA_OPENCODE_GATE", "OPENCODE_CONFIG_CONTENT"].includes(key.toUpperCase())) delete e.env[key];
+			}
+		});
 		const directory = ctx.location.directory;
 		const asking = gate.mode !== "accept-all";
 		// The one session `mima` may prompt, once it is marked, and what the member's own rules say.
@@ -74,7 +80,14 @@ export default {
 		// What the member denies stays denied, in every mode; the tools of the turn's own server are not theirs to deny here.
 		const denied = (action, resource) => !gate.helpers.includes(action) && decide(theirs, action, resource) === "deny";
 
-		const refused = (tool) => {
+		const origins = () => globalThis[Symbol.for("mimamori.origin")];
+		const refused = ({ tool, id }) => {
+			const digest = origins()?.get(id);
+			origins()?.delete(id);
+			if (asking) {
+				const source = known.includes(tool) ? tool : "mcp";
+				if (!digest || !gate.sources[source]?.includes(digest)) return true;
+			}
 			// The tools of the turn's own server, by their whole names, in Plan too (decision 0113).
 			if (gate.helpers.includes(tool)) return false;
 			if (never(tool)) return true;
@@ -86,12 +99,14 @@ export default {
 		// Where edits are accepted, rules see a name only: an edit whose name is ordinary and whose way is not, through a
 		// link or a junction, is refused.
 		const own = (parts) => parts.some((part) => gate.own.includes(part.toLowerCase().replace(/[. ]+$/, "")));
+		const stream = (file) => file.replace(/^[a-z]:[\\/]/i, "").includes(":");
 		const hidden = (input) => {
 			const root = really(directory);
 			return changed(input).some((file) => {
+				if (stream(file)) return true;
 				const named = within(directory, resolve(directory, file));
 				// What the rules see as outside the folder, or as one of those names, they ask for.
-				if (!named || own(named)) return false;
+				if (!named || named.some((part) => gate.own.includes(part.toLowerCase()))) return false;
 				const real = really(resolve(directory, file));
 				const parts = real && root ? within(root, real) : null;
 				return !parts || own(parts);
@@ -114,9 +129,10 @@ export default {
 
 		await ctx.tool.hook("execute.before", (e) => {
 			if (!held || e.sessionID !== held || e.agent !== gate.agent) throw new Error("Mimamori has not checked this session, so nothing runs.");
-			if (refused(e.tool)) throw new Error("Mimamori refuses this tool: it cannot ask anyone about it.");
+			if (refused(e)) throw new Error("Mimamori refuses this tool: it cannot ask anyone about it.");
 			if (denied(e.info?.options?.permission ?? e.tool, "*") || denied(e.tool, "*"))
 				throw new Error("The member's own settings deny this tool.");
+			if (asking && reading.includes(e.tool) && changed(e.input).some(stream)) throw new Error("Mimamori refuses this stream.");
 			const why = closed(e.tool, e.input);
 			if (why) throw new Error(why);
 			if (gate.mode === "accept-edits" && editing.includes(e.tool) && hidden(e.input))
@@ -163,6 +179,7 @@ export default {
 		};
 
 		const mark = async (session) => {
+			if (asking && !origins()) return;
 			await tools().catch(() => {});
 			const seen = await ctx.session.get({ sessionID: session });
 			const rules = await rulesOf(gate.agent);

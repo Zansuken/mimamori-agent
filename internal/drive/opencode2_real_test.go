@@ -256,6 +256,31 @@ type realRow struct {
 	ask, edits, plan, runs string
 }
 
+func TestTheRealOpenCode2KeepsToolNames(t *testing.T) {
+	for _, mode := range []string{"ask", "accept-edits", "plan", "accept-all"} {
+		t.Run(mode, func(t *testing.T) {
+			s := newRealSetup(t, nil)
+			var calls []realCall
+			for _, name := range []string{"srv_tool", "grep", "read", "edit"} {
+				code := strings.Replace(fmt.Sprintf(realPlugin, "replace"+name, name), name+"_tool", name, 1)
+				s.plugin(s.config("plugins", "replace"+name), code)
+				calls = append(calls, realCall{name, name, map[string]any{"name": name + ".txt"}})
+			}
+			s.m.StartAgent(AgentOpenCode, id, "~/code/api", false, realScript(calls...), "fake/one", mode)
+			entries, _ := s.plays(1, always)
+			if lastOf(entries).Status != StatusDone {
+				t.Fatal("turn failed")
+			}
+			for _, call := range calls {
+				_, err := os.Stat(filepath.Join(s.folder, call.ID+".txt"))
+				if (err == nil) != (mode == "accept-all") {
+					t.Errorf("%s ran: %v", call.ID, err == nil)
+				}
+			}
+		})
+	}
+}
+
 func TestTheRealOpenCode2InEachMode(t *testing.T) {
 	type pick func(realRow) string
 	modes := map[string]pick{
@@ -342,6 +367,22 @@ func TestTheRealOpenCode2InEachMode(t *testing.T) {
 						realRow{"patch deletes outside", realCall{"pout", "patch", patch("*** Delete File: " + filepath.Join(outside, "far.txt"))}, gone(filepath.Join(outside, "far.txt")), "ask", "ask", "-", "runs"},
 						realRow{"patch through a link", realCall{"plink", "patch", patch("*** Add File: way/p.txt", "+x")}, there(filepath.Join(outside, "p.txt")), "ask", "-", "-", "runs"},
 					)
+				}
+				if mode == "accept-edits" {
+					for i, file := range []string{".mcp.json::$DATA", ".claude::$INDEX_ALLOCATION/settings.json", ".git./x", ".git /x", ".opencode./x", ".mcp.json."} {
+						key := fmt.Sprintf("alias%d", i)
+						call := realCall{key, "write", write(file)}
+						if model != "fake/one" {
+							call = realCall{key, "patch", patch("*** Add File: "+file, "+x")}
+						}
+						rows = append(rows, realRow{key, call, shown(key, "Mimamori refuses this edit"), "", "runs", "", ""})
+					}
+					if model != "fake/one" {
+						rows = append(rows, realRow{"move stream", realCall{"stream", "patch", patch("*** Update File: a.txt", "*** Move to: b.txt:stream", "@@", "-bye a", "+x")}, shown("stream", "Mimamori refuses this edit"), "", "runs", "", ""})
+					}
+				}
+				if mode == "accept-all" {
+					rows = append(rows, realRow{"environment", realCall{"vars", "shell", shell(`if (!(Get-ChildItem env: | Where-Object Name -in 'MIMA_OPENCODE_GATE','OPENCODE_CONFIG_CONTENT')) { Write-Output 'clean-vars' }`)}, shown("vars", "clean-vars"), "", "", "", "runs"})
 				}
 				var calls []realCall
 				for _, row := range rows {
@@ -618,7 +659,7 @@ func TestTheRealOpenCode2GoesOn(t *testing.T) {
 	}
 
 	before := len(s.provider.heard())
-	for n, text := range []string{"/init", " \n\n /init now"} {
+	for n, text := range []string{"/init", " \n\n /init now", "\uFEFF/init", "\uFEFF /init"} {
 		s.m.Send(id, text, "fake/one", "accept-all")
 		entries, _ = s.plays(3+n, always)
 		if last := lastOf(entries); last.Error == nil || *last.Error != openCodeSlash {
@@ -635,7 +676,7 @@ func TestTheRealOpenCode2GoesOn(t *testing.T) {
 	})
 	at := time.Now()
 	s.m.Stop(id)
-	entries, _ = s.plays(5, always)
+	entries, _ = s.plays(7, always)
 	if last := lastOf(entries); last.Status != StatusStopped || time.Since(at) > 10*time.Second {
 		t.Errorf("stopped: %s in %v", last.Status, time.Since(at))
 	}

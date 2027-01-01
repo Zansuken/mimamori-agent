@@ -3,9 +3,12 @@ package drive
 import (
 	"bufio"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -377,9 +380,9 @@ func TestOpenCode2ThatCannotBeHeldDoesNotRun(t *testing.T) {
 // A settings file of the member's that doesn't read is not quoted, and nothing runs with half of it.
 func TestOpenCode2WithSettingsThatDoNotRead(t *testing.T) {
 	s := newOpenCode2Setup(t)
-	t.Setenv("OPENCODE_CONFIG_CONTENT", `{"apiKey":"SECRET-KEY",,}`)
+	t.Setenv("OPENCODE_CONFIG_CONTENT", `{/* comment */"apiKey":"SECRET-KEY"}`)
 	s.startOpenCode("reply", "ask")
-	if last := lastOf(s.waitTurns(id, 1)); last.Status != StatusFailed || *last.Error != openCodeUnheld {
+	if last := lastOf(s.waitTurns(id, 1)); last.Status != StatusFailed || *last.Error != openCodeBadSettings {
 		t.Errorf("turn %+v: %v", last, last.Error)
 	}
 }
@@ -507,6 +510,25 @@ func TestProbeOpenCode2(t *testing.T) {
 	}
 }
 
+func TestOpenCodeSilentPackage(t *testing.T) {
+	dir := t.TempDir()
+	shim := filepath.Join(dir, "opencode.cmd")
+	if err := os.WriteFile(shim, []byte("node node_modules/@opencode/cli/bin/opencode"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if !openCodeNewPackage(shim) || !openCodeNewPackage(filepath.Join(dir, "@opencode", "cli-windows-x64", "bin", "opencode.exe")) || openCodeNewPackage(filepath.Join(dir, "opencode.exe")) {
+		t.Fatal("wrong package")
+	}
+}
+
+func TestOpenCodeCommandSpace(t *testing.T) {
+	for _, text := range []string{"\uFEFF/init", "\u0085 \uFEFF \u2002/init"} {
+		if !isCommand(text) {
+			t.Error("command missed")
+		}
+	}
+}
+
 // gateHarness plays the plugin in Node with the hooks OpenCode 2 gives it, and says what becomes of each call.
 const gateHarness = `import { existsSync, readFileSync, renameSync, writeFileSync } from "node:fs"
 import { pathToFileURL } from "node:url"
@@ -566,10 +588,10 @@ if (text.includes("CLOSED") || said.tool_name === "shell") console.log(JSON.stri
 type gateSaid struct {
 	Before, After, Other *string
 	// Kept: the process still has the plugin's variable. Env is what a command gets of what was there.
-	Kept bool
-	Env  []string
-	Early                string
-	Mark                 struct {
+	Kept  bool
+	Env   []string
+	Early string
+	Mark  struct {
 		Nonce, Session, Agent, Model string
 		Rules                        []openCode2Rule
 	}
