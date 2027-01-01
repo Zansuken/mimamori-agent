@@ -221,7 +221,8 @@ func TestWhatIsKeptAtItsBoundsIsSmall(t *testing.T) {
 	}
 	slices.Sort(took)
 	t.Logf("kept: %d KB at the bounds, %d KB after going back; one write: %v (median of 25)", full/1024, back/1024, took[12])
-	if most := 160 * 1024; full > most || back > most {
+	// The first message and the last two asked stay whole (MIM-269), as do those going back took away.
+	if most := 200 * 1024; full > most || back > most {
 		t.Errorf("%d and %d bytes kept, more than %d", full, back, most)
 	}
 }

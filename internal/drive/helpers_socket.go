@@ -287,7 +287,7 @@ func (m *Manager) takeTools(t *thread, tools *toolServer) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	delete(m.keys, t.key)
-	t.key, t.leads, t.offer = "", false, ""
+	t.key, t.leads, t.offer, t.partsRead = "", false, "", nil
 	m.resolveAll(t, turnOver)
 	t.endOffer(false)
 	if tools.file != "" && (agentOf(t) != AgentAntigravity || m.dropAgy(tools.name)) {

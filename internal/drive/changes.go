@@ -455,7 +455,7 @@ func (m *Manager) clean(t *thread) {
 			return
 		}
 		delete(m.threads, t.id)
-		for _, path := range []string{m.statePath(t.id), m.journalPath(t.id), m.knownPath(t.id), m.pointsPath(t.id)} {
+		for _, path := range []string{m.statePath(t.id), m.journalPath(t.id), m.knownPath(t.id), m.pointsPath(t.id), m.reportsPath(t.id)} {
 			if err := os.Remove(path); err != nil && !errors.Is(err, os.ErrNotExist) {
 				m.opts.Log("thread %s: could not delete its files: %v", t.id, pathless.Bare(err))
 			}

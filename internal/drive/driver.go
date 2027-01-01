@@ -107,6 +107,7 @@ func (m *Manager) launch(t *thread, mode string, cmd *exec.Cmd, name string, rea
 	ended := make(chan error, 1)
 	go func() {
 		err := cmd.Wait()
+		t.left.processEnded(cmd.Process.Pid)
 		release(cmd)
 		close(done)
 		_ = writer.Close()

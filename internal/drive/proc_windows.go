@@ -56,6 +56,9 @@ func afterStart(cmd *exec.Cmd) {
 	jobs.Store(cmd.Process.Pid, syscall.Handle(job))
 }
 
+// groupAlive can't tell here: a turn's job is let go with its process, and nothing is said of what it left.
+func groupAlive(int) bool { return false }
+
 // release lets go of the turn's job once its process has ended. What it left running keeps running, as it would have
 // without a job: only Stop ends it.
 func release(cmd *exec.Cmd) {
