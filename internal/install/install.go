@@ -46,6 +46,7 @@ const (
 	Missing   State = "missing"     // the tool is here, Mimamori's plugin is not
 	Installed State = "installed"   // the plugin is there and matches this mima
 	OutOfDate State = "out-of-date" // the plugin or the installed binary differs from this mima: run mima install
+	NotShown  State = "not-shown"   // the tool is here in a version Mimamori has no plugin for (OpenCode 2)
 )
 
 // The tools' names, as Check and mima status give them.
@@ -222,7 +223,7 @@ func Install(ctx context.Context, opts Options) error {
 	}
 	var openCodeAdded bool
 	if m.ocFound {
-		openCodeSteps, err := m.installOpenCode()
+		openCodeSteps, err := m.installOpenCode(ctx)
 		if err != nil {
 			return err
 		}
@@ -446,7 +447,7 @@ func Refresh(ctx context.Context, opts Options) ([]string, error) {
 			}
 			toolSteps = agySteps
 		case OpenCode:
-			openCodeSteps, err := m.installOpenCode()
+			openCodeSteps, err := m.installOpenCode(ctx)
 			if err != nil {
 				return nil, err
 			}
@@ -531,7 +532,9 @@ func Check(opts Options) []Tool {
 	openCode := Tool{Name: OpenCode, State: NotFound}
 	if m.ocFound {
 		openCode.State = Missing
-		if state, _, err := m.openCodeState(); err == nil {
+		if m.openCodeUnshown(context.Background()) {
+			openCode.State = NotShown
+		} else if state, _, err := m.openCodeState(); err == nil {
 			openCode.State = state
 			if state == Installed && !binaryOK {
 				openCode.State = OutOfDate

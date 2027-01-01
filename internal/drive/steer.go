@@ -4,6 +4,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"unicode"
 
 	"github.com/Zansuken/mimamori-agent/internal/pathless"
 )
@@ -20,7 +21,9 @@ const (
 
 // isCommand tells a message an agent would read as one of its own commands: it waits for a turn of its own. OpenCode
 // runs any text that starts with a slash as one, whose template may run a shell without asking, so all of them wait.
-func isCommand(text string) bool { return strings.HasPrefix(strings.TrimSpace(text), "/") }
+func isCommand(text string) bool {
+	return strings.HasPrefix(strings.TrimLeftFunc(text, func(r rune) bool { return unicode.IsSpace(r) || r == '\uFEFF' }), "/")
+}
 
 // steering is a message on its way into the running turn.
 type steering struct {

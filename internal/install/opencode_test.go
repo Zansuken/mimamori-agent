@@ -139,6 +139,58 @@ func TestOpenCodeFollowsXDGConfigHomeAndIsFoundByItsCommand(t *testing.T) {
 	}
 }
 
+// The plugin is made for version 1 (decision 0106 as amended): on a version 2, nothing is added, and a plugin of mima's
+// that is there stays as it is.
+func TestOpenCode2GetsNoPlugin(t *testing.T) {
+	for _, old := range []string{"", openCodeMarker + " an older one\n"} {
+		m := newMachine(t, "opencode")
+		if old != "" {
+			writeFile(t, openCodePluginFile(m), old)
+		}
+		opts := m.opts(true)
+		opts.LookPath = func(name string) (string, error) {
+			if name == "opencode" {
+				return "/usr/local/bin/opencode", nil
+			}
+			return "", os.ErrNotExist
+		}
+		said := "opencode v2.7.0\n"
+		opts.Run = func(_ context.Context, _, name string, args ...string) ([]byte, error) {
+			if name != "/usr/local/bin/opencode" || strings.Join(args, " ") != "--version" {
+				t.Errorf("ran %s %v", name, args)
+			}
+			return []byte(said), nil
+		}
+		state := func() State {
+			for _, tool := range Check(opts) {
+				if tool.Name == OpenCode {
+					return tool.State
+				}
+			}
+			return ""
+		}
+		if err := Install(context.Background(), opts); err != nil {
+			t.Fatal(err)
+		}
+		refreshed, err := Refresh(context.Background(), opts)
+		if got, _ := os.ReadFile(openCodePluginFile(m)); string(got) != old || err != nil || len(refreshed) > 0 || state() != NotShown {
+			t.Errorf("plugin %q, refreshed %v %v, state %s", got, refreshed, err, state())
+		}
+		if out := m.out.String(); !strings.Contains(out, "the live view doesn't show OpenCode 2 yet") {
+			t.Errorf("output:\n%s", out)
+		}
+		// Back on version 1, it is installed as before, and removed from any.
+		said = "1.19.6\n"
+		if err := Install(context.Background(), opts); err != nil || state() != Installed {
+			t.Errorf("state %s %v", state(), err)
+		}
+		said = "opencode v10.0.1\n"
+		if err := Uninstall(context.Background(), opts); err != nil || exists(openCodePluginFile(m)) {
+			t.Errorf("not removed: %v", err)
+		}
+	}
+}
+
 func quoted(path string) string {
 	raw, _ := json.Marshal(path)
 	return string(raw)

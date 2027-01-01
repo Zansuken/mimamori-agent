@@ -47,7 +47,7 @@ func (m *Manager) switchRefusal(t *thread, to, mode, text string, between, switc
 	if why := m.changeRefusal(t, to, mode, text, between, switching); why != "" {
 		return why
 	}
-	if to == AgentOpenCode && openCodeTooNew(m.seen[to].Version) != "" {
+	if to == AgentOpenCode && !openCodeDriven(m.seen[to].Version, openCodeOS) {
 		return changeTooNew
 	}
 	if switching && m.atItsLimit(to, t) {

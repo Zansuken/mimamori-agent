@@ -328,7 +328,7 @@ func (c HelperCall) check() string {
 		return "Write what the helper has to do."
 	case Length(c.Text) > MaxText:
 		return fmt.Sprintf("This text is too long: %d characters at most.", MaxText)
-	case text && strings.HasPrefix(strings.TrimSpace(c.Text), "/"):
+	case text && isCommand(c.Text):
 		// An agent may read it as a command of its own, which nobody could be asked about.
 		return "Start the text with a word, not with a slash command."
 	case c.Name != "" && c.Action != helperStart:

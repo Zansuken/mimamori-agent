@@ -11,36 +11,45 @@ import (
 	"testing"
 )
 
-// A version 2 of OpenCode is not driven (MIM-264, decision 0107 as amended): mima reads the version first, and runs
-// nothing else of it.
+// Of OpenCode 2 and above, only what was tried is driven (MIM-264, decision 0107 as amended): mima reads the version
+// first, and runs nothing else of another.
 
 func TestTheVersionOfOpenCode(t *testing.T) {
-	for said, want := range map[string]struct {
-		version string
-		barred  bool
-	}{
-		"1.19.6":               {"1.19.6", false},
-		"opencode v1.20.0":     {"1.20.0", false},
-		"2.7.0":                {"2.7.0", true},
-		"opencode v2.7.0":      {"2.7.0", true},
-		"opencode v2.8.0-rc.1": {"2.8.0-rc.1", true},
-		"opencode v10.0.0":     {"10.0.0", true},
-		// Nobody can tell: the checks of decision 0107 decide.
-		"opencode v0.0.0-beta-19507": {"0.0.0-beta-19507", false},
-		"an error of some kind":      {"", false},
+	for said, want := range map[string]string{
+		"1.19.6": "1.19.6", "opencode v1.20.0": "1.20.0", "2.7.0": "2.7.0", "opencode v2.7.0": "2.7.0", "opencode v2.8.0-rc.1": "2.8.0-rc.1",
+		"opencode v0.0.0-beta-19507": "0.0.0-beta-19507", "an error of some kind": "",
 	} {
 		t.Run(said, func(t *testing.T) {
 			t.Setenv("MIMA_FAKE_OPENCODE", filepath.Join(t.TempDir(), "opencode.jsonl"))
 			t.Setenv("MIMA_FAKE_OPENCODE_VERSION", said)
 			program, _ := os.Executable()
 			got := openCodeVersion(context.Background(), program, t.TempDir())
-			if (got == nil) != (want.version == "") || (got != nil && *got != want.version) {
-				t.Errorf("version %v, want %q", got, want.version)
-			}
-			if why := openCodeTooNew(got); (why != "") != want.barred {
-				t.Errorf("barred: %q", why)
+			if (got == nil) != (want == "") || (got != nil && *got != want) {
+				t.Errorf("version %v, want %q", got, want)
 			}
 		})
+	}
+}
+
+// The list is the page's too: one file of cases for both.
+func TestTheVersionsOfOpenCodeThatAreDriven(t *testing.T) {
+	raw, err := os.ReadFile(filepath.Join("..", "..", "testdata", "contract", "opencode-versions.json"))
+	var cases []struct {
+		Version *string `json:"version"`
+		OS      string  `json:"os"`
+		Driven  bool    `json:"driven"`
+	}
+	if err != nil || json.Unmarshal(raw, &cases) != nil || len(cases) < 10 {
+		t.Fatalf("%d cases: %v", len(cases), err)
+	}
+	for _, c := range cases {
+		if got := openCodeDriven(c.Version, c.OS); got != c.Driven {
+			said := "no version"
+			if c.Version != nil {
+				said = *c.Version
+			}
+			t.Errorf("%s on %s: %v", said, c.OS, got)
+		}
 	}
 }
 
@@ -52,36 +61,56 @@ func (s *setup) ranOnly(t *testing.T) {
 	if len(lines) == 0 || slices.ContainsFunc(lines, func(line string) bool { return line != "--version" }) {
 		t.Errorf("ran %q", lines)
 	}
-	if _, err := os.Stat(filepath.Join(s.home, ".mimamori", "agents", "opencode")); !errors.Is(err, os.ErrNotExist) {
-		t.Errorf("something was written for OpenCode: %v", err)
+	for _, folder := range []string{"opencode", "opencode2"} {
+		if _, err := os.Stat(filepath.Join(s.home, ".mimamori", "agents", folder)); !errors.Is(err, os.ErrNotExist) {
+			t.Errorf("something was written for OpenCode: %v", err)
+		}
 	}
 }
 
-func TestNoTurnStartsOnOpenCode2(t *testing.T) {
-	s := newOpenCodeSetup(t)
-	t.Setenv("MIMA_FAKE_OPENCODE_VERSION", "opencode v2.7.0")
-	for n, mode := range []string{"ask", "accept-edits", "plan", "accept-all"} {
-		if n == 0 {
-			s.startOpenCode("reply", mode)
-		} else {
-			s.m.Send(id, "reply", "openai/gpt-6-luna", mode)
-		}
-		last := lastOf(s.waitTurns(id, n+1))
-		if last.Status != StatusFailed || last.Error == nil || !strings.HasPrefix(*last.Error, "This machine has a version of OpenCode that mima can't drive yet. Nothing ran.") {
-			t.Errorf("%s: turn %+v: %v", mode, last, last.Error)
-		}
-		s.quiet(id)
-	}
-	s.ranOnly(t)
+// onSystem makes the rest of the test run as if on another system.
+func onSystem(t *testing.T, goos string) {
+	t.Helper()
+	was := openCodeOS
+	openCodeOS = goos
+	t.Cleanup(func() { openCodeOS = was })
 }
 
-func TestAThreadDoesNotChangeToOpenCode2(t *testing.T) {
+func TestNoTurnStartsOnAnOpenCodeThatWasNotTried(t *testing.T) {
+	for _, c := range [][2]string{{"opencode v2.8.0", "windows"}, {"opencode v3.0.0", "windows"}, {"opencode v2.7.0", "linux"}, {"opencode v2.7.0", "darwin"}} {
+		t.Run(c[0]+" on "+c[1], func(t *testing.T) {
+			s := newOpenCodeSetup(t)
+			onSystem(t, c[1])
+			t.Setenv("MIMA_FAKE_OPENCODE_VERSION", c[0])
+			for n, mode := range modeOrder {
+				if n == 0 {
+					s.startOpenCode("reply", mode)
+				} else {
+					s.m.Send(id, "reply", "openai/gpt-6-luna", mode)
+				}
+				last := lastOf(s.waitTurns(id, n+1))
+				if last.Status != StatusFailed || last.Error == nil || *last.Error != openCodeNotDriven {
+					t.Errorf("%s: turn %+v: %v", mode, last, last.Error)
+				}
+				s.quiet(id)
+			}
+			s.ranOnly(t)
+		})
+	}
+	// A turn's entry may be read by others: the version is for the machine's owner (decision 0079).
+	if strings.ContainsAny(openCodeNotDriven+openCodeUnheld, "0123456789") {
+		t.Error("the thread says a version")
+	}
+}
+
+func TestAThreadChangesOnlyToAnOpenCodeThatIsDriven(t *testing.T) {
 	s := newSetup(t)
+	onSystem(t, "windows")
 	s.m.Start(id, "~/code/api", false, "slow", "default", "ask")
 	s.waitTurns(id, 1)
 	s.quiet(id)
-	two, one := "2.7.0", "1.19.6"
-	for said, want := range map[*string]string{&two: changeTooNew, &one: "", nil: ""} {
+	three, two, one := "3.0.0", "2.7.0", "1.19.6"
+	for said, want := range map[*string]string{&three: changeTooNew, &two: "", &one: "", nil: ""} {
 		s.m.SawAgents([]MachineAgent{{Agent: AgentOpenCode, Installed: true, Version: said}})
 		s.m.mu.Lock()
 		for _, switching := range []bool{false, true} {
@@ -93,23 +122,24 @@ func TestAThreadDoesNotChangeToOpenCode2(t *testing.T) {
 	}
 }
 
+// Version 2 copies a whole conversation only, on any system.
 func TestNoCopyIsMadeByOpenCode2(t *testing.T) {
 	s := newOpenCodeSetup(t)
 	t.Setenv("MIMA_FAKE_OPENCODE_VERSION", "opencode v2.7.0")
-	if _, _, err := (openCode{s.m}).fork(context.Background(), nil, "", place{Session: "ses_1", At: "msg_1"}); !errors.Is(err, errTooNew) {
+	if _, _, err := (openCode{s.m}).fork(context.Background(), nil, "", place{Session: "ses_1", At: "msg_1"}); !errors.Is(err, errStays) {
 		t.Errorf("fork: %v", err)
 	}
 	s.ranOnly(t)
 }
 
-func TestProbeOpenCode2(t *testing.T) {
+func TestProbeAnOpenCodeThatIsNotDriven(t *testing.T) {
 	none := func() (string, error) { return "", errors.New("no") }
 	record := filepath.Join(t.TempDir(), "opencode.jsonl")
 	t.Setenv("MIMA_FAKE_OPENCODE", record)
-	t.Setenv("MIMA_FAKE_OPENCODE_VERSION", "opencode v2.7.0")
+	t.Setenv("MIMA_FAKE_OPENCODE_VERSION", "opencode v2.8.0")
 	found := Probe(context.Background(), t.TempDir(), none, none, none, none, os.Executable, none)[4]
 	raw, _ := json.Marshal(found)
-	if string(raw) != `{"agent":"opencode","installed":true,"version":"2.7.0","signedIn":null,"models":[]}` {
+	if string(raw) != `{"agent":"opencode","installed":true,"version":"2.8.0","signedIn":null,"models":[]}` {
 		t.Errorf("says %s", raw)
 	}
 	if ran, _ := os.ReadFile(record); strings.TrimSpace(string(ran)) != "--version" {

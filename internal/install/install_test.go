@@ -128,6 +128,9 @@ func (m *testMachine) opts(yes bool) Options {
 			return "", os.ErrNotExist
 		},
 		Run: func(ctx context.Context, dir, name string, args ...string) ([]byte, error) {
+			if filepath.Base(name) == "opencode" {
+				return []byte("1.19.6"), nil
+			}
 			if m.editor != nil && name == m.editor.cli {
 				return m.editor.run(args...)
 			}

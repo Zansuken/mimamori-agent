@@ -7,6 +7,9 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"regexp"
+	"strconv"
+	"time"
 
 	"github.com/Zansuken/mimamori-agent/plugin"
 )
@@ -32,6 +35,35 @@ func openCodeFound(opts Options) bool {
 		return true
 	}
 	return isDir(openCodeDir(opts))
+}
+
+// openCodeFirstOther is the first major version the plugin is not made for (decision 0106 as amended): a session's end
+// isn't told there, and its terminal was not tried.
+const openCodeFirstOther = 2
+
+// openCodeSaid is a version as 1.x writes it, "1.19.6", and as 2.x does, "opencode v2.7.0".
+var openCodeSaid = regexp.MustCompile(`(?m)^(?:opencode v)?([0-9]+)\.[0-9]+\.\S+\s*$`)
+
+// openCodeUnshown asks the `opencode` of this machine its version, and says whether the live view doesn't show it. When
+// it doesn't answer, nobody knows, and it is taken as version 1.
+func (m machine) openCodeUnshown(ctx context.Context) bool {
+	ctx, cancel := context.WithTimeout(ctx, 15*time.Second)
+	defer cancel()
+	for _, name := range []string{
+		"opencode", filepath.Join(m.opts.Home, ".opencode", "bin", "opencode"), filepath.Join(m.opts.Home, "AppData", "Roaming", "npm", "opencode"),
+	} {
+		path, err := m.opts.LookPath(name)
+		if err != nil {
+			continue
+		}
+		out, err := m.opts.Run(ctx, m.opts.Home, path, "--version")
+		if said := openCodeSaid.FindSubmatch(out); err == nil && said != nil {
+			major, err := strconv.Atoi(string(said[1]))
+			return err == nil && major >= openCodeFirstOther
+		}
+		return false
+	}
+	return false
 }
 
 func (m machine) openCodePath() string {
@@ -61,7 +93,11 @@ func (m machine) openCodeState() (state State, foreign bool, err error) {
 	return OutOfDate, false, nil
 }
 
-func (m machine) installOpenCode() ([]step, error) {
+func (m machine) installOpenCode(ctx context.Context) ([]step, error) {
+	if m.openCodeUnshown(ctx) {
+		say(m.opts.Out, "OpenCode: the live view doesn't show OpenCode 2 yet, so Mimamori's plugin is not added.\n")
+		return nil, nil
+	}
 	state, foreign, err := m.openCodeState()
 	if err != nil {
 		return nil, err
