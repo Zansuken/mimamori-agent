@@ -122,6 +122,16 @@ func playAsks(prompt string, stdin *bufio.Reader) int {
 		say(`{"type":"assistant","message":{"model":"claude-sonnet-5-5","content":[{"type":"tool_use","id":"toolu_t","name":"Read","input":{"file_path":"c.txt"}}]}}`)
 		say(`{"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"toolu_t","content":"x","is_error":false}]}}`)
 		text("LATER: the task ended, all green.")
+	case "long-report":
+		text(wordy("LONG REPORT", 25_000))
+	case "noted-report":
+		// The report, more tools, then a short note: one result.
+		text("Looking at the files.")
+		text(wordy("REPORT", 12_000))
+		say(`{"type":"assistant","message":{"model":"claude-sonnet-5-5","content":[{"type":"tool_use","id":"toolu_r","name":"Read","input":{"file_path":"a.txt"}}]}}`)
+		say(`{"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"toolu_r","content":"x","is_error":false}]}}`)
+		text("Remark between two calls.")
+		text("NOTE: all committed.")
 	case "said-slow":
 		text("FIRST: the first turn's report.")
 		time.Sleep(600 * time.Millisecond)

@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -862,24 +863,29 @@ func TestAHelperReportSurvivesALateAnswer(t *testing.T) {
 }
 
 func TestAHelperTellsOnlyAsMuchAsALeadMayRead(t *testing.T) {
+	s := newSetup(t)
 	big := strings.Repeat("a", maxReply-100)
-	got := composeReply([]string{big, strings.Repeat("b", 500), "c"})
-	if !strings.HasPrefix(got, "[Report]\n"+big) || strings.Contains(got, "[Answer 2") || !strings.Contains(got, "is cut") ||
-		strings.Count(got, "b") > 100 {
-		t.Errorf("reply of %d: %q", len(got), got[len(got)-200:])
-	}
-	if Length(got) > maxReply+len(reportMark)+len(reportOmits) {
-		t.Errorf("too long: %d", Length(got))
-	}
-	// A report that fills it leaves no room for an answer.
-	if full := composeReply([]string{strings.Repeat("a", maxReply), "later"}); strings.Contains(full, "later") || !strings.Contains(full, "is cut") {
-		t.Errorf("full: %q", full[len(full)-100:])
-	}
-	if one := composeReply([]string{"only"}); one != "only" {
-		t.Errorf("one text: %q", one)
-	}
-	if kept := composeReply([]string{"r", "x"}); strings.Contains(kept, "is cut") || !strings.Contains(kept, "x") {
-		t.Errorf("two texts: %q", kept)
+	for name, c := range map[string]struct {
+		said  []string
+		first string
+		parts int
+	}{
+		"one text":                {[]string{"only"}, "only", 0},
+		"two texts":               {[]string{"r", "x"}, "[Report]\nr" + fmt.Sprintf(answerMark, 1) + "x", 0},
+		"an answer that is cut":   {[]string{big, strings.Repeat("b", 500), "c"}, "[Report]\n" + big, 2},
+		"a report that fills it":  {[]string{strings.Repeat("a", maxReply)}, strings.Repeat("a", maxReply), 0},
+		"one character too many":  {[]string{strings.Repeat("a", maxReply) + "z"}, strings.Repeat("a", maxReply), 2},
+		"no room for the answers": {[]string{strings.Repeat("a", maxReply), "later"}, "[Report]\naaa", 2},
+	} {
+		last := helperResult{Number: 3, Status: StatusDone}
+		s.m.keepReport(&thread{id: id, state: state{Next: 7}}, &last, composeReply(c.said))
+		if !strings.HasPrefix(last.Reply, c.first) || Length(last.Reply) > maxReply || last.Parts != c.parts {
+			t.Errorf("%s: %d characters in %d parts", name, Length(last.Reply), last.Parts)
+		}
+		said := strings.Contains(last.report("f"), "report f>>>\nThis is part 1 of 2: the report is longer than this message may hold. To read on, call read_helper with helper 3 and part 2")
+		if said != (c.parts > 0) {
+			t.Errorf("%s: says it goes on: %t", name, said)
+		}
 	}
 }
 

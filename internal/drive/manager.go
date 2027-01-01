@@ -157,6 +157,10 @@ type state struct {
 	Parts  []string      `json:"parts,omitempty"`
 	Banked bool          `json:"banked,omitempty"`
 	Last   *helperResult `json:"last,omitempty"`
+	// Long is the text before the one that stands that may be its report, and Longest the length of the longest of them, for
+	// a turn of Claude Code's that ends with a short note (reports.go).
+	Long    string `json:"long,omitempty"`
+	Longest int    `json:"longest,omitempty"`
 	// A lead's: its helpers' results it has not had, and Held, that they wait for its owner's next message.
 	Results []helperResult `json:"results,omitempty"`
 	Held    bool           `json:"held,omitempty"`
@@ -316,6 +320,9 @@ type thread struct {
 	quiet     bool
 	wakeClaim *claimedWake
 	wakeAt    time.Time
+	// partsRead are the later parts of its helpers' reports that the running turn read, by their fence, with what its thread
+	// says in their place (reports.go).
+	partsRead map[string]string
 	wakeWait  time.Duration
 	// telling are the results the turn being set up tells, until its agent has them.
 	telling []helperResult
@@ -1046,7 +1053,7 @@ func (m *Manager) run(t *thread, msg message) {
 		}
 		// What it said before the next turn begins is still its report to the lead (decision 0127).
 		if status == StatusStopped || msg.back != nil {
-			t.state.Parts = nil
+			t.state.Parts, t.state.Long, t.state.Longest = nil, "", 0
 		} else {
 			m.bank(t)
 		}
@@ -1328,11 +1335,14 @@ func (m *Manager) emit(t *thread, entry Entry) {
 		case KindPrompt:
 			// One sent into the turn starts none: what the agent said before it may be its last word (decision 0114).
 			if entry.Sent == "" {
-				t.state.Reply, t.state.Banked = "", false
+				t.state.Reply, t.state.Banked, t.state.Long, t.state.Longest = "", false, "", 0
 			}
 		case KindText, KindPlan:
-			t.state.Reply, t.state.Banked = cutMarked(entry.Text, maxReply), false
+			t.spoke(entry.Text)
 		}
+	}
+	if entry.Kind == KindToolResult {
+		entry.Output = t.unread(entry.Output)
 	}
 	// The entry says it now.
 	t.progress = nil
