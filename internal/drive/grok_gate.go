@@ -75,7 +75,7 @@ func GrokGate(env string, in io.Reader, out io.Writer) int {
 	}
 	refused := ""
 	if call.Event == "PreToolUse" && len(call.Input) > 0 {
-		refused = gate.Closed.why(call.Tool, call.Input, call.Dir)
+		refused = gate.Closed.told(call.Tool, call.Input, call.Dir)
 	}
 	switch call.Event {
 	case "UserPromptSubmit":

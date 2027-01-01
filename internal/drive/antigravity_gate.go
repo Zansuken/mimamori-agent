@@ -203,7 +203,7 @@ func AntigravityGate(env, event string, in io.Reader, out io.Writer) int {
 			return say(map[string]string{"decision": "deny", "reason": agyNoRead})
 		}
 		args, _ := json.Marshal(input.Call.Args)
-		switch refused := gate.Closed.why(input.Call.Name, args, gate.Dir); {
+		switch refused := gate.Closed.told(input.Call.Name, args, gate.Dir); {
 		case refused != "":
 			return say(map[string]string{"decision": "deny", "reason": refused})
 		case agyGuarded(input.Call.Name, input.Call.Args, gate.Dir):

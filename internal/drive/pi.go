@@ -710,7 +710,7 @@ func (p *piTurn) closes(r piRecord) string {
 	if !ok || slices.Contains(p.tools, call.Tool) {
 		return ""
 	}
-	return p.m.closure(p.t, p.dir).why(call.Tool, call.Input, p.dir)
+	return p.m.closure(p.t, p.dir).told(call.Tool, call.Input, p.dir)
 }
 
 // dialog is an extension asking: ours about a call, which the mode may answer, or another's, which becomes a question.

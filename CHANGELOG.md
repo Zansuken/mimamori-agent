@@ -2,6 +2,15 @@
 
 What each `mima` release changes in what leaves the machine, and how it behaves.
 
+## 0.1.40
+
+- **A refusal of the closed folder quotes the part of the call it stopped at (MIM-268, decision 0121 as amended).** An
+  agent whose command had ten steps couldn't tell which one was the matter.
+  - The quote is the agent's own text, masked, on one line of 80 characters at most: never a closed path it didn't
+    write, where a link leads, or whether something exists. When the part can't be told, the refusal says so.
+  - Nothing new leaves the machine but those words, in the thread's entry that already held the command.
+  - What is refused and what runs is the same as in 0.1.39, on every system.
+
 ## 0.1.39 (2026-12-31)
 
 - **The machine says which model each of Claude Code's names stands for (MIM-263, decision 0079 as amended).** The

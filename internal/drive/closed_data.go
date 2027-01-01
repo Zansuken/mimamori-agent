@@ -528,6 +528,18 @@ func (c closure) fresh() closure {
 
 // names says whether one of these parts names the folder itself, the thread's own folders apart.
 func (c closure) names(p parted, parts ...[]span) bool {
+	for _, some := range parts {
+		for _, one := range some {
+			if c.namesFolder(string(p.runes[one.from:one.to])) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// namesFolder says whether a text does.
+func (c closure) namesFolder(text string) bool {
 	var own []string
 	for _, dir := range c.Own {
 		dir = filepath.ToSlash(dir)
@@ -537,16 +549,8 @@ func (c closure) names(p parted, parts ...[]span) bool {
 			own = append(own, "~/"+rel, "$HOME/"+rel, "${HOME}/"+rel)
 		}
 	}
-	for _, some := range parts {
-		for _, one := range some {
-			text := string(p.runes[one.from:one.to])
-			for _, dir := range own {
-				text = strings.ReplaceAll(text, dir, "")
-			}
-			if ownFolder.MatchString(text) {
-				return true
-			}
-		}
+	for _, dir := range own {
+		text = strings.ReplaceAll(text, dir, "")
 	}
-	return false
+	return ownFolder.MatchString(text)
 }
