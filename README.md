@@ -264,6 +264,10 @@ messages that waited are sent, neither a watch nor a helper's result starts a tu
 message cancels the resume, and takes them back without sending them. It never moves to another account, another agent or
 paid credits.
 
+You can also have a thread resume by itself each time the limit resets (from 0.1.40). Mimamori then plans the same resume
+at each limit, three times in a row at most without a message from you and for 24 hours at most, for the thread and its
+helpers. `mima serve` asks it before each one, as above, and sends nothing more for it.
+
 You can take a thread back to a message you sent (decision 0116), with Claude Code, Codex, Antigravity and OpenCode.
 Nothing happens before you send the new message. `mima serve` then has the agent copy its own conversation up to that
 point, and the thread goes on in the copy: `mima` never edits an agent's session files, and the original stays whole.

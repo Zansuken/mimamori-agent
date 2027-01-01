@@ -4,6 +4,13 @@ What each `mima` release changes in what leaves the machine, and how it behaves.
 
 ## 0.1.40
 
+- **A thread may resume by itself each time its plan's limit resets (MIM-241, decision 0115 as amended).** Its owner turns
+  it on for one thread, and its helpers follow: three resumes in a row at most without a message from them, for 24 hours at
+  most.
+  - Mimamori counts, and plans each resume as it plans the one its owner asks for with "Resume at reset". `mima` still asks
+    before each one, one minute after the reset, and starts nothing on a no.
+  - Nothing new leaves the machine, and nothing new is sent to it. Mimamori offers it from this version, the first it was
+    tried with.
 - **A thread's agent may start helpers from its first message (MIM-238, decision 0113 as amended).** Until now only from
   its owner's next message. The server sends it only for an owner who agreed to helpers, in a thread with a worktree of its
   own. An agent is now told, with the tool that starts a helper, that one is worth it for work that can go on apart, never
