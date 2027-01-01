@@ -67,7 +67,7 @@ func TestNoTurnStartsOnOpenCode2(t *testing.T) {
 			s.m.Send(id, "reply", "openai/gpt-6-luna", mode)
 		}
 		last := lastOf(s.waitTurns(id, n+1))
-		if last.Status != StatusFailed || last.Error == nil || !strings.HasPrefix(*last.Error, "This machine has OpenCode 2.7.0, which mima can't drive yet. Nothing ran.") {
+		if last.Status != StatusFailed || last.Error == nil || !strings.HasPrefix(*last.Error, "This machine has a version of OpenCode that mima can't drive yet. Nothing ran.") {
 			t.Errorf("%s: turn %+v: %v", mode, last, last.Error)
 		}
 		s.quiet(id)

@@ -154,7 +154,8 @@ func openCodeVersion(ctx context.Context, path, dir string) *string {
 	return version(said)
 }
 
-// openCodeTooNew says why `mima` can't drive this version, "" when it may, or when nobody knows.
+// openCodeTooNew says why `mima` can't drive this version, "" when it may, or when nobody knows. A thread's readers
+// see it, so it never names the version, which is its machine's owner's to know (decision 0079).
 func openCodeTooNew(said *string) string {
 	if said == nil {
 		return ""
@@ -163,7 +164,7 @@ func openCodeTooNew(said *string) string {
 	if n, err := strconv.Atoi(major); err != nil || n < openCodeFirstOther {
 		return ""
 	}
-	return "This machine has OpenCode " + *said + ", which mima can't drive yet. Nothing ran. Pick another agent, or use OpenCode 1 there."
+	return "This machine has a version of OpenCode that mima can't drive yet. Nothing ran. Pick another agent, or use OpenCode 1 there."
 }
 
 // openCodeBarred asks the program its version, and says why it can't be driven, "" when it may.
