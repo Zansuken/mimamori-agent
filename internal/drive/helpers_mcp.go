@@ -55,8 +55,8 @@ var helperTools = []helperTool{
 		does: "Send a message to one of your helpers. It starts a turn, or waits for the running one to end."},
 	{name: "list_helpers", action: helperList, reads: true,
 		does: "List your helpers: number, agent, state, branch and task."},
-	{name: "read_helper", action: helperRead, needs: []string{"helper"}, reads: true,
-		does: "Read how a helper's last turn ended and its last reply."},
+	{name: "read_helper", action: helperRead, needs: []string{"helper"}, may: []string{"part"}, reads: true,
+		does: "Read how a helper's last turn ended and its last reply. A long report comes in parts: it says how many, and part gives the next ones."},
 	{name: "stop_helper", action: helperStop, needs: []string{"helper"},
 		does: "Stop a helper that is working."},
 }
@@ -97,8 +97,10 @@ func toolFields() map[string]toolField {
 		"name": {Type: "string", MaxLength: MaxHelperName,
 			Description: "A short name for the helper, on one line, 60 characters at most. It is the helper's title in Mimamori: name each one so the helpers of a same task can be told apart. Left out: the title is made from the task."},
 		"helper": {Type: "integer", Description: "The helper's number.", Minimum: 1, Maximum: MaxHelpers},
-		"agent":  {Type: "string", Description: "Which agent does the task. Left out: the same as you. It must be installed and signed in on this machine.", Enum: Agents},
-		"model":  {Type: "string", Description: "A model id of that agent. Left out: its default."},
+		"part": {Type: "integer", Minimum: 1, Maximum: maxReportParts,
+			Description: "Which part of a long report to read. Left out: the first, with how the turn ended."},
+		"agent": {Type: "string", Description: "Which agent does the task. Left out: the same as you. It must be installed and signed in on this machine.", Enum: Agents},
+		"model": {Type: "string", Description: "A model id of that agent. Left out: its default."},
 		"mode": {Type: "string", Enum: modeOrder,
 			Description: "How much it may do without asking your owner. Left out: the same as you. It is never looser than yours."},
 	}
@@ -218,6 +220,7 @@ func readCall(served []helperTool, params json.RawMessage) (HelperCall, error) {
 		Task    string `json:"task"`
 		Message string `json:"message"`
 		Helper  int    `json:"helper"`
+		Part    int    `json:"part"`
 		Agent   string `json:"agent"`
 		Model   string `json:"model"`
 		Mode    string `json:"mode"`
@@ -243,5 +246,5 @@ func readCall(served []helperTool, params json.RawMessage) (HelperCall, error) {
 	}
 	return HelperCall{Action: tool.action, Helper: args.Helper, Agent: strings.TrimSpace(args.Agent),
 		Model: strings.TrimSpace(args.Model), Mode: strings.TrimSpace(args.Mode), Text: args.Task + args.Message, Name: strings.TrimSpace(args.Name),
-		Note: args.Note, Quote: args.Quote}, nil
+		Part: args.Part, Note: args.Note, Quote: args.Quote}, nil
 }

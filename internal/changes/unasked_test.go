@@ -54,6 +54,9 @@ var unaskedCommands = map[string]unaskedCommand{
 			if CleanUnasked(context.Background(), g.dir, "") {
 				g.t.Error("a changed folder is clean")
 			}
+			if some, known := Uncommitted(context.Background(), g.dir, ""); known && !some {
+				g.t.Error("a changed folder has nothing uncommitted")
+			}
 			return nil
 		},
 	},
@@ -331,9 +334,18 @@ func TestCleanUnasked(t *testing.T) {
 	if !CleanUnasked(ctx, g.dir, "") {
 		t.Error("a clean folder is not")
 	}
+	if some, known := Uncommitted(ctx, g.dir, ""); some || !known {
+		t.Errorf("a clean folder: uncommitted %t, known %t", some, known)
+	}
+	if _, known := Uncommitted(ctx, t.TempDir(), ""); known {
+		t.Error("known out of a repository")
+	}
 	g.write("b.txt", "new\n")
 	if CleanUnasked(ctx, g.dir, "") {
 		t.Error("a new file is clean")
+	}
+	if some, known := Uncommitted(ctx, g.dir, ""); !some || !known {
+		t.Errorf("a new file: uncommitted %t, known %t", some, known)
 	}
 	if !strings.Contains(g.git("status", "--porcelain"), "b.txt") {
 		t.Error("the member's status lost it")

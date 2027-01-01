@@ -156,23 +156,28 @@ func (o Own) inTheWay(names []string) error {
 
 // clean says whether Git's status in dir, with these options, has nothing but mima's own folder. Any doubt says no.
 func clean(ctx context.Context, dir, folder string, run func(dir string, args ...string) (string, error), options ...string) bool {
+	status, err := uncommitted(ctx, dir, folder, run, options...)
+	return err == nil && status == ""
+}
+
+// uncommitted is Git's status in dir, with these options, but for mima's own folder. An error means that it can't tell.
+func uncommitted(ctx context.Context, dir, folder string, run func(dir string, args ...string) (string, error), options ...string) (string, error) {
 	args := append([]string{"status", "--porcelain"}, options...)
 	status, err := run(dir, append(slices.Clone(args), "--untracked-files=normal")...)
 	if err != nil || status == "" {
-		return err == nil
+		return "", err
 	}
 	root := line(ctx, dir, "rev-parse", "--path-format=absolute", "--show-toplevel")
 	own, err := OwnAt(root, folder)
 	if err != nil {
-		return false
+		return "", err
 	}
 	own, err = own.Linked(func(args ...string) (string, error) { return run(root, args...) })
 	if err != nil || !own.Held() {
-		return false
+		return status, err
 	}
 	// File by file: a new folder may hold mima's and something else.
-	status, err = run(dir, append(append(args, "--untracked-files=all"), own.Rest()...)...)
-	return err == nil && status == ""
+	return run(dir, append(append(args, "--untracked-files=all"), own.Rest()...)...)
 }
 
 // linksIn are the links Git would walk into in the worktree at dir, by their paths in it, with forward slashes.

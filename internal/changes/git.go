@@ -254,6 +254,31 @@ func CleanUnasked(ctx context.Context, dir, own string) bool {
 	return err == nil && g.Clean(ctx, dir, own)
 }
 
+// Uncommitted says whether dir has a change that isn't committed, but for own, when nobody clicked for it, as CleanUnasked.
+// known is false when it can't tell: a repository in this one that may have some, or a filter that doesn't run here, whose
+// files would be taken for changed.
+func Uncommitted(ctx context.Context, dir, own string) (some, known bool) {
+	tmp, err := os.MkdirTemp("", "mimamori-")
+	if err != nil {
+		return false, false
+	}
+	defer func() { _ = os.RemoveAll(tmp) }()
+	g, err := Unasked(ctx, dir, filepath.Join(tmp, "no-hooks"), nil)
+	if err != nil {
+		return false, false
+	}
+	if g.Clean(ctx, dir, own) {
+		return false, true
+	}
+	if g.Off() {
+		return false, false
+	}
+	run := func(dir string, args ...string) (string, error) { return g.git(ctx, dir, "", args...) }
+	status, err := uncommitted(ctx, dir, own, run, "--ignore-submodules=dirty")
+	some = err == nil && status != ""
+	return some, some
+}
+
 // Remote is where branch is pushed: the remote Git would push it to, else origin, else the only one; "" without any.
 func Remote(ctx context.Context, dir, branch string) string {
 	remotes := strings.Fields(line(ctx, dir, "remote"))

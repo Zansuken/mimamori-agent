@@ -121,6 +121,7 @@ func (d claude) turn(t *thread, msg message, dir string) (string, string) {
 	defer func() {
 		m.mu.Lock()
 		defer m.mu.Unlock()
+		t.left.hadTasks(listen.tasks)
 		listen.end()
 	}()
 
@@ -157,6 +158,7 @@ func (d claude) turn(t *thread, msg message, dir string) (string, string) {
 			if s.results > results {
 				// The agent's own result: the text that stands is its report, or a later answer (decision 0127).
 				results = s.results
+				t.closes()
 				m.bank(t)
 			}
 			// A message given in the agent's last words runs as a turn of its own in this process: this one is over. Not one

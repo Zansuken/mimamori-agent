@@ -201,7 +201,7 @@ func playClaude(dir, prompt string, stdin *bufio.Reader) int {
 		say(`{"type":"assistant","session_id":` + session + `,"message":{"model":"claude-sonnet-5-5","content":[{"type":"text","text":"It is ` + envValue + `."}]}}`)
 		say(`{"type":"result","subtype":"success","is_error":false,"result":"Done.","session_id":` + session + `}`)
 		return 0
-	case "ask", "ask-two", "ask-question", "ask-withdrawn", "ask-late", "ask-plan", "ask-odd", "ask-lasting", "ask-mode", "ask-mode-refused", "late-report", "said-slow":
+	case "ask", "ask-two", "ask-question", "ask-withdrawn", "ask-late", "ask-plan", "ask-odd", "ask-lasting", "ask-mode", "ask-mode-refused", "late-report", "long-report", "second-report", "noted-report", "said-slow":
 		return playAsks(prompt, stdin)
 	case "lingers", "two-late":
 		return playLate(prompt, stdin)

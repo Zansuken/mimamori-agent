@@ -11,6 +11,32 @@ What each `mima` release changes in what leaves the machine, and how it behaves.
 - **A team may allow no helper in its projects (MIM-238, decision 0112 as amended).** `mima` is given the rule with the
   others and refuses a lead's request before it asks the server; the helpers at work go on.
   - Nothing new leaves the machine. An older `mima` is sent neither, and the server refuses on its own.
+- **A refusal of the closed folder quotes the part of the call it stopped at (MIM-268, decision 0121 as amended).** An
+  agent whose command had ten steps couldn't tell which one was the matter.
+  - The quote is the agent's own text, masked, on one line of 80 characters at most: never a closed path it didn't
+    write, where a link leads, or whether something exists. When the part can't be told, the refusal says so.
+  - An argument whose name says it is a secret is never quoted, and a call above 32,000 bytes gets its reason alone.
+  - After a `cd` that may not happen, the agent is told to write each path with `..` in full too: giving the `cd` its
+    full path wasn't enough. That is said only where the call then passes.
+  - Nothing new leaves the machine but those words, in the thread's entry that already held the command.
+  - What is refused and what runs is the same as in 0.1.39, on every system.
+- **A change of agent cuts no long message (MIM-269, decision 0131 as amended).** The new agent had the first 6,000
+  characters of the request and 4,000 of the latest message.
+  - Past them, the whole message, masked, is in a file the agent is told to read: in the folder of the thread's files,
+    for the member only, read-only, gone with the thread. It is no attachment, and is counted nowhere.
+  - The new agent is also told the last commit's short hash, whether changes are not committed, and what an earlier turn
+    may have left running, each only when `mima` knows it. It is told that Mimamori doesn't know whether a check passed.
+  - Nothing new on the wire: the thread's entry is as long as before, and says that the whole message was passed on.
+- **A helper's long report reaches its lead whole, in parts (MIM-269, decision 0113 as amended).** The lead's message holds
+  10,000 characters as before. When the report is longer it says so, and `read_helper` takes a `part`.
+  - The whole report stays on the machine, in the helper's own file beside its state: masked, for the member only, 200,000
+    characters at most, the last 4 long ones, gone with the thread.
+  - Nothing new on the wire but the part's number, in the lead's own call. The lead's entry of a later part says which one
+    was read, in the place of its text. The server is asked about a read as before, without the part.
+  - The later parts are of the report the lead began, even when its helper has ended another turn since.
+- **A helper's short closing note no longer hides its report (MIM-269, decision 0127 as amended).** With Claude Code, when a
+  result's last text has 1,000 characters at most and an earlier one has 2,000 at least and 4 times as many, the lead gets
+  both, the long one first.
 
 ## 0.1.39 (2026-12-31)
 

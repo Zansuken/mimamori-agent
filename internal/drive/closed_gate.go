@@ -46,7 +46,7 @@ func ClosedGate(what string, in io.Reader, out, why io.Writer) int {
 		_, _ = fmt.Fprintln(why, closedNoRead)
 		return 2
 	}
-	refused := c.why(call.Tool, call.Input, call.Dir)
+	refused := c.told(call.Tool, call.Input, call.Dir)
 	if refused == "" {
 		return 0
 	}
@@ -59,9 +59,15 @@ func ClosedGate(what string, in io.Reader, out, why io.Writer) int {
 	return 0
 }
 
-// why is what an agent is told of a call that doesn't run, or "" for one the folder doesn't concern. It always answers
-// in time: an agent that waits too long for a hook may go on without it.
+// why is why a call doesn't run, without the part of it that is quoted (closed_part.go), or "" for one the folder doesn't
+// concern.
 func (c closure) why(tool string, input json.RawMessage, cwd string) string {
+	return c.answer(tool, input, cwd, false)
+}
+
+// answer judges a call, and says why it doesn't run. It always answers in time: an agent that waits too long for a hook
+// may go on without it.
+func (c closure) answer(tool string, input json.RawMessage, cwd string, quotes bool) string {
 	return inTime(judgeLimit, func() string {
 		c := c.looking()
 		switch {
@@ -70,10 +76,14 @@ func (c closure) why(tool string, input json.RawMessage, cwd string) string {
 		case c.look.late.Load():
 			return closedTooLong
 		}
+		said := closedWhy
 		if hint := c.hint(tool, input, cwd); hint != "" {
-			return closedFirst + " " + hint
+			said = closedFirst + " " + hint
 		}
-		return closedWhy
+		if quotes && len(input) <= maxQuoted {
+			said = c.partOf(said, tool, input, cwd)
+		}
+		return said
 	})
 }
 

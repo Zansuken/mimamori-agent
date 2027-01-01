@@ -15,7 +15,8 @@ import (
 // What a thread keeps for the agent that may take it over (decision 0131 as amended). The journal can't serve: it drops
 // each entry as soon as the room stored it, within moments. So the few entries a handover is made of stay in a file of
 // the thread's own, masked as they were sent and cut to a handover's bounds: its first message, and for its last
-// prompts what was asked, the turn's last text and its last plan, which going back needs. It never leaves the machine
+// prompts what was asked, the turn's last text and its last plan, which going back needs. The first message and the last
+// ones asked stay whole (MIM-269), for the file the next agent reads them in (whole.go). It never leaves the machine
 // but as a handover, and goes with the thread. It is written at a prompt, a plan, a rewind and a turn's end, never at
 // each reply: a daemon that dies during a turn may lose that turn's reply, and nothing else.
 
@@ -25,6 +26,9 @@ const (
 	knownTurns = 8
 	// knownGone is how many of the prompts going back took away keep theirs, for the orders that may undo it.
 	knownGone = 8
+	// knownWhole is how many of the last messages asked stay whole: the latest, and the one before it, which is the latest
+	// once its owner goes back to that one.
+	knownWhole = 2
 )
 
 // ownWords are what the room writes itself in a message, for a switch and for a resume (apps/app shared/agent-order
@@ -37,6 +41,8 @@ type knownEntry struct {
 	Entry Entry `json:"entry"`
 	// By is the agent that wrote a reply or a plan.
 	By string `json:"by,omitempty"`
+	// Whole says its words are all there: false for a prompt that was cut, by this mima or an older one.
+	Whole bool `json:"whole,omitempty"`
 	// Old says its words were let go, or were nobody's: only what it carried counts.
 	Old bool `json:"old,omitempty"`
 	// Gone is the rewind that took it away, 0 while it stands: undoing that rewind brings it back.
@@ -150,14 +156,10 @@ func (k *handKept) take(n Numbered) {
 // prompt adds one: its words when it was asked something, and what it carried.
 func (k *handKept) prompt(seq int, e Entry) {
 	one := knownEntry{Seq: seq, Entry: Entry{Kind: e.Kind, At: e.At, Text: e.Text, Images: e.Images, Attached: e.Attached, Watch: e.Watch, From: e.From}}
-	first := !slices.ContainsFunc(k.Entries, func(one knownEntry) bool { return one.Gone == 0 && one.asked() })
-	switch {
-	case !one.asked():
+	if one.asked() {
+		one.Entry.Text, one.Whole = cut(e.Text, MaxText), true
+	} else {
 		one.Entry.Text, one.Old = "", true
-	case first:
-		one.Entry.Text = cut(e.Text, MaxHandRequest)
-	default:
-		one.Entry.Text = cut(e.Text, MaxHandLatest)
 	}
 	// Another message since the last rewind: nothing undoes it any more (rewind.go noUndo).
 	rewind := 0
@@ -170,7 +172,25 @@ func (k *handKept) prompt(seq int, e Entry) {
 		k.Entries = slices.DeleteFunc(k.Entries, func(one knownEntry) bool { return one.Gone > 0 })
 	}
 	k.Entries = append(k.Entries, one)
+	k.shorten()
 	k.prune()
+}
+
+// shorten cuts what was asked between the first message and the last ones, among those that stand: what going back took
+// away stays as it is, for the order that may undo it.
+func (k *handKept) shorten() {
+	var asked []int
+	for i, one := range k.Entries {
+		if one.Gone == 0 && one.asked() {
+			asked = append(asked, i)
+		}
+	}
+	for n, i := range asked {
+		one := &k.Entries[i]
+		if n > 0 && n < len(asked)-knownWhole && Length(one.Entry.Text) > MaxHandLatest {
+			one.Entry.Text, one.Whole = cut(one.Entry.Text, MaxHandLatest), false
+		}
+	}
 }
 
 // last puts e in the place of the turn's entry of that kind: only the last one of a turn is kept, with who wrote it.

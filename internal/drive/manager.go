@@ -157,9 +157,17 @@ type state struct {
 	Parts  []string      `json:"parts,omitempty"`
 	Banked bool          `json:"banked,omitempty"`
 	Last   *helperResult `json:"last,omitempty"`
+	// Long is the text before the one that stands that may be its report, Longest the length of the longest of them, and Top
+	// that one when it isn't Long, for a turn of Claude Code's that ends with a short note (reports.go).
+	Long    string `json:"long,omitempty"`
+	Top     string `json:"top,omitempty"`
+	Longest int    `json:"longest,omitempty"`
 	// A lead's: its helpers' results it has not had, and Held, that they wait for its owner's next message.
 	Results []helperResult `json:"results,omitempty"`
-	Held    bool           `json:"held,omitempty"`
+	// Given is, by helper, the kept report its agent was last given the first part of: later parts are of that one
+	// (reports.go). 0 is one that could not be kept.
+	Given map[int]int `json:"given,omitempty"`
+	Held  bool        `json:"held,omitempty"`
 	// Sending are the prompts of the messages given to the agent that it said nothing of yet (decision 0114): a daemon
 	// that ends now leaves them unsure.
 	Sending []Entry `json:"sending,omitempty"`
@@ -260,6 +268,8 @@ type thread struct {
 	stopping             bool
 	cmd                  *exec.Cmd
 	done                 chan struct{}
+	// left is what its turns left running (stands.go).
+	left leftRunning
 	// mode is the running turn's permission mode, as the member last set it. live is the one Claude Code is known to be
 	// in, and refused a turn stopped because it would not take a stricter one.
 	mode, live string
@@ -314,6 +324,9 @@ type thread struct {
 	quiet     bool
 	wakeClaim *claimedWake
 	wakeAt    time.Time
+	// partsRead are the later parts of its helpers' reports that the running turn read, by their fence, with what its thread
+	// says in their place (reports.go).
+	partsRead map[string]string
 	wakeWait  time.Duration
 	// telling are the results the turn being set up tells, until its agent has them.
 	telling []helperResult
@@ -956,8 +969,10 @@ func (m *Manager) begin(t *thread, msg message) {
 func (m *Manager) run(t *thread, msg message) {
 	defer m.turns.Done()
 	for {
+		t.left.look()
 		status, failure := m.turn(t, msg)
 		loose, left := m.ending(t, status)
+		t.left.look()
 		m.mu.Lock()
 		t.rewinding = false
 		t.cmd, t.done, t.stdin, t.asks, t.acp, t.prompting, t.denied = nil, nil, nil, nil, nil, false, false
@@ -993,6 +1008,10 @@ func (m *Manager) run(t *thread, msg message) {
 		// 0131).
 		if t.state.Handover != "" && m.conversationOpen(t, status) {
 			t.state.Handover = ""
+			if agentOf(t) != AgentClaude {
+				// Told once. Claude Code's own turn said how many it has now.
+				t.left.hadTasks(0)
+			}
 		}
 		// Written already when the process went on past it and then ended well.
 		written := t.over && status == StatusDone
@@ -1041,6 +1060,7 @@ func (m *Manager) run(t *thread, msg message) {
 		// What it said before the next turn begins is still its report to the lead (decision 0127).
 		if status == StatusStopped || msg.back != nil {
 			t.state.Parts = nil
+			t.forgetLong()
 		} else {
 			m.bank(t)
 		}
@@ -1115,10 +1135,6 @@ func (m *Manager) turn(t *thread, msg message) (string, string) {
 	m.emit(t, m.promptEntry(t, msg))
 	// Asked on its owner's own words, before anything joins them.
 	command := isCommand(msg.text)
-	// The agent it changed to reads the handover first (decision 0131): not in the prompt the thread shows.
-	if t.state.Handover != "" {
-		msg.text = t.state.Handover + handoverEnd + msg.text
-	}
 	st = t.state
 	m.mu.Unlock()
 	if st.Lost {
@@ -1142,6 +1158,8 @@ func (m *Manager) turn(t *thread, msg message) (string, string) {
 	if msg.trouble, on = m.setUp(t); !on {
 		return StatusStopped, ""
 	}
+	// The agent it changed to reads the handover first (decision 0131): not in the prompt the thread shows.
+	msg.text = m.handed(t, dir) + msg.text
 	m.notes(t, msg, seq, dir)
 	defer m.noted(t)
 	msg.tools = m.giveTools(t, msg)
@@ -1325,10 +1343,14 @@ func (m *Manager) emit(t *thread, entry Entry) {
 			// One sent into the turn starts none: what the agent said before it may be its last word (decision 0114).
 			if entry.Sent == "" {
 				t.state.Reply, t.state.Banked = "", false
+				t.forgetLong()
 			}
 		case KindText, KindPlan:
-			t.state.Reply, t.state.Banked = cutMarked(entry.Text, maxReply), false
+			t.spoke(entry.Text)
 		}
+	}
+	if entry.Kind == KindToolResult {
+		entry.Output = t.unread(entry.Output)
 	}
 	// The entry says it now.
 	t.progress = nil

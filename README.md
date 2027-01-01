@@ -240,7 +240,9 @@ in a looser permission mode. There are 3 at once at most, and 10 in all for a th
 `mima` commits what is left on that helper's branch, on this machine only: never a push, a merge or a pull request. Your
 repository's Git hooks do not run on that commit, nor when the helper's worktree is made: nobody clicked for them, and
 the agent may have written them. The first thread's agent then gets one turn with the helper's last reply, masked,
-10,000 characters at most. What newly leaves the machine is that reply, sent again as that message, and what the agent
+10,000 characters at most. When there is more, the message says so, and the agent may read the rest in parts from a file
+`mima` keeps on this machine with the helper's thread: the first thread then says which part was read, not what it
+holds. What newly leaves the machine is that reply, sent again as that message, and what the agent
 asked its helpers. Both are in the first thread: when it is shared, its readers read them, even if the helper is not
 shared.
 
