@@ -32,6 +32,9 @@ import (
 // copy what the member took back.
 var errNoPlace = errors.New("the place is not known")
 
+// errTooNew is a version of OpenCode that `mima` doesn't drive (decision 0107).
+var errTooNew = errors.New("this version is not driven")
+
 // codeOf is why a copy was not made, without a word of the agent's.
 func codeOf(err error) string {
 	var refusal *acp.Error
@@ -235,6 +238,9 @@ func (d openCode) fork(ctx context.Context, _ *thread, _ string, p place) (strin
 	dir := filepath.Join(credentials.Dir(d.m.opts.Home), "agents")
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return "", true, err
+	}
+	if openCodeBarred(ctx, path, dir) != "" {
+		return "", true, errTooNew
 	}
 	var raw [24]byte
 	_, _ = rand.Read(raw[:])

@@ -32,6 +32,7 @@ const (
 	backHelped   = "One of its helpers was working, so it did not go back"
 	backStopped  = "It was stopped before it went back"
 	backNoCopy   = "The agent could not copy its conversation up to that message"
+	backTooNew   = "mima can't drive the version of this agent on this machine yet, so the thread did not go back"
 	backFiles    = "The files could not be put back, so nothing was changed. A program may be holding one of them open."
 	backHalfway  = "Some files could not be put back, and some were. Mimamori's documentation says how to get back the ones that were there."
 	backCut      = "mima serve stopped while the thread was going back. Mimamori's documentation says how to get back the files that were there."
@@ -272,6 +273,8 @@ func (m *Manager) moveBack(t *thread, st state, order backOrder, refusal string)
 		switch {
 		case stopped:
 			return backStopped
+		case errors.Is(err, errTooNew):
+			return backTooNew
 		case err != nil:
 			m.opts.Log("thread %s: no copy of its conversation: %v", t.id, codeOf(err))
 			return backNoCopy

@@ -134,6 +134,45 @@ var (
 	authCounted = regexp.MustCompile(`([0-9]+) (?:credentials?|environment variables?)\b`)
 )
 
+// openCodeFirstOther is the first major version `mima` doesn't drive: nothing decision 0107 relies on is proven on it.
+const openCodeFirstOther = 2
+
+// openCodeNamed is how 2.x writes its version, "opencode v2.7.0", where 1.x writes "1.19.6".
+var openCodeNamed = regexp.MustCompile(`^opencode v?([0-9]\S*)$`)
+
+// openCodeVersion is the program's version, nil when it does not say. It is asked before any other command: some of
+// 2.x's start a server that stays.
+func openCodeVersion(ctx context.Context, path, dir string) *string {
+	out, err := openCodeSays(ctx, path, dir, openCodeEnv(), "--version")
+	if err != nil {
+		return nil
+	}
+	said := strings.TrimSpace(ansiCodes.ReplaceAllString(string(out), ""))
+	if named := openCodeNamed.FindStringSubmatch(said); named != nil {
+		said = named[1]
+	}
+	return version(said)
+}
+
+// openCodeTooNew says why `mima` can't drive this version, "" when it may, or when nobody knows.
+func openCodeTooNew(said *string) string {
+	if said == nil {
+		return ""
+	}
+	major, _, _ := strings.Cut(*said, ".")
+	if n, err := strconv.Atoi(major); err != nil || n < openCodeFirstOther {
+		return ""
+	}
+	return "This machine has OpenCode " + *said + ", which mima can't drive yet. Nothing ran. Pick another agent, or use OpenCode 1 there."
+}
+
+// openCodeBarred asks the program its version, and says why it can't be driven, "" when it may.
+func openCodeBarred(ctx context.Context, path, dir string) string {
+	asking, done := context.WithTimeout(ctx, probeWait)
+	defer done()
+	return openCodeTooNew(openCodeVersion(asking, path, dir))
+}
+
 // openCodeCredentials is how many sign-ins and keys `opencode auth list` counts, nil when it does not say. `mima` never
 // opens the file they are in.
 func openCodeCredentials(ctx context.Context, path, dir string) *int {
@@ -168,6 +207,10 @@ type openCodeRun struct {
 func (d openCode) prepare(ctx context.Context, t *thread, path, dir string, msg message) (openCodeRun, string) {
 	m, mode, model := d.m, msg.mode, msg.model
 	var run openCodeRun
+	if why := openCodeBarred(ctx, path, dir); why != "" {
+		m.opts.Log("thread %s: this version of OpenCode is not driven", t.id)
+		return run, why
+	}
 	own := filepath.Join(credentials.Dir(m.opts.Home), "agents", "opencode")
 	plugin := filepath.Join(own, "gate.mjs")
 	var raw [12]byte
@@ -1188,7 +1231,7 @@ func openCodeModels(listed []openCodeModel, mine string) []AgentModel {
 }
 
 // probeOpenCode asks `opencode` for its version, its models and how many sign-ins it counts: no session is opened, no
-// model called, and the file of its sign-ins is never read.
+// model called, and the file of its sign-ins is never read. A version `mima` doesn't drive is asked nothing more.
 func probeOpenCode(ctx context.Context, home string, find func() (string, error)) MachineAgent {
 	agent := MachineAgent{Agent: AgentOpenCode, Models: []AgentModel{}}
 	path, err := find()
@@ -1201,15 +1244,15 @@ func probeOpenCode(ctx context.Context, home string, find func() (string, error)
 	if os.MkdirAll(dir, 0o700) != nil {
 		return agent
 	}
+	agent.Version = openCodeVersion(ctx, path, dir)
+	if openCodeTooNew(agent.Version) != "" {
+		agent.unsaid = false
+		return agent
+	}
 	var all sync.WaitGroup
 	var listed []openCodeModel
 	var settings openCodeMember
 	var credentialed *int
-	all.Go(func() {
-		if out, err := openCodeSays(ctx, path, dir, openCodeEnv(), "--version"); err == nil {
-			agent.Version = version(strings.TrimSpace(string(out)))
-		}
-	})
 	all.Go(func() {
 		if out, err := openCodeSays(ctx, path, dir, openCodeEnv(), "models", "--verbose"); err == nil {
 			listed, agent.unsaid = openCodeListed(out), false

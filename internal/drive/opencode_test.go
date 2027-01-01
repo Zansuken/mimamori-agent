@@ -143,6 +143,13 @@ func playOpenCode(record string) int {
 	dir, _ := os.Getwd()
 	f := &fakeOpenCode{in: bufio.NewReader(os.Stdin), record: record, dir: dir, broken: os.Getenv("MIMA_FAKE_OPENCODE_BROKEN")}
 	args := os.Args[1:]
+	if said := os.Getenv("MIMA_FAKE_OPENCODE_VERSION"); said != "" {
+		f.note(strings.Join(args, " "))
+		if strings.Join(args, " ") == "--version" {
+			fmt.Println(said)
+			return 0
+		}
+	}
 	switch strings.Join(args[:min(len(args), 2)], " ") {
 	case "--version":
 		fmt.Println("1.19.6")

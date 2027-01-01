@@ -37,6 +37,11 @@ What each `mima` release changes in what leaves the machine, and how it behaves.
 - **A helper's short closing note no longer hides its report (MIM-269, decision 0127 as amended).** With Claude Code, when a
   result's last text has 1,000 characters at most and an earlier one has 2,000 at least and 4 times as many, the lead gets
   both, the long one first.
+- **OpenCode 2 is said to be a version `mima` can't drive yet (MIM-264, decision 0107 as amended).** No turn starts with
+  it: a thread, a message, a helper, a resume, a change of agent or a switch at a limit. OpenCode 1 works as before.
+  - `mima` asks OpenCode its version first, and a version 2 nothing else: some of its commands start a server that stays.
+  - Nothing new on the wire: the version was sent already, and is now read as OpenCode 2 writes it. With a version 2 the
+    machine says no model of OpenCode's, nor whether someone is signed in.
 
 ## 0.1.39 (2026-12-31)
 

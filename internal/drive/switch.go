@@ -39,10 +39,16 @@ func (m *Manager) atItsLimit(agent string, t *thread) bool {
 	return false
 }
 
-// switchRefusal is changeRefusal, with what a switch refuses besides. Called with the lock held.
+// changeTooNew is a change to a version of OpenCode that `mima` doesn't drive (decision 0107).
+const changeTooNew = "mima can't drive the version of that agent on this machine yet, so the agent didn't change."
+
+// switchRefusal is changeRefusal, with a version `mima` doesn't drive and what a switch refuses besides. Called with the lock held.
 func (m *Manager) switchRefusal(t *thread, to, mode, text string, between, switching bool) string {
 	if why := m.changeRefusal(t, to, mode, text, between, switching); why != "" {
 		return why
+	}
+	if to == AgentOpenCode && openCodeTooNew(m.seen[to].Version) != "" {
+		return changeTooNew
 	}
 	if switching && m.atItsLimit(to, t) {
 		return switchCant
