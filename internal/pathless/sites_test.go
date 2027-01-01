@@ -38,7 +38,9 @@ func TestNoLogCallIsGivenAnErrorAsItIs(t *testing.T) {
 		return typ != nil && types.Implements(typ, errorType.Underlying().(*types.Interface))
 	}
 	seen, typed := 0, 0
+	// One importer for all: each new one reads the whole standard library again.
 	fset := token.NewFileSet()
+	source := importer.ForCompiler(fset, "source", nil)
 	for _, dir := range dirs {
 		pkg, err := build.Default.ImportDir(dir, 0)
 		if err != nil {
@@ -55,7 +57,7 @@ func TestNoLogCallIsGivenAnErrorAsItIs(t *testing.T) {
 		info := &types.Info{Types: map[ast.Expr]types.TypeAndValue{}}
 		// What can't be checked (a package that failed to load) leaves the type of an argument unknown: the name is then
 		// all there is to go by, below.
-		conf := types.Config{Importer: importer.ForCompiler(fset, "source", nil), Error: func(error) {}}
+		conf := types.Config{Importer: source, Error: func(error) {}}
 		_, _ = conf.Check(pkg.ImportPath, fset, files, info)
 		for _, file := range files {
 			ast.Inspect(file, func(n ast.Node) bool {
