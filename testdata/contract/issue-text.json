@@ -186,6 +186,38 @@
 			}
 		},
 		{
+			"name": "a long text without a space",
+			"title": "Long",
+			"body": [
+				"\u754c",
+				60000
+			],
+			"out": {
+				"title": "Long",
+				"body": [
+					"\u754c",
+					10000
+				],
+				"cut": true
+			}
+		},
+		{
+			"name": "a long title without a space",
+			"title": [
+				"t",
+				60000
+			],
+			"body": "It fails.",
+			"out": {
+				"title": [
+					"t",
+					256
+				],
+				"body": "It fails.",
+				"cut": false
+			}
+		},
+		{
 			"name": "a character at the cut",
 			"title": "Rocket",
 			"body": [
