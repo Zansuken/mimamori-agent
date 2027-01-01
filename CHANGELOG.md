@@ -2,6 +2,16 @@
 
 What each `mima` release changes in what leaves the machine, and how it behaves.
 
+## 0.1.40
+
+- **A thread's agent may start helpers from its first message (MIM-238, decision 0113 as amended).** Until now only from
+  its owner's next message. The server sends it only for an owner who agreed to helpers, in a thread with a worktree of its
+  own. An agent is now told, with the tool that starts a helper, that one is worth it for work that can go on apart, never
+  for a small step.
+- **A team may allow no helper in its projects (MIM-238, decision 0112 as amended).** `mima` is given the rule with the
+  others and refuses a lead's request before it asks the server; the helpers at work go on.
+  - Nothing new leaves the machine. An older `mima` is sent neither, and the server refuses on its own.
+
 ## 0.1.39 (2026-12-31)
 
 - **The machine says which model each of Claude Code's names stands for (MIM-263, decision 0079 as amended).** The

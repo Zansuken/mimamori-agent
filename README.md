@@ -228,8 +228,9 @@ don't get the checks passing, after 14 days, when the pull request is merged or 
 `gh` is missing or signed out, or when you stop it. It also counts the review comments others left (`gh api`) and sends
 their number only, never their text or author. The hook takes no part in any of this.
 
-When you let a thread's agent start helpers (decision 0113), `mima serve` gives that agent, for each turn, a small MCP
-server of five tools: start a helper, write to one, list them, read one's result, stop one. The server is `mima
+When you let a thread's agent start helpers (decision 0113; from `mima` 0.1.40 a new thread in its own worktree may do so
+from its first message, once you agreed to helpers in Mimamori, and unless you or your team turned them off), `mima
+serve` gives that agent, for each turn, a small MCP server of five tools: start a helper, write to one, list them, read one's result, stop one. The server is `mima
 helpers`, a child of the agent, which speaks to `mima serve` through a Unix socket in `~/.mimamori` (`helpers.sock`): no
 port is opened, and nothing is written in the agent's settings or in your project. Each turn has a key of its own, and a
 name of its own for the server, which end with it; only the five tools go ahead without asking you. `mima serve` asks
