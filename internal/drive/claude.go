@@ -121,6 +121,7 @@ func (d claude) turn(t *thread, msg message, dir string) (string, string) {
 	defer func() {
 		m.mu.Lock()
 		defer m.mu.Unlock()
+		t.left.hadTasks(listen.tasks)
 		listen.end()
 	}()
 

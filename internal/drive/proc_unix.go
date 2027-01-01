@@ -27,6 +27,9 @@ func killTree(cmd *exec.Cmd, done <-chan struct{}) {
 	_ = syscall.Kill(pgid, syscall.SIGKILL)
 }
 
+// groupAlive says whether a process of the group that a turn's process led is still there, that one aside once it ended.
+func groupAlive(pid int) bool { return syscall.Kill(-pid, 0) == nil }
+
 // afterStart has nothing to do: the process group already holds what the process starts.
 func afterStart(*exec.Cmd) {}
 

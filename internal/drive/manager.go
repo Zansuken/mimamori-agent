@@ -260,6 +260,8 @@ type thread struct {
 	stopping             bool
 	cmd                  *exec.Cmd
 	done                 chan struct{}
+	// left is what its turns left running (stands.go).
+	left leftRunning
 	// mode is the running turn's permission mode, as the member last set it. live is the one Claude Code is known to be
 	// in, and refused a turn stopped because it would not take a stricter one.
 	mode, live string
@@ -993,6 +995,10 @@ func (m *Manager) run(t *thread, msg message) {
 		// 0131).
 		if t.state.Handover != "" && m.conversationOpen(t, status) {
 			t.state.Handover = ""
+			if agentOf(t) != AgentClaude {
+				// Told once. Claude Code's own turn said how many it has now.
+				t.left.hadTasks(0)
+			}
 		}
 		// Written already when the process went on past it and then ended well.
 		written := t.over && status == StatusDone
@@ -1115,10 +1121,6 @@ func (m *Manager) turn(t *thread, msg message) (string, string) {
 	m.emit(t, m.promptEntry(t, msg))
 	// Asked on its owner's own words, before anything joins them.
 	command := isCommand(msg.text)
-	// The agent it changed to reads the handover first (decision 0131): not in the prompt the thread shows.
-	if t.state.Handover != "" {
-		msg.text = t.state.Handover + handoverEnd + msg.text
-	}
 	st = t.state
 	m.mu.Unlock()
 	if st.Lost {
@@ -1142,6 +1144,8 @@ func (m *Manager) turn(t *thread, msg message) (string, string) {
 	if msg.trouble, on = m.setUp(t); !on {
 		return StatusStopped, ""
 	}
+	// The agent it changed to reads the handover first (decision 0131): not in the prompt the thread shows.
+	msg.text = m.handed(t, dir) + msg.text
 	m.notes(t, msg, seq, dir)
 	defer m.noted(t)
 	msg.tools = m.giveTools(t, msg)
