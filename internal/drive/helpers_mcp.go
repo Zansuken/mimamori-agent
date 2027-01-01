@@ -19,8 +19,12 @@ import (
 // mcpVersions are the protocol's this server speaks, the latest first: what it uses of them is the same in all.
 var mcpVersions = []string{"2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05"}
 
+// worthIt tells a lead when a helper is worth its cost, as the owner's default now gives the tools to most threads
+// (MIM-238). It is in the tool's own description, as some agents don't read a server's instructions.
+const worthIt = "It is worth it for work that can go on apart from yours, never for a small step."
+
 const helpersIntro = "Start helper threads: other coding agents that each take one task of yours, in their own folder and branch, " +
-	"on the same machine. Use them when your owner's task has parts that can be done apart. A helper starts from the last " +
+	"on the same machine. A helper starts from the last " +
 	"commit of your branch and does not see your conversation, so commit first and write the whole task. " +
 	"3 can run at once and 10 in all. When a helper ends, Mimamori sends you a message with its report: end your turn " +
 	"instead of waiting. You merge a helper's branch yourself."
@@ -46,7 +50,7 @@ type helperTool struct {
 
 var helperTools = []helperTool{
 	{name: "start_helper", action: helperStart, needs: []string{"task"}, may: []string{"agent", "model", "mode", "name"},
-		does: "Start a helper: another agent on one task, in its own folder and branch made from your last commit. Returns its number and branch at once, not its result."},
+		does: "Start a helper: another agent on one task, in its own folder and branch made from your last commit. Returns its number and branch at once, not its result. " + worthIt},
 	{name: "message_helper", action: helperMessage, needs: []string{"helper", "message"}, may: []string{"model", "mode"},
 		does: "Send a message to one of your helpers. It starts a turn, or waits for the running one to end."},
 	{name: "list_helpers", action: helperList, reads: true,

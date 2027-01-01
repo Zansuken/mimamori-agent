@@ -16,6 +16,8 @@ func TestAThreadCommandCarriesTheTeamsRules(t *testing.T) {
 		"thread-send-rules":          {Mode: "plan"},
 		"thread-rules":               {Mode: "accept-edits", Agents: []string{"claude-code"}},
 		"thread-rules-lifted":        {},
+		"thread-rules-helpers":       {Mode: "accept-edits", Agents: []string{"claude-code"}, NoHelpers: true},
+		"thread-start-rules-helpers": {NoHelpers: true},
 		"thread-watch-go-turn-rules": {Mode: "accept-edits"},
 		"thread-start":               nil,
 		"thread-send":                nil,

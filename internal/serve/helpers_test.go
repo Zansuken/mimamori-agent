@@ -81,6 +81,12 @@ func TestParseCommandReadsHelpers(t *testing.T) {
 	if start.Helper == nil || start.Helper.Lead != helperLead || start.Helper.Number < 1 || start.Ask != helperAsk || !start.Worktree {
 		t.Errorf("start %+v helper %+v", start, start.Helper)
 	}
+	if first := read("thread-start-helpers"); !first.Helpers || first.Helper != nil || !first.Worktree {
+		t.Errorf("a start that may have helpers %+v", first)
+	}
+	if plain := read("thread-start-worktree"); plain.Helpers {
+		t.Errorf("a plain start has helpers %+v", plain)
+	}
 	if send := read("thread-send-from-lead"); send.Ask != helperAsk || send.Helpers {
 		t.Errorf("send from the lead %+v", send)
 	}

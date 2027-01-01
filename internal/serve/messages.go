@@ -669,7 +669,9 @@ func parseThreadCommand(kind, text string) (Command, error) {
 		}
 	}
 	if v.Helpers != nil {
-		if (kind != "thread-send" && kind != "thread-rewind" && !turn) || !*v.Helpers || v.Ask != nil {
+		// A start's: a new thread in a worktree of its own (MIM-238).
+		leads := kind == "thread-start" && v.Worktree != nil && *v.Worktree && v.From == nil && v.Helper == nil
+		if (kind != "thread-send" && kind != "thread-rewind" && !leads && !turn) || !*v.Helpers || v.Ask != nil {
 			return Command{}, errors.New("helpers go with a turn that may have them, only")
 		}
 		cmd.Helpers = !turn

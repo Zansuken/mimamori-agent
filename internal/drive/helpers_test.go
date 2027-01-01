@@ -902,3 +902,61 @@ func TestAHelperReportSurvivesAQueuedMessage(t *testing.T) {
 	}
 	l.m.Stop(id)
 }
+
+// The first message of a thread may have the tools too, when the start says so (MIM-238), by the same checks.
+func TestHelpersFirstTurn(t *testing.T) {
+	l := &led{newSetup(t)}
+	l.repo()
+	mcp := func(call invocation) bool { return slices.Contains(call.Args, "--mcp-config") }
+	l.m.At("").Helping(true).StartAgent("claude-code", id, "~/code/api", true, "reply", "default", "accept-all")
+	l.waitTurns(id, 1)
+	if calls := l.calls(); len(calls) != 1 || !mcp(calls[0]) {
+		t.Errorf("the first turn of a lead: %+v", calls)
+	}
+	// The project's own folder, and a team that allows no helper, whatever the start says.
+	l.m.At("").Helping(true).StartAgent("claude-code", otherID, "~/code/api", false, "reply", "default", "accept-all")
+	l.waitTurns(otherID, 1)
+	l.m.At("").Helping(true).Under(&Rules{NoHelpers: true}).StartAgent("claude-code", thirdID, "~/code/api", true, "reply", "default", "accept-all")
+	l.waitTurns(thirdID, 1)
+	for _, call := range l.calls()[1:] {
+		if mcp(call) {
+			t.Errorf("given the tools: %+v", call.Args)
+		}
+	}
+}
+
+// The team's rule on helpers (MIM-238) holds at once in a running turn, asks the room nothing, stops no helper, and is
+// gone when the rule is lifted.
+func TestHelpersTeamRule(t *testing.T) {
+	l := newLed(t)
+	key := l.works("accept-all")
+	l.starts(key, otherID, 1, "claude-code", "sleep", "accept-all")
+	l.m.Rule(id, &Rules{NoHelpers: true})
+	for _, call := range []HelperCall{{Action: "start", Text: "reply"}, {Action: "list"}, {Action: "stop", Helper: 1}} {
+		if got := reply(t, l.call(key, call)); !got.Failed || got.Text != teamNoHelpers {
+			t.Errorf("%s: %+v", call.Action, got)
+		}
+	}
+	if asks := l.m.HelperAsks(); len(asks) != 0 {
+		t.Errorf("the room was asked: %+v", asks)
+	}
+	if !l.busy(otherID) || !l.busy(id) {
+		t.Error("the rule stopped a running turn")
+	}
+	l.m.Rule(id, &Rules{})
+	list := l.call(key, HelperCall{Action: "list"})
+	l.m.AnswerHelper(id, HelperAnswer{Ask: l.asked().Ask, OK: true})
+	if got := reply(t, list); got.Failed {
+		t.Errorf("after the rule was lifted: %+v", got)
+	}
+	l.m.Stop(id)
+	l.m.Stop(otherID)
+}
+
+func TestTheToolSaysWhenAHelperIsWorthIt(t *testing.T) {
+	for _, tool := range helperTools {
+		if has := strings.Contains(tool.does, worthIt); has != (tool.name == "start_helper") {
+			t.Errorf("%s: %v", tool.name, has)
+		}
+	}
+}

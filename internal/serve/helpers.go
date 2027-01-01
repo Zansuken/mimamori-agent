@@ -49,8 +49,9 @@ func NewHelperClaim(c drive.HelperClaim) HelperClaim {
 
 // sentRules are a team's rules as a command carries them (decision 0112).
 type sentRules struct {
-	Mode   *string   `json:"mode"`
-	Agents *[]string `json:"agents"`
+	Mode    *string   `json:"mode"`
+	Agents  *[]string `json:"agents"`
+	Helpers *bool     `json:"helpers"`
 }
 
 func (r sentRules) read() (*drive.Rules, error) {
@@ -67,6 +68,12 @@ func (r sentRules) read() (*drive.Rules, error) {
 			return nil, fmt.Errorf("%d agents in the rules", n)
 		}
 		rules.Agents = *r.Agents
+	}
+	if r.Helpers != nil {
+		if *r.Helpers {
+			return nil, errors.New("helpers allowed by the rules are left out")
+		}
+		rules.NoHelpers = true
 	}
 	return rules, nil
 }

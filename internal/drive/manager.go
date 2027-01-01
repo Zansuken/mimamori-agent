@@ -625,7 +625,7 @@ func (m *Manager) StartAgent(agent, id, path string, worktree bool, prompt, mode
 
 func (t Turns) StartAgent(agent, id, path string, worktree bool, prompt, model, mode string, images ...Image) {
 	t.start(id, state{Agent: agent, Path: path, Worktree: worktree, Rules: t.rules},
-		message{text: prompt, model: model, mode: mode, level: t.level, images: images, files: t.files})
+		message{text: prompt, model: model, mode: mode, level: t.level, images: images, files: t.files, helpers: t.helpers})
 }
 
 // StartFrom is StartAgent for a thread that continues another: its new worktree starts from the branch Fetch brought,

@@ -16,7 +16,12 @@ const MaxRuleAgents = 20
 type Rules struct {
 	Mode   string   `json:"mode,omitempty"`
 	Agents []string `json:"agents,omitempty"`
+	// NoHelpers says that no agent may start helpers (MIM-238), sent as `helpers: false`.
+	NoHelpers bool `json:"noHelpers,omitempty"`
 }
+
+// helpersOff says the team allows no helper: a lead's requests are refused, those at work go on (decision 0112).
+func (r *Rules) helpersOff() bool { return r != nil && r.NoHelpers }
 
 // modeOrder is the modes from the strictest to the loosest.
 var modeOrder = []string{"plan", "ask", "accept-edits", "accept-all"}

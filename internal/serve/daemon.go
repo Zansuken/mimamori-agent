@@ -985,7 +985,7 @@ func runThreadCommand(opts Options, threads *drive.Manager, command Command) boo
 			threads.At(command.Level).Under(command.Rules).Noting(command.Noted).With(command.Attached).StartFrom(command.Agent, command.Thread, command.Path, command.Base, command.Text, command.Model, command.Mode, command.Images...)
 			break
 		}
-		threads.At(command.Level).Under(command.Rules).Noting(command.Noted).With(command.Attached).StartAgent(command.Agent, command.Thread, command.Path, command.Worktree, command.Text, command.Model, command.Mode, command.Images...)
+		threads.At(command.Level).Under(command.Rules).Noting(command.Noted).Helping(command.Helpers).With(command.Attached).StartAgent(command.Agent, command.Thread, command.Path, command.Worktree, command.Text, command.Model, command.Mode, command.Images...)
 	case "thread-fetch":
 		opts.Log("thread %s: fetch", command.Thread)
 		threads.Fetch(command.ID, command.Thread, command.Path, command.Branch, command.Base)

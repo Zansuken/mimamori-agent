@@ -158,8 +158,10 @@ const (
 	cutOff     = "The connection to Mimamori was lost: nothing was done."
 	turnOver   = "Your turn has ended: nothing was done."
 	leadHalted = "Your owner stopped you: nothing was done."
-	noHelper   = "You have no helper with this number. Use list_helpers to see yours."
-	noModeLeft = "This agent has no permission mode as strict as yours, so it can't help you now."
+	// teamNoHelpers is the team's rule (MIM-238).
+	teamNoHelpers = "Your owner's team does not allow helpers in its projects, or no longer does."
+	noHelper      = "You have no helper with this number. Use list_helpers to see yours."
+	noModeLeft    = "This agent has no permission mode as strict as yours, so it can't help you now."
 	// notNow says nothing of why: the lead's entries may be read by its team (decision 0115).
 	notNow     = "This helper can't take a message now. Go on without it, or end your turn."
 	tooLoose   = "The thread that started this one runs in a stricter mode than this agent has, so this message didn't run."
@@ -186,7 +188,7 @@ func (r *Rules) under(lead, mode, agent string) *Rules {
 	}
 	out := &Rules{Mode: limit}
 	if r != nil {
-		out.Agents = r.Agents
+		out.Agents, out.NoHelpers = r.Agents, r.NoHelpers
 		// One this mima doesn't know stays: it allows nothing.
 		if r.Mode != "" && slices.Index(modeOrder, r.Mode) < slices.Index(modeOrder, limit) {
 			out.Mode = r.Mode
@@ -290,7 +292,7 @@ func (t Turns) Helping(on bool) Turns {
 
 // canLead says whether a turn of t may be given the tools. Called with the lock held.
 func canLead(t *thread) bool {
-	return t.state.Worktree && t.state.Lead == "" && !t.state.Lost && slices.Contains(leads, agentOf(t))
+	return t.state.Worktree && t.state.Lead == "" && !t.state.Lost && slices.Contains(leads, agentOf(t)) && !t.state.Rules.helpersOff()
 }
 
 // HelperCall is what a lead's agent asks through its tools (helpers_mcp.go).
@@ -354,6 +356,10 @@ func (m *Manager) callHelpers(ctx context.Context, key string, call HelperCall) 
 	if t == nil || t.key != key || key == "" || m.closing || !t.leads {
 		m.mu.Unlock()
 		return refused(turnOver)
+	}
+	if t.state.Rules.helpersOff() {
+		m.mu.Unlock()
+		return refused(teamNoHelpers)
 	}
 	dir := t.state.Dir
 	m.mu.Unlock()
