@@ -1,0 +1,206 @@
+{
+	"shown": [
+		{
+			"name": "a comment",
+			"in": "a <!-- hidden --> b",
+			"out": "a  b"
+		},
+		{
+			"name": "over lines",
+			"in": "a\n<!--\nhidden\n-->\nb",
+			"out": "a\n\nb"
+		},
+		{
+			"name": "the short ones",
+			"in": "a<!-->b<!--->c",
+			"out": "abc"
+		},
+		{
+			"name": "unterminated at a start",
+			"in": "a\n\n<!-- hidden\nand on",
+			"out": "a"
+		},
+		{
+			"name": "unterminated inside",
+			"in": "the <!-- marker breaks",
+			"out": "the <!-- marker breaks"
+		},
+		{
+			"name": "in a fence",
+			"in": "```html\n<!-- shown -->\n```\n<!-- gone -->",
+			"out": "```html\n<!-- shown -->\n```"
+		},
+		{
+			"name": "in an unclosed fence",
+			"in": "~~~\n<!-- shown -->",
+			"out": "~~~\n<!-- shown -->"
+		},
+		{
+			"name": "a shorter fence inside",
+			"in": "````\n```\n<!-- shown -->\n````\n<!-- gone -->",
+			"out": "````\n```\n<!-- shown -->\n````"
+		},
+		{
+			"name": "inline code",
+			"in": "`<!-- shown -->` <!-- gone -->",
+			"out": "`<!-- shown -->`"
+		},
+		{
+			"name": "an unclosed backquote",
+			"in": "``a <!-- gone --> `b",
+			"out": "``a  `b"
+		},
+		{
+			"name": "an escaped backtick",
+			"in": "\\`<!-- gone -->`",
+			"out": "\\``"
+		},
+		{
+			"name": "not a fence",
+			"in": "``` a`b\n<!-- gone -->",
+			"out": "``` a`b"
+		},
+		{
+			"name": "a comment made of a link",
+			"in": "a\n[//]: # (hidden)\n[comment]: <> (also)\n[x]: <> \"and\"\nb",
+			"out": "a\nb"
+		},
+		{
+			"name": "a real reference",
+			"in": "[docs]: https://example.com",
+			"out": "[docs]: https://example.com"
+		},
+		{
+			"name": "zero width in a comment",
+			"in": "a<!\u200b-- hidden -->b",
+			"out": "ab"
+		},
+		{
+			"name": "controls and marks",
+			"in": "a\u0000\u001bb\u200b\u200e\u202e\ufeff\u00ad\u2066c\udb40\udc41\udb40\udc7f\ufe01d",
+			"out": "abcd"
+		},
+		{
+			"name": "fillers and private use",
+			"in": "a\u3164\u115f\u034f\ue000\ufff5\u2065b",
+			"out": "ab"
+		},
+		{
+			"name": "every end of a line",
+			"in": "a\r\nb\u2028c\rd",
+			"out": "a\nb\nc\nd"
+		},
+		{
+			"name": "emoji stay whole",
+			"in": "\ud83d\udc69\u200d\ud83d\udcbb \u2764\ufe0f 1\ufe0f\u20e3",
+			"out": "\ud83d\udc69\u200d\ud83d\udcbb \u2764\ufe0f 1\ufe0f\u20e3"
+		},
+		{
+			"name": "a joiner between words",
+			"in": "ig\u200dnore",
+			"out": "ignore"
+		},
+		{
+			"name": "nothing",
+			"in": " \n\t ",
+			"out": ""
+		}
+	],
+	"picked": [
+		{
+			"name": "a plain one",
+			"title": " The  parser\ndrops a line ",
+			"body": "Paste two lines.",
+			"out": {
+				"title": "The parser drops a line",
+				"body": "Paste two lines.",
+				"cut": false
+			}
+		},
+		{
+			"name": "no title",
+			"title": "\u200b",
+			"body": "",
+			"out": {
+				"title": "(no title)",
+				"body": "",
+				"cut": false
+			}
+		},
+		{
+			"name": "a secret of the text, in the title too",
+			"title": "Rotate made-up-9f3a2b7c",
+			"body": "API_TOKEN=made-up-9f3a2b7c",
+			"out": {
+				"title": "Rotate [masked]",
+				"body": "API_TOKEN=[masked]",
+				"cut": false
+			}
+		},
+		{
+			"name": "a secret in a hidden comment",
+			"title": "Login",
+			"body": "<!-- PASSWORD=made-up-9f3a2b7c -->\nIt fails.",
+			"out": {
+				"title": "Login",
+				"body": "It fails.",
+				"cut": false
+			}
+		},
+		{
+			"name": "a long text",
+			"title": "Long",
+			"body": [
+				"a",
+				10001
+			],
+			"out": {
+				"title": "Long",
+				"body": [
+					"a",
+					10000
+				],
+				"cut": true
+			}
+		},
+		{
+			"name": "a text that just fits",
+			"title": [
+				"t",
+				300
+			],
+			"body": [
+				"a",
+				10000
+			],
+			"out": {
+				"title": [
+					"t",
+					256
+				],
+				"body": [
+					"a",
+					10000
+				],
+				"cut": false
+			}
+		},
+		{
+			"name": "a character at the cut",
+			"title": "Rocket",
+			"body": [
+				"a",
+				9999,
+				"\ud83d\ude80"
+			],
+			"out": {
+				"title": "Rocket",
+				"body": [
+					"a",
+					9999
+				],
+				"cut": true
+			}
+		}
+	]
+}

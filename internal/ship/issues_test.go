@@ -2,11 +2,14 @@ package ship
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
+	"os"
 	"slices"
 	"strings"
 	"testing"
 
+	"github.com/Zansuken/mimamori-agent/internal/mask"
 	"github.com/Zansuken/mimamori-agent/internal/ship/fakegh"
 )
 
@@ -223,29 +226,59 @@ func TestIssuesFailures(t *testing.T) {
 	is(t, failure, GhSignedOut, "")
 }
 
-func TestShownRemovesWhatAReaderDoesNotSee(t *testing.T) {
-	for name, c := range map[string][2]string{
-		"a comment":                {"a <!-- hidden --> b", "a  b"},
-		"over lines":               {"a\n<!--\nhidden\n-->\nb", "a\n\nb"},
-		"the short ones":           {"a<!-->b<!--->c", "abc"},
-		"unterminated at a start":  {"a\n\n<!-- hidden\nand on", "a"},
-		"unterminated inside":      {"the <!-- marker breaks", "the <!-- marker breaks"},
-		"in a fence":               {"```html\n<!-- shown -->\n```\n<!-- gone -->", "```html\n<!-- shown -->\n```"},
-		"in an unclosed fence":     {"~~~\n<!-- shown -->", "~~~\n<!-- shown -->"},
-		"a shorter fence inside":   {"````\n```\n<!-- shown -->\n````\n<!-- gone -->", "````\n```\n<!-- shown -->\n````"},
-		"inline code":              {"`<!-- shown -->` <!-- gone -->", "`<!-- shown -->`"},
-		"an escaped backtick":      {"\\`<!-- gone -->`", "\\``"},
-		"not a fence":              {"``` a`b\n<!-- gone -->", "``` a`b"},
-		"a comment made of a link": {"a\n[//]: # (hidden)\n[comment]: <> (also)\n[x]: <> \"and\"\nb", "a\nb"},
-		"a real reference":         {"[docs]: https://example.com", "[docs]: https://example.com"},
-		"zero width in a comment":  {"a<!\u200b-- hidden -->b", "ab"},
-		"controls and marks":       {"a\x00\x1bb\u200b\u200e\u202e\ufeff\u00ad\u2066c\U000e0041\U000e007f\ufe01d", "abcd"},
-		"windows lines":            {"a\r\nb\u2028c", "a\nb\nc"},
-		"emoji stay whole":         {"👩‍💻 ❤️ 1️⃣", "👩‍💻 ❤️ 1️⃣"},
-		"a joiner between words":   {"ig\u200dnore", "ignore"},
-	} {
-		if got := shown(c[0]); got != c[1] {
-			t.Errorf("%s: %q gave %q, want %q", name, c[0], got, c[1])
+// repeated is a text of the cases: itself, or a character, how many times, and what follows.
+type repeated string
+
+func (r *repeated) UnmarshalJSON(raw []byte) error {
+	var text string
+	if json.Unmarshal(raw, &text) == nil {
+		*r = repeated(text)
+		return nil
+	}
+	var parts []any
+	if err := json.Unmarshal(raw, &parts); err != nil {
+		return err
+	}
+	out := strings.Repeat(parts[0].(string), int(parts[1].(float64)))
+	if len(parts) > 2 {
+		out += parts[2].(string)
+	}
+	*r = repeated(out)
+	return nil
+}
+
+// The server cleans a Linear issue the same way (MIM-169, decision 0139): apps/app/test/issue-text.test.ts reads this
+// file too.
+func TestTheTextIsCleanedAsTheServerDoes(t *testing.T) {
+	raw, err := os.ReadFile("../../testdata/contract/issue-text.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var cases struct {
+		Shown  []struct{ Name, In, Out string }
+		Picked []struct {
+			Name        string
+			Title, Body repeated
+			Out         struct {
+				Title, Body repeated
+				Cut         bool
+			}
+		}
+	}
+	if err := json.Unmarshal(raw, &cases); err != nil || len(cases.Shown) == 0 || len(cases.Picked) == 0 {
+		t.Fatalf("%d and %d cases, %v", len(cases.Shown), len(cases.Picked), err)
+	}
+	for _, c := range cases.Shown {
+		if got := shown(c.In); got != c.Out {
+			t.Errorf("%s: %q gave %q, want %q", c.Name, c.In, got, c.Out)
+		}
+	}
+	for _, c := range cases.Picked {
+		var masker mask.Masker
+		body, cut := cutTo(masker.Text(shown(string(c.Body))), MaxIssueBody)
+		title := titleOf(string(c.Title), &masker)
+		if title != string(c.Out.Title) || body != string(c.Out.Body) || cut != c.Out.Cut {
+			t.Errorf("%s: title %q, %d characters, cut %v", c.Name, title, len(body), cut)
 		}
 	}
 }
