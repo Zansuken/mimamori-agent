@@ -2,7 +2,7 @@
 
 What each `mima` release changes in what leaves the machine, and how it behaves.
 
-## 0.1.40
+## 0.1.40 (2027-01-02)
 
 - **A thread may resume by itself each time its plan's limit resets (MIM-241, decision 0115 as amended).** Its owner turns
   it on for one thread, and its helpers follow: three resumes in a row at most without a message from them, for 24 hours at
